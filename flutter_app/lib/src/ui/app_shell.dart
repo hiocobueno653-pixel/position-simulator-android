@@ -38,50 +38,52 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
-    final pages = [
-      HomePage(state: s),
-      RoutesPage(state: s),
-      HistoryPage(state: s),
-      SettingsPage(state: s),
-    ];
     return AnimatedBuilder(
       animation: s,
-      builder: (context, _) => Scaffold(
-        extendBody: true,
-        body: SafeArea(
-          bottom: false,
-          child: IndexedStack(index: index, children: pages),
-        ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Container(
-              height: 62,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.92),
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x22000000),
-                    blurRadius: 20,
-                    offset: Offset(0, 8),
-                  ),
-                ],
-                border: Border.all(color: Colors.white),
-              ),
-              child: Row(
-                children: [
-                  _item(0, Icons.home_rounded, '首页'),
-                  _item(1, Icons.route_rounded, '路线'),
-                  _item(2, Icons.history_rounded, '记录'),
-                  _item(3, Icons.settings_rounded, '设置'),
-                ],
+      builder: (context, _) {
+        final pages = [
+          HomePage(state: s),
+          RoutesPage(state: s),
+          HistoryPage(state: s),
+          SettingsPage(state: s),
+        ];
+        return Scaffold(
+          extendBody: true,
+          body: SafeArea(
+            bottom: false,
+            child: IndexedStack(index: index, children: pages),
+          ),
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Container(
+                height: 62,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x22000000),
+                      blurRadius: 20,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
+                  border: Border.all(color: Colors.white),
+                ),
+                child: Row(
+                  children: [
+                    _item(0, Icons.home_rounded, '首页'),
+                    _item(1, Icons.route_rounded, '路线'),
+                    _item(2, Icons.history_rounded, '记录'),
+                    _item(3, Icons.settings_rounded, '设置'),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
