@@ -1,0 +1,109 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Install Android platform
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Test, lint and build debug APK
+        working-directory: android
+        run: bash gradlew --no-daemon --console=plain testDebugUnitTest lintDebug assembleDebug
+      - name: Restore release signing key
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_PASSWORD" && test -n "$KEY_ALIAS" || { echo 'Configure the four Android signing secrets before building release APKs.'; exit 1; }
+          umask 077
+          mkdir -p android/keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/keystore/position-release.jks
+          printf 'storeFile=keystore/position-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/signing.properties
+      - name: Build and lint signed release
+        if: github.event_name != 'pull_request'
+        working-directory: android
+        run: bash gradlew --no-daemon --console=plain assembleRelease lintRelease
+      - name: Package APKs and verify release signature
+        env:
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/position-simulator-debug.apk
+          if [ "$IS_PULL_REQUEST" != 'true' ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk artifacts/position-simulator-release.apk
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose artifacts/position-simulator-release.apk
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 artifacts/position-simulator-release.apk
+          fi
+          (cd artifacts && sha256sum *.apk > SHA256SUMS.txt)
+      - name: Upload installable APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: position-simulator-apks
+          path: artifacts/*
+          retention-days: 30
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-verification-reports
+          path: |
+            android/app/build/reports/tests/
+            android/app/build/reports/lint-results-*.html
+            android/app/build/test-results/
+          retention-days: 14
+      - name: Remove signing material from runner
+        if: always()
+        run: rm -f android/signing.properties android/keystore/position-release.jks
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: position-simulator-apks
+          path: artifacts
+      - name: Publish APKs to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" artifacts/position-simulator-release.apk artifacts/position-simulator-debug.apk artifacts/SHA256SUMS.txt --verify-tag --title "位置模拟 $RELEASE_TAG" --generate-notes
