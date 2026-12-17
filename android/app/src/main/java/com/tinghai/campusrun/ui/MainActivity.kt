@@ -131,7 +131,8 @@ class MainActivity : Activity() {
             body.addView(space(16)); val item = card(); val top = hbox()
             top.addView(tv(r.name, 18f).bold(), LinearLayout.LayoutParams(0, -2, 1f))
             if (r.id == Graph.repository.selectedId) top.addView(tv("使用中", 12f, Palette.primary).bold())
-            item.addView(top); item.addView(tv(if (r.points.size == 1) "定点位置" else "%.0f 米 / 圈 · %d 个路线点".format(r.length, r.points.size), 13f, Palette.muted))
+            val length = RouteGeometry.build(r.points, Graph.engine.closedRoute).length
+            item.addView(top); item.addView(tv(if (r.points.size == 1) "定点位置" else "${if (Graph.engine.closedRoute) "一圈" else "单程"} %.0f 米 · %d 个路线点".format(length, r.points.size), 13f, Palette.muted))
             val row = hbox()
             row.addView(btn("使用") { if (Graph.engine.running) toast("请先停止模拟再切换路线") else { Graph.repository.select(r, Graph.engine, Graph.store); Graph.engine.fixedMode = r.points.size == 1; Graph.store.saveConfig(Graph.engine); tab = 0; render() } }, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(btn("编辑") { editRoute(r) }, LinearLayout.LayoutParams(0, -2, 1f))

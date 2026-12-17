@@ -3,6 +3,8 @@ package com.tinghai.campusrun.ui
 import android.Manifest
 import android.app.*
 import android.content.pm.PackageManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.location.*
 import android.os.*
 import android.view.*
@@ -14,12 +16,17 @@ import com.amap.api.services.core.LatLonPoint
 import com.amap.api.services.poisearch.PoiSearchV2
 import com.amap.api.services.geocoder.GeocodeSearch
 import com.amap.api.services.geocoder.GeocodeQuery
+import java.util.Locale
 
 class MapPickerActivity : Activity() {
     private lateinit var map: RouteMapView
     private lateinit var info: TextView
     private lateinit var search: EditText
     private lateinit var searchButton: Button
+    private lateinit var history: RouteEditHistory
+    private lateinit var undoButton: Button
+    private lateinit var redoButton: Button
+    private lateinit var pointsButton: Button
     private var routeId: String? = null
     private var original: List<Coord> = emptyList()
     private var routeName = ""
@@ -33,7 +40,7 @@ class MapPickerActivity : Activity() {
         original = saved?.points ?: emptyList()
         val root = vbox(0)
         val row = hbox().apply { setPadding(dp(12), 0, dp(12), 0) }
-        search = field("搜索地点或纬度,经度").apply { imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; setOnEditorActionListener { _, _, _ -> doSearch(); true } }
+        search = field("搜索地点或 WGS-84 纬度,经度").apply { imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; setOnEditorActionListener { _, _, _ -> doSearch(); true } }
         searchButton = btn("搜索") { doSearch() }
         search.setText(savedInstanceState?.getString("search") ?: "")
         row.addView(search, LinearLayout.LayoutParams(0, -2, 1f)); row.addView(searchButton)
@@ -41,8 +48,14 @@ class MapPickerActivity : Activity() {
         map = RouteMapView(this)
         map.restoreNativeState(savedInstanceState?.getBundle("amapState"))
         val coordinates = savedInstanceState?.getDoubleArray("points")
-        map.setPoints(if (coordinates != null) coordinates.toList().chunked(2).map { Coord(it[0], it[1]) } else original)
-        map.onChanged = { refreshInfo() }
+        @Suppress("DEPRECATION")
+        val retainedHistory = lastNonConfigurationInstance as? RouteEditHistory
+        history = retainedHistory ?: RouteEditHistory(if (coordinates != null) coordinates.toList().chunked(2).map { Coord(it[0], it[1]) } else original)
+        map.setPoints(history.points)
+        map.onChanged = { history.record(map.points); refreshInfo() }
+        map.onPointClick = { pointMenu(it) }
+        map.onLongPress = { showPointInput("长按选点", it) }
+        map.onPoiClick = { name, point -> showPointInput(name, point) }
         val mapFrame = android.widget.FrameLayout(this); mapFrame.addView(map, android.widget.FrameLayout.LayoutParams(-1, -1))
         mapFrame.addView(layerSelector(map), android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(dp(10), dp(10), dp(10), 0) })
         root.addView(mapFrame, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -55,12 +68,20 @@ class MapPickerActivity : Activity() {
         root.addView(controls)
         val foot = vbox(16); foot.setPadding(dp(16), dp(4), dp(16), dp(8))
         info = tv("", 14f).bold(); foot.addView(info)
-        foot.addView(tv("点按加点 · 拖动空白平移 · 拖动点位调整 · 双指缩放", 12f, Palette.muted))
+        foot.addView(tv("点按加点 · 长按精确选点 · 点按标记编辑 · 长按标记拖动", 12f, Palette.muted))
         val actions = hbox()
-        actions.addView(btn("撤销") { if (map.points.isNotEmpty()) map.points.removeAt(map.points.lastIndex); map.refreshRoute(); refreshInfo() }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(btn("清空") { AlertDialog.Builder(this).setTitle("清空当前点位？").setMessage("保存的路线不会受影响，直到你再次保存。").setNegativeButton("取消", null).setPositiveButton("清空") { _, _ -> map.points.clear(); map.refreshRoute(); refreshInfo() }.show() }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(btn("环形") { ring() }, LinearLayout.LayoutParams(0, -2, 1f))
+        undoButton = btn("撤销") { history.undo()?.let { map.setPoints(it); refreshInfo() } }
+        actions.addView(undoButton, LinearLayout.LayoutParams(0, -2, 1f))
+        redoButton = btn("重做") { history.redo()?.let { map.setPoints(it); refreshInfo() } }
+        actions.addView(redoButton, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(btn("清空") { AlertDialog.Builder(this).setTitle("清空当前点位？").setMessage("保存的路线不会受影响，直到你再次保存；清空后仍可撤销。").setNegativeButton("取消", null).setPositiveButton("清空") { _, _ -> applyDraft(emptyList()) }.show() }, LinearLayout.LayoutParams(0, -2, 1f))
         foot.addView(actions)
+        val tools = hbox()
+        tools.addView(btn("坐标加点") { showPointInput("坐标选点", map.center) }, LinearLayout.LayoutParams(0, -2, 1f))
+        pointsButton = btn("点位列表") { showPoints() }
+        tools.addView(pointsButton, LinearLayout.LayoutParams(0, -2, 1f))
+        tools.addView(btn("环形") { ring() }, LinearLayout.LayoutParams(0, -2, 1f))
+        foot.addView(tools)
         foot.addView(primaryButton("保存路线") { saveRoute() }, LinearLayout.LayoutParams(-1, dp(56)))
         root.addView(foot); subpage("编辑路线", root, false) { requestExit() }; refreshInfo()
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { requestExit() }
@@ -68,6 +89,45 @@ class MapPickerActivity : Activity() {
     private fun refreshInfo() {
         val length = RouteGeometry.build(map.points, Graph.engine.closedRoute).length
         info.text = if (map.points.size < 2) "${map.points.size} 个点 · 单点保存为定点位置" else "${map.points.size} 个点 · ${if (Graph.engine.closedRoute) "一圈" else "单程"} %.0f 米 · 约 %d 分 %02d 秒".format(length, (length / Graph.engine.speed).toInt() / 60, (length / Graph.engine.speed).toInt() % 60)
+        if (::undoButton.isInitialized) { undoButton.isEnabled = history.canUndo; redoButton.isEnabled = history.canRedo; pointsButton.isEnabled = map.points.isNotEmpty() }
+    }
+    private fun applyDraft(next: List<Coord>, fit: Boolean = false) {
+        history.record(next); map.setPoints(history.points)
+        if (fit) map.fitRoute()
+        refreshInfo()
+    }
+    private fun showPointInput(title: String, point: Coord, index: Int? = null) {
+        coordinateDialog(title, point, if (index == null) "添加点位" else "应用修改", { value ->
+            val next = map.points.toMutableList()
+            if (index == null) next.add(value) else next[index] = value
+            applyDraft(next); map.centerOn(value)
+        }, { map.centerOn(it) })
+    }
+    private fun showPoints() {
+        if (map.points.isEmpty()) return
+        val entries = map.points.mapIndexed { index, point ->
+            val gps = Geo.mapToSystem(point)
+            "${index + 1}${if (index == 0) " · 起点" else ""}   %.6f, %.6f".format(Locale.US, gps.lat, gps.lng)
+        }
+        AlertDialog.Builder(this).setTitle("点位列表 · WGS-84").setItems(entries.toTypedArray()) { _, index -> pointMenu(index) }.setNegativeButton("关闭", null).show()
+    }
+    private fun pointMenu(index: Int) {
+        val point = map.points.getOrNull(index) ?: return
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions.add("精确修改坐标" to { showPointInput("编辑点位 ${index + 1}", point, index) })
+        actions.add("定位到此点" to { map.centerOn(point) })
+        actions.add("复制 GPS 坐标" to {
+            val gps = Geo.mapToSystem(point)
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("WGS-84", "%.7f, %.7f".format(Locale.US, gps.lat, gps.lng)))
+            toast("已复制 WGS-84 坐标")
+        })
+        fun swap(other: Int) { val next = map.points.toMutableList(); val old = next[index]; next[index] = next[other]; next[other] = old; applyDraft(next) }
+        if (index > 0) actions.add("向前移动一位" to { swap(index - 1) })
+        if (index < map.points.lastIndex) actions.add("向后移动一位" to { swap(index + 1) })
+        if (index > 0 && Graph.engine.closedRoute) actions.add("将此点作为起点" to { applyDraft(map.points.drop(index) + map.points.take(index)) })
+        actions.add("删除点位" to { applyDraft(map.points.filterIndexed { i, _ -> i != index }); toast("点位已删除，可撤销") })
+        AlertDialog.Builder(this).setTitle("点位 ${index + 1}${if (index == 0) " · 起点" else ""}")
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }.setNegativeButton("关闭", null).show()
     }
     private fun ring() {
         val input = field("半径（米），例如 64", "64").apply { inputType = 8194 }
@@ -75,16 +135,16 @@ class MapPickerActivity : Activity() {
         dialog.setOnShowListener { dialog.getButton(-1).setOnClickListener {
             val radius = input.text.toString().toDoubleOrNull()
             if (radius == null || !radius.isFinite() || radius !in 5.0..5000.0) { input.error = "请输入 5–5000 米"; return@setOnClickListener }
-            map.points.clear(); repeat(36) { val angle = 2 * Math.PI * it / 36; map.points.add(Geo.offset(map.center, radius * kotlin.math.cos(angle), radius * kotlin.math.sin(angle))) }
-            map.refreshRoute(); map.fitRoute(); refreshInfo(); dialog.dismiss()
+            val points = (0 until 36).map { val angle = 2 * Math.PI * it / 36; Geo.offset(map.center, radius * kotlin.math.cos(angle), radius * kotlin.math.sin(angle)) }
+            runCatching { applyDraft(points, true) }.onSuccess { dialog.dismiss() }.onFailure { input.error = it.message }
         } }; dialog.show()
     }
     private fun doSearch() {
         if (!searchButton.isEnabled) return
         val query = search.text.toString().trim()
         if (query.isEmpty()) { search.error = "请输入地点名称或坐标"; return }
-        val pair = query.split(',', '，', ' ').filter { it.isNotBlank() }.mapNotNull { it.toDoubleOrNull() }
-        if (pair.size == 2 && pair[0].isFinite() && pair[1].isFinite() && pair[0] in -85.0..85.0 && pair[1] in -180.0..180.0) { map.centerOn(Geo.wgsToGCJ(Coord(pair[0], pair[1]))); toast("已移动到 WGS-84 坐标位置"); return }
+        val pair = runCatching { CoordinateSystem.parsePair(query) }.getOrElse { search.error = it.message; return }
+        if (pair != null) { val point = CoordinateSystem.WGS84.toMap(pair); map.centerOn(point); showPointInput("坐标选点", point); return }
         if (!AmapAccess.consent) { AmapAccess.showConsent(this) { doSearch() }; return }
         if (!AmapConfig.validKey(AmapAccess.key)) { AmapAccess.showSettings(this) {}; return }
         AmapAccess.initialize()
@@ -106,7 +166,7 @@ class MapPickerActivity : Activity() {
                 }
                 runOnUiThread { if (!isFinishing && !isDestroyed) {
                     if (results.isEmpty()) toast("没有找到地点，请输入详细地址或坐标")
-                    else AlertDialog.Builder(this).setTitle("选择搜索结果").setItems(results.map { it.first }.toTypedArray()) { _, i -> map.centerOn(results[i].second); toast("已移动到该地点，点地图添加路线点") }.setNegativeButton("取消", null).show()
+                    else AlertDialog.Builder(this).setTitle("选择搜索结果").setItems(results.map { it.first }.toTypedArray()) { _, i -> map.centerOn(results[i].second); showPointInput("搜索结果选点", results[i].second) }.setNegativeButton("取消", null).show()
                 } }
             } catch (e: Exception) { runOnUiThread { if (!isFinishing && !isDestroyed) toast(if (e is AMapException) AmapConfig.searchError(e.errorCode) else "搜索失败，请检查网络或输入坐标") } }
             finally { runOnUiThread { handler.postDelayed({ if (!isDestroyed) { searchButton.isEnabled = true; searchButton.text = "搜索" } }, 1500) } }
@@ -158,5 +218,7 @@ class MapPickerActivity : Activity() {
     override fun onPause() { map.pauseMap(); super.onPause() }
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putBundle("amapState", Bundle().also { map.saveMapState(it) }); outState.putString("id", routeId); outState.putDoubleArray("points", map.points.flatMap { listOf(it.lat, it.lng) }.toDoubleArray()); outState.putDouble("centerLat", map.center.lat); outState.putDouble("centerLng", map.center.lng); outState.putInt("zoom", map.zoom); outState.putString("search", search.text.toString()) }
     override fun onDestroy() { map.destroyMap(); handler.removeCallbacksAndMessages(null); locationListener?.let { runCatching { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) } }; super.onDestroy() }
+    @Deprecated("Retain only pure edit history across configuration changes")
+    override fun onRetainNonConfigurationInstance(): Any = history
     private fun toast(message: String) { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
 }

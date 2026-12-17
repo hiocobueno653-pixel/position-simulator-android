@@ -14,7 +14,7 @@ import com.tinghai.campusrun.core.*
 /** Official AMap renderer. Route points and the camera are GCJ-02, with no second conversion. */
 class RouteMapView(context: Context) : FrameLayout(context) {
     val points = ArrayList<Coord>()
-    var center = Coord(31.230416, 121.473701)
+    var center = Geo.wgsToGCJ(Coord(31.230416, 121.473701))
         private set
     var zoom = 16
         private set
@@ -23,6 +23,9 @@ class RouteMapView(context: Context) : FrameLayout(context) {
     var marker: Coord? = null
         set(value) { field = value; renderPosition() }
     var onChanged: (() -> Unit)? = null
+    var onPointClick: ((Int) -> Unit)? = null
+    var onLongPress: ((Coord) -> Unit)? = null
+    var onPoiClick: ((String, Coord) -> Unit)? = null
     var layer = MapLayer.from(Graph.store.getString("mapLayer"))
         private set
     var closedPreview = Graph.engine.closedRoute
@@ -74,9 +77,9 @@ class RouteMapView(context: Context) : FrameLayout(context) {
             addView(view, LayoutParams(-1, -1)); view.onCreate(pendingState)
             val map = view.map; nativeMap = map
             map.uiSettings.apply {
+                setAllGesturesEnabled(interactive)
                 isZoomControlsEnabled = false; isMyLocationButtonEnabled = false
                 isScaleControlsEnabled = true; isRotateGesturesEnabled = false; isTiltGesturesEnabled = false
-                setAllGesturesEnabled(interactive)
             }
             map.isMyLocationEnabled = false
             map.mapType = if (layer == MapLayer.SATELLITE) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
@@ -89,9 +92,20 @@ class RouteMapView(context: Context) : FrameLayout(context) {
                 if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) parent?.requestDisallowInterceptTouchEvent(false)
             }
             map.setOnMapClickListener { point ->
-                if (editable && points.size < 2000 && point.latitude in -85.0..85.0) {
-                    points.add(point.coord()); refreshRoute(); onChanged?.invoke()
+                if (editable) {
+                    if (points.size >= 2000) Toast.makeText(context, "路线最多支持 2000 个点", Toast.LENGTH_SHORT).show()
+                    else if (point.latitude in -85.0..85.0) { points.add(point.coord()); refreshRoute(); onChanged?.invoke() }
                 }
+            }
+            map.setOnMapLongClickListener { point -> if (editable && point.latitude in -85.0..85.0) onLongPress?.invoke(point.coord()) }
+            map.setOnPOIClickListener { poi ->
+                val point = poi.coordinate
+                if (editable && point != null && point.latitude in -85.0..85.0) onPoiClick?.invoke(poi.name ?: "地图地点", point.coord())
+            }
+            map.setOnMarkerClickListener { handle ->
+                val index = handle.getObject() as? Int
+                if (editable && index != null && index in points.indices) onPointClick?.invoke(index)
+                true
             }
             map.setOnMarkerDragListener(object : AMap.OnMarkerDragListener {
                 override fun onMarkerDragStart(handle: Marker) = Unit
