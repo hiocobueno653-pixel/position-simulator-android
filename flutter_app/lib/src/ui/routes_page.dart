@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../core/geo.dart';
 import '../core/models.dart';
+import '../core/gpx.dart';
+import '../platform/native_bridge.dart';
+import 'coordinate_dialog.dart';
 import '../state/app_state.dart';
-import 'map_editor_page.dart';
+import 'amap_editor_page.dart';
 import 'theme.dart';
 
 class RoutesPage extends StatefulWidget {
@@ -85,7 +88,7 @@ class _RoutesPageState extends State<RoutesPage> {
 
   Widget _routeCard(BuildContext context, SavedRoute r) {
     final active = state.selectedId == r.id;
-    final len = RouteGeometryHelper.length(r.points);
+    final len = RouteGeometryHelper.length(r.points,closed:state.engine.closedRoute);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: GlassCard(
@@ -128,6 +131,7 @@ class _RoutesPageState extends State<RoutesPage> {
                 PopupMenuItem(value: 'rename', child: Text('重命名')),
                 PopupMenuItem(value: 'delete', child: Text('删除路线')),
                 PopupMenuItem(value: 'gpx', child: Text('查看 GPX')),
+                PopupMenuItem(value: 'export', child: Text('导出 GPX 文件')),
               ],
             ),
           ],
@@ -137,12 +141,16 @@ class _RoutesPageState extends State<RoutesPage> {
   }
 
   Future<void> _menu(BuildContext context, SavedRoute r, String action) async {
+    if(state.running && !['gpx','export'].contains(action)) {ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('请先停止模拟再编辑路线')));return;}
     switch (action) {
+      case 'export':
+        await NativeBridge.call('saveDocument',{'name':'${r.name}.gpx','mime':'application/gpx+xml','content':GpxFiles.export(r.name,r.points)});
+        break;
       case 'edit':
         final pts = await Navigator.push<List<Coord>>(
           context,
           MaterialPageRoute(
-            builder: (_) => MapEditorPage(
+            builder: (_) => AmapEditorPage(
               state: state,
               initial: r.points,
               initialName: r.name,
@@ -222,7 +230,7 @@ class _RoutesPageState extends State<RoutesPage> {
     final pts = await Navigator.push<List<Coord>>(
       context,
       MaterialPageRoute(
-        builder: (_) => MapEditorPage(state: state, initial: const []),
+        builder: (_) => AmapEditorPage(state: state, initial: const []),
       ),
     );
     if (pts != null && pts.isNotEmpty) {
@@ -233,89 +241,19 @@ class _RoutesPageState extends State<RoutesPage> {
 
   Future<void> _newByCoord(BuildContext context) async {
     if (state.running) return;
-    final coordController = TextEditingController(
-      text: '31.230416, 121.473701',
-    );
-    final nameController = TextEditingController(text: '定点位置');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('坐标新建'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(labelText: '名称'),
-            ),
-            TextField(
-              controller: coordController,
-              decoration: const InputDecoration(labelText: '纬度, 经度（WGS-84）'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final parts = coordController.text.split(RegExp(r'[,，\s]+'));
-    if (parts.length < 2) return;
-    final lat = double.tryParse(parts[0]);
-    final lng = double.tryParse(parts[1]);
-    if (lat == null || lng == null) return;
-    final mapCoord = CoordinateSystem.wgs84.toMap(Coord(lat, lng));
-    final r = state.saveRoute(nameController.text, [mapCoord]);
-    state.selectRoute(r);
+    final point=await showCoordinateDialog(context,Geo.wgsToGcj(const Coord(31.230416,121.473701)),title:'坐标新建',confirm:'保存定点');
+    if(point!=null) {final r=state.saveRoute('定点位置',[point]);state.selectRoute(r);}
+    return;
   }
 
   Future<void> _importGpx(BuildContext context) async {
-    final c = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('导入 GPX 文本'),
-        content: SizedBox(
-          width: 500,
-          child: TextField(
-            controller: c,
-            maxLines: 8,
-            decoration: const InputDecoration(
-              hintText: '<gpx ...><trkpt lat=".." lon=".."/></gpx>',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('导入'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final m = RegExp(r'lat\s*=\s*"([-0-9.]+)"[^>]*lon\s*=\s*"([-0-9.]+)"')
-        .allMatches(c.text);
-    final pts = m
-        .map(
-          (x) => Geo.wgsToGcj(Coord(double.parse(x[1]!), double.parse(x[2]!))),
-        )
-        .toList();
-    if (pts.isEmpty) return;
-    final r = state.saveRoute('导入的路线', pts);
-    state.selectRoute(r);
+    if(state.running) return;
+    try {
+      final text=await NativeBridge.call('openGpxDocument');
+      if(text is! String || !context.mounted) return;
+      final parsed=GpxFiles.parse(text);final r=state.saveRoute(parsed.name,parsed.points);state.selectRoute(r);
+    } catch(e) {if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('导入失败：$e')));}
+    return;
   }
 
   Future<void> _useDefaultRing(BuildContext context) async {
@@ -327,23 +265,15 @@ class _RoutesPageState extends State<RoutesPage> {
   }
 
   String _gpx(SavedRoute r) {
-    final b = StringBuffer(
-      '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.0" creator="位置模拟 5.0 Flutter">\n<trk><name>${r.name}</name><trkseg>\n',
-    );
-    for (final p in r.points) {
-      final w = Geo.gcjToWgs(p);
-      b.writeln('<trkpt lat="${w.lat}" lon="${w.lng}"/>');
-    }
-    b.write('</trkseg></trk></gpx>');
-    return b.toString();
+    return GpxFiles.export(r.name,r.points);
   }
 }
 
 class RouteGeometryHelper {
-  static double length(List<Coord> points) {
+  static double length(List<Coord> points,{bool closed=true}) {
     if (points.length < 2) return 0;
     var s = 0.0;
-    for (var i = 0; i < points.length; i++) {
+    for (var i = 0; i < points.length-(closed?0:1); i++) {
       s += Geo.distance(points[i], points[(i + 1) % points.length]);
     }
     return s;

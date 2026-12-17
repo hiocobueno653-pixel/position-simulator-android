@@ -162,6 +162,7 @@ enum CoordinateSystem {
   const CoordinateSystem(this.title);
 
   Coord toMap(Coord value) {
+    validateCoordinate(value);
     switch (this) {
       case CoordinateSystem.wgs84:
         return Geo.wgsToGcj(value);
@@ -173,6 +174,7 @@ enum CoordinateSystem {
   }
 
   Coord fromMap(Coord value) {
+    validateCoordinate(value);
     switch (this) {
       case CoordinateSystem.wgs84:
         return Geo.gcjToWgs(value);
@@ -181,5 +183,40 @@ enum CoordinateSystem {
       case CoordinateSystem.bd09:
         return Geo.gcjToBd(value);
     }
+  }
+}
+
+/// Keep a precise canonical map point while the user switches display systems.
+class CoordinateDraft {
+  Coord anchor;
+  CoordinateSystem system;
+  late String latitude, longitude;
+  CoordinateDraft(this.anchor, [this.system = CoordinateSystem.wgs84]) {
+    validateCoordinate(anchor);
+    _display();
+  }
+  void _display() {
+    final c = system.fromMap(anchor);
+    latitude = c.lat.toStringAsFixed(7);
+    longitude = c.lng.toStringAsFixed(7);
+  }
+
+  Coord read(String lat, String lng) {
+    final point = Coord(
+      double.tryParse(lat.trim()) ?? double.nan,
+      double.tryParse(lng.trim()) ?? double.nan,
+    );
+    validateCoordinate(point);
+    return point == Coord(double.parse(latitude), double.parse(longitude))
+        ? anchor
+        : system.toMap(point);
+  }
+
+  void switchTo(CoordinateSystem next, String lat, String lng) {
+    final point = read(lat, lng);
+    next.fromMap(point);
+    anchor = point;
+    system = next;
+    _display();
   }
 }

@@ -13,7 +13,7 @@ class NfcPage extends StatefulWidget {
   State<NfcPage> createState() => _NfcPageState();
 }
 
-class _NfcPageState extends State<NfcPage> {
+class _NfcPageState extends State<NfcPage> with WidgetsBindingObserver {
   int _mode = 0; // 0 read 1 write 2 emulate
   bool _compat = false;
   bool _uri = false;
@@ -25,6 +25,7 @@ class _NfcPageState extends State<NfcPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _text.text = s.nfcText;
     _uri = s.nfcUriMode;
     _selectMode(0);
@@ -32,6 +33,8 @@ class _NfcPageState extends State<NfcPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _text.dispose();
     NativeBridge.call('nfcStopReader');
     NativeBridge.call('keepScreenOn', false);
     super.dispose();
@@ -40,6 +43,7 @@ class _NfcPageState extends State<NfcPage> {
   void _selectMode(int m) {
     _mode = m;
     NativeBridge.call('nfcStopReader');
+    NativeBridge.call('nfcCancelWrite');
     _readerStarted = false;
     if (m != 2) {
       NativeBridge.call('keepScreenOn', false);
@@ -52,7 +56,10 @@ class _NfcPageState extends State<NfcPage> {
 
   Future<void> _startReader() async {
     if (_mode == 2) return;
-    final ok = await NativeBridge.call('nfcStartReader', {'compat': _compat});
+    final ok = await NativeBridge.call('nfcStartReader', {
+      'compat': _mode == 0 && _compat,
+    });
+    if (!mounted) return;
     _readerStarted = ok == true;
     setState(() {});
   }
@@ -187,6 +194,11 @@ class _NfcPageState extends State<NfcPage> {
   }
 
   Future<void> _prepareWrite() async {
+    if (!s.hasNfc || !s.nfcOn) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('此设备不支持 NFC 或 NFC 未开启')));
+      return;
+    }
     final value = _text.text;
     List<int> bytes;
     try {
@@ -274,10 +286,11 @@ class _NfcPageState extends State<NfcPage> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('启用手机 NDEF 标签模拟'),
                 value: s.nfcEnabled,
-                onChanged: !supported
+                onChanged: !supported || !s.nfcOn
                     ? null
                     : (v) async {
-                        final r = await s.nfcSetEnabled(v);
+                        Map<String,dynamic> r;
+                        try {r=await s.nfcSetEnabled(v);} catch(e) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));return;}
                         if (v && r['ok'] != true && mounted)
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -295,7 +308,7 @@ class _NfcPageState extends State<NfcPage> {
               ),
               const SizedBox(height: 4),
               const Text(
-                '模拟只读 NDEF 文字／网址标签（AID D2760000850101）。保持 NFC 开启、屏幕点亮并解锁；部分设备需在系统 NFC 设置中把位置模拟选为默认 NFC 服务。5.0 已改为 payment 类别并自动保持屏幕常亮。',
+                '模拟只读 NDEF 文字／网址标签。请保持 NFC 开启、屏幕点亮并解锁，将另一台手机或读卡器靠近感应区。此功能使用普通标签类别，无需更改默认付款应用。',
                 style: TextStyle(fontSize: 12, color: Palette.muted),
               ),
             ],
@@ -324,5 +337,18 @@ class _NfcPageState extends State<NfcPage> {
           ),
       ],
     );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      s.refreshStatus();
+      if (_mode == 2) {
+        NativeBridge.call('keepScreenOn', true);
+      } else {
+        _startReader();
+      }
+    }
+    if (state == AppLifecycleState.paused) NativeBridge.call('nfcCancelWrite');
   }
 }

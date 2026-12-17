@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import '../platform/amap.dart';
 import 'diagnostics_page.dart';
 import 'nfc_page.dart';
 import 'sensors_page.dart';
@@ -19,15 +20,23 @@ class SettingsPage extends StatelessWidget {
           '设置',
           style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800),
         ),
-        const Text(
-          '位置模拟 5.0.0 · Flutter 重写版',
-          style: TextStyle(fontSize: 12, color: Palette.muted),
+        Text(
+          '位置模拟 ${state.appVersion}',
+          style: const TextStyle(fontSize: 12, color: Palette.muted),
         ),
         const SectionTitle('工具'),
         GlassCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
+              ListTile(
+                leading: const Icon(Icons.map_outlined, color: Palette.primary),
+                title: const Text('高德地图设置'),
+                subtitle: const Text('标准／卫星地图 · Key 与隐私'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showAmapSettings(context, state.maps),
+              ),
+              const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.nfc_rounded, color: Palette.primary),
                 title: const Text('NFC 工具'),
@@ -100,18 +109,21 @@ class SettingsPage extends StatelessWidget {
         GlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: const [
+            children: [
               Text(
-                '位置模拟 5.0.0',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                '位置模拟 ${state.appVersion}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                ),
               ),
-              SizedBox(height: 4),
-              Text(
-                '原 Kotlin 4.2 的全功能 Flutter 重写。UI 与全部轨迹/几何/NDEF 计算使用 Dart，Android TestProvider 定位、前台服务与 HCE 由平台通道实现。',
+              const SizedBox(height: 4),
+              const Text(
+                '高德真实标准／卫星地图，支持定点与路线模拟、普通 NFC 标签读写及手机标签模拟。路线和记录保存在本机；地图与搜索需要联网。卫星影像不是实时画面。',
                 style: TextStyle(fontSize: 12, color: Palette.muted),
               ),
-              SizedBox(height: 4),
-              Text(
+              const SizedBox(height: 4),
+              const Text(
                 '无卡密、无账号、无授权服务器。',
                 style: TextStyle(fontSize: 12, color: Palette.muted),
               ),

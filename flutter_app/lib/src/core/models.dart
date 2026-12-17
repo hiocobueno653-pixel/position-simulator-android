@@ -1,5 +1,23 @@
 /// 位置模拟 Flutter 版的纯 Dart 数据模型（不依赖 Flutter/Android）。
 
+void validateCoordinate(Coord point) {
+  if (!point.lat.isFinite ||
+      !point.lng.isFinite ||
+      point.lat < -85 ||
+      point.lat > 85 ||
+      point.lng < -180 ||
+      point.lng > 180) {
+    throw ArgumentError('纬度须在 -85～85，经度须在 -180～180');
+  }
+}
+
+void validateRoute(List<Coord> points) {
+  if (points.length > 2000) throw ArgumentError('路线最多支持 2000 个点');
+  for (final p in points) {
+    validateCoordinate(p);
+  }
+}
+
 class Coord {
   final double lat;
   final double lng;

@@ -11,7 +11,7 @@ void main() {
     await s.init();
     final r = s.saveRoute('r', [
       const Coord(31.230416, 121.473701),
-      const Coord(31.2305, 121.4738),
+      const Coord(31.231416, 121.473701),
     ]);
     s.selectRoute(r);
     expect(s.routes.length, 1);

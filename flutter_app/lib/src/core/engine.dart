@@ -137,7 +137,18 @@ class CampusRunEngine {
 
   void replaceRoute(List<Coord> points) {
     if (running) throw StateError('请先停止模拟再编辑路线');
-    if (points.length > 2000) throw ArgumentError('点位过多');
+    validateRoute(points);
+    if (points.any(
+      (p) =>
+          !p.lat.isFinite ||
+          !p.lng.isFinite ||
+          p.lat < -85 ||
+          p.lat > 85 ||
+          p.lng < -180 ||
+          p.lng > 180,
+    )) {
+      throw ArgumentError('坐标超出有效范围');
+    }
     _routePoints
       ..clear()
       ..addAll(points);
@@ -165,6 +176,7 @@ class CampusRunEngine {
   void movePointAtIndex(int index, Coord c) {
     if (running) throw StateError('请先停止模拟再编辑路线');
     if (index < 0 || index >= _routePoints.length) return;
+    validateCoordinate(c);
     _routePoints[index] = c;
     _routeIsCustom = true;
     rebuildCache();
@@ -182,6 +194,8 @@ class CampusRunEngine {
   }
 
   void buildDefaultRouteAround(Coord center, [double radius = 40.0]) {
+    if(running) throw StateError('请先停止模拟再编辑路线');
+    validateCoordinate(center);
     _routePoints.clear();
     final r = math.max(radius, 30.0 / (2 * math.pi));
     for (var i = 0; i < 36; i++) {
@@ -216,10 +230,8 @@ class CampusRunEngine {
       return false;
     }
     if (!fixedMode && (_routePoints.length < 2 || routeLength < 30.0)) {
-      final c = _routePoints.isNotEmpty
-          ? _routePoints[0]
-          : const Coord(31.230416, 121.473701);
-      buildDefaultRouteAround(c, 40.0);
+      lastStopReason='移动路线至少需要两个点且长度不小于 30 米';
+      return false;
     }
     resetProgress();
     _running = true;
@@ -499,6 +511,7 @@ class CampusRunEngine {
   }
 
   String cadenceAdvice() {
+    if(!_running || userPaused || fixedMode) return '设定步频 ${_cadence.toStringAsFixed(0)} 步/分 · 仅在本应用统计';
     final stride = strideLength();
     if (cadenceEff <= 0.0 || _speed <= 0.0) return '速度是 0，没有步';
     if (stride > 1.05)

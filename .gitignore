@@ -6,6 +6,9 @@ android/local.properties
 android/signing.properties
 android/amap.properties
 android/keystore/
+**/amap.properties
+**/signing.properties
+**/keystore/
 work/
 dist/
 tools/__pycache__/

@@ -10,11 +10,19 @@ import '../core/engine.dart';
 import '../core/models.dart';
 import '../core/motion_sim.dart';
 import '../core/ndef_codec.dart';
+import '../core/route_geometry.dart';
 import '../platform/native_bridge.dart';
+import '../platform/amap.dart';
+import '../core/geo.dart';
 
 /// 全局应用状态：Dart 引擎 + 路线库 + 记录 + 与 Android 平台桥的状态。
 class AppState extends ChangeNotifier {
-  final CampusRunEngine engine = CampusRunEngine();
+  final Stopwatch _clock = Stopwatch()..start();
+  final int _origin = DateTime.now().millisecondsSinceEpoch;
+  int _now() => _origin + _clock.elapsedMilliseconds;
+  late final CampusRunEngine engine = CampusRunEngine(nowProvider: _now);
+  final AmapSettings maps = AmapSettings();
+  String appVersion = '5.1.0';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -28,6 +36,8 @@ class AppState extends ChangeNotifier {
   Timer? _timer;
   int _tickCount = 0;
   bool _lastRunNotified = false;
+  bool _tickBusy = false;
+  int _generation = 0;
 
   // ---- persistence keys ----
   static const _kRoutes = 'position_simulator.routes.v1';
@@ -77,6 +87,8 @@ class AppState extends ChangeNotifier {
     _readAll();
     NativeBridge.attach();
     NativeBridge.onEvent = (method, args) {
+      if(method=='stopSimulation') stopSimulation();
+      if(method=='togglePause' && running) pauseOrResume();
       if (method == 'onResume' || method == 'onPermissionResult')
         refreshStatus();
       if (method == 'nfcTag' && args is Map) {
@@ -103,6 +115,11 @@ class AppState extends ChangeNotifier {
     };
     await refreshStatus();
     initialized = true;
+    await maps.refresh();
+    try {
+      final v = await NativeBridge.call('appVersion');
+      if (v is String && v.isNotEmpty) appVersion = v;
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -203,11 +220,28 @@ class AppState extends ChangeNotifier {
   // ===================== route library =====================
 
   SavedRoute saveRoute(String name, List<Coord> points, {String? id}) {
+    if (running) throw StateError('请先停止模拟再编辑路线');
+    if (points.isEmpty ||
+        points.length > 2000 ||
+        points.any(
+          (p) =>
+              !p.lat.isFinite ||
+              !p.lng.isFinite ||
+              p.lat < -85 ||
+              p.lat > 85 ||
+              p.lng < -180 ||
+              p.lng > 180,
+        )) {
+      throw ArgumentError('路线坐标无效或点位过多');
+    }
+    if (points.length > 1 && RouteGeometry.build(points).closedLength < 30.0) {
+      throw ArgumentError('路线至少需要 30 米');
+    }
     final useId = id ?? '${DateTime.now().microsecondsSinceEpoch}';
     final r = SavedRoute(
       id: useId,
       name: name.trim().isEmpty ? '未命名路线' : name.trim(),
-      points: List.of(points),
+      points: List.unmodifiable(points),
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
     routes.removeWhere((e) => e.id == useId);
@@ -218,6 +252,7 @@ class AppState extends ChangeNotifier {
   }
 
   void deleteRoute(String id) {
+    if (running) throw StateError('请先停止模拟再删除路线');
     routes.removeWhere((r) => r.id == id);
     if (selectedId == id) {
       selectedId = '';
@@ -258,8 +293,19 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    if (engine.routeSize < 1 && !engine.fixedMode) {
+    if (engine.fixedMode && engine.routeSize < 1) {
+      message = '请先选择一个定点位置';
+      notifyListeners();
+      return false;
+    }
+    if (engine.routeSize < 1) {
       message = '请先创建路线或在路线页选择定位';
+      notifyListeners();
+      return false;
+    }
+    if (!engine.fixedMode &&
+        (engine.routeSize < 2 || engine.routeLength < 30)) {
+      message = '请选择至少 30 米的路线';
       notifyListeners();
       return false;
     }
@@ -269,10 +315,36 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    await NativeBridge.call('startKeepAlive');
-    engine.start(DateTime.now().millisecondsSinceEpoch);
+    try {
+      await NativeBridge.call('startKeepAlive');
+    } catch (e) {
+      // 前台服务启动失败：必须回滚已经安装的 TestProvider，并给 UI 返回错误。
+      try {
+        await NativeBridge.call('mockStop');
+      } catch (_) {}
+      message = '无法启动前台服务：$e';
+      notifyListeners();
+      return false;
+    }
+    if (!engine.start(_now())) {
+      try {
+        await NativeBridge.call('mockStop');
+        await NativeBridge.call('stopKeepAlive');
+      } catch (_) {}
+      message = engine.lastStopReason ?? '启动失败';
+      notifyListeners();
+      return false;
+    }
     _lastRunNotified = false;
     _tickCount = 0;
+    // 首次定位点必须在 startSimulation 返回成功之前送进系统：否则到下一 tick 前有 1 秒空窗。
+    final first = await NativeBridge.mockPush(engine.makeLocation().toMap());
+    if (first['ok'] != true) {
+      message = '${first['error'] ?? '位置输出失败'}';
+      engine.stopWithReason(message ?? '位置输出失败');
+      await _finishRun();
+      return false;
+    }
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     message = null;
@@ -281,27 +353,40 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _tick() async {
-    if (!engine.running) return;
-    engine.tick(DateTime.now().millisecondsSinceEpoch);
-    final loc = engine.makeLocation();
-    final res = await NativeBridge.mockPush(loc.toMap());
-    if (res['ok'] != true) {
-      message = '${res['error'] ?? '模拟定位中断'}';
-      engine.stopWithReason(message ?? '模拟定位中断');
+    if (!engine.running || _tickBusy) return;
+    _tickBusy = true;
+    final generation = _generation;
+    try {
+      engine.tick(_now());
+      final loc = engine.makeLocation();
+      final res = await NativeBridge.mockPush(loc.toMap());
+      if (generation != _generation) return;
+      if (res['ok'] != true) {
+        message = '${res['error'] ?? '模拟定位中断'}';
+        engine.stopWithReason(message ?? '模拟定位中断');
+      }
+      motion.tick(1.0, engine.effectiveCadence());
+      _tickCount++;
+      if (_tickCount % 5 == 0 && engine.running) saveSettings();
+      if (!engine.running) await _finishRun();
+      notifyListeners();
+    } catch (e) {
+      if (generation != _generation) return;
+      message = '系统定位输出失败：$e';
+      engine.stopWithReason(message!);
+      await _finishRun();
+    } finally {
+      _tickBusy = false;
     }
-    motion.tick(1.0, engine.effectiveCadence());
-    _tickCount++;
-    if (_tickCount % 5 == 0 && engine.running) saveSettings();
-    if (!engine.running) _finishRun();
-    notifyListeners();
   }
 
   void pauseOrResume() {
-    engine.togglePause(DateTime.now().millisecondsSinceEpoch);
+    engine.togglePause(_now());
     notifyListeners();
   }
 
   Future<void> stopSimulation() async {
+    _generation++;
     engine.stop();
     await _finishRun();
   }
@@ -311,8 +396,12 @@ class AppState extends ChangeNotifier {
     _lastRunNotified = true;
     _timer?.cancel();
     _timer = null;
-    await NativeBridge.call('mockStop');
-    await NativeBridge.call('stopKeepAlive');
+    try {
+      await NativeBridge.call('mockStop');
+    } catch (_) {}
+    try {
+      await NativeBridge.call('stopKeepAlive');
+    } catch (_) {}
     if (engine.startDate > 0) {
       records.insert(
         0,
@@ -343,6 +432,7 @@ class AppState extends ChangeNotifier {
   // ===================== NFC =====================
 
   Future<Map<String, dynamic>> nfcSetEnabled(bool on) async {
+    if(on) await nfcConfigure(nfcText,nfcUriMode);
     final r = await NativeBridge.call('nfcSetEnabled', on);
     if (r is Map && r['ok'] == true) {
       nfcEnabled = on;
@@ -353,6 +443,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> nfcConfigure(String text, bool uriMode) async {
+    final bytes=uriMode?NdefCodec.uri(text):NdefCodec.text(text);
+    if(bytes.length>4096) throw ArgumentError('模拟标签最多支持 4096 个 NDEF 字节');
     nfcText = text;
     nfcUriMode = uriMode;
     saveNfc();
@@ -378,7 +470,7 @@ class AppState extends ChangeNotifier {
   double get speedPace => engine.speed;
   String get formattedCoordinate {
     if (engine.routeSize == 0) return '尚未选择模拟位置';
-    final w = engine.currentCoordinate();
+    final w = Geo.mapToSystem(engine.currentCoordinate());
     return 'WGS-84 ${w.lat.toStringAsFixed(6)}, ${w.lng.toStringAsFixed(6)}';
   }
 
@@ -397,4 +489,11 @@ class AppState extends ChangeNotifier {
 
   static double clampNum(double v, double lo, double hi) =>
       math.min(math.max(v, lo), hi);
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    maps.dispose();
+    super.dispose();
+  }
 }

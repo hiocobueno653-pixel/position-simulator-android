@@ -1,0 +1,4 @@
+-keep class com.amap.** { *; }
+-keep class com.autonavi.** { *; }
+-keep class com.loc.** { *; }
+-keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod

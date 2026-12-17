@@ -17,6 +17,10 @@ class NdefCodec {
     'https://',
     'tel:',
     'mailto:',
+    'ftp://anonymous:anonymous@', 'ftp://ftp.', 'ftps://', 'sftp://', 'smb://', 'nfs://',
+    'ftp://', 'dav://', 'news:', 'telnet://', 'imap:', 'rtsp://', 'urn:', 'pop:', 'sip:',
+    'sips:', 'tftp:', 'btspp://', 'btl2cap://', 'btgoep://', 'tcpobex://', 'irdaobex://',
+    'file://', 'urn:epc:id:', 'urn:epc:tag:', 'urn:epc:pat:', 'urn:epc:raw:', 'urn:epc:', 'urn:nfc:',
   ];
 
   static Uint8List text(String value, [String language = 'zh']) {
@@ -118,17 +122,16 @@ class NdefCodec {
         out.add(
           NdefEntry(
             '文字',
-            utf8.decode(payload.sublist(1 + langLength), allowMalformed: true),
+            (payload[0]&0x80)==0 ? utf8.decode(payload.sublist(1+langLength),allowMalformed:true) : _utf16(payload.sublist(1+langLength)),
           ),
         );
       } else if (tnf == 1 && type.length == 1 && type[0] == 0x55) {
         if (payload.isEmpty) throw ArgumentError('网址记录为空');
         final idx = payload[0];
-        final all = [...prefixes, 'ftp://', 'file://', 'urn:nfc:'];
         out.add(
           NdefEntry(
             '网址',
-            (idx < all.length ? all[idx] : '') +
+            (idx < prefixes.length ? prefixes[idx] : '') +
                 utf8.decode(payload.sublist(1), allowMalformed: true),
           ),
         );
@@ -142,5 +145,13 @@ class NdefCodec {
     }
     if (!ended || at != bytes.length) throw ArgumentError('NDEF 消息结束标记无效');
     return out;
+  }
+
+  static String _utf16(List<int> bytes) {
+    if(bytes.length.isOdd) throw ArgumentError('UTF-16 文字记录长度无效');
+    var offset=0;var little=false;
+    if(bytes.length>=2 && bytes[0]==0xff && bytes[1]==0xfe) {little=true;offset=2;}
+    else if(bytes.length>=2 && bytes[0]==0xfe && bytes[1]==0xff) {offset=2;}
+    return String.fromCharCodes([for(var i=offset;i<bytes.length;i+=2) little?bytes[i]|(bytes[i+1]<<8):(bytes[i]<<8)|bytes[i+1]]);
   }
 }

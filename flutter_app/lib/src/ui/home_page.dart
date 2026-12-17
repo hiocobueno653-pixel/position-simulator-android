@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
+import '../platform/amap.dart';
 import 'theme.dart';
 
 class HomePage extends StatelessWidget {
@@ -17,18 +18,18 @@ class HomePage extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  const Text(
                     '位置模拟',
                     style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
-                    '5.0.0 · Flutter 重写版 · Android 原生桥',
-                    style: TextStyle(fontSize: 12, color: Palette.muted),
+                    '${state.appVersion} · 地图与位置工具',
+                    style: const TextStyle(fontSize: 12, color: Palette.muted),
                   ),
                 ],
               ),
@@ -38,6 +39,16 @@ class HomePage extends StatelessWidget {
               onPressed: () => _showHelp(context),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 240,
+          child: AmapView(
+            settings: state.maps,
+            points: e.snapshotRoute(),
+            position: e.routeSize > 0 ? e.currentCoordinate() : null,
+            closed: e.closedRoute,
+          ),
         ),
         const SizedBox(height: 12),
         GlassCard(
@@ -207,14 +218,14 @@ class HomePage extends StatelessWidget {
                   const Spacer(),
                   IconButton(
                     onPressed: () {
-                      if (e.loopCount > 1) e.loopCount--;
+                      if (e.loopCount > 0) e.loopCount--;
                       state.saveSettings();
                       state.touch();
                     },
                     icon: const Icon(Icons.remove_circle_outline),
                   ),
                   Text(
-                    e.loopCount >= 9999 ? '∞' : '${e.loopCount} 次',
+                    e.loopCount == 0 ? '无限循环' : '${e.loopCount} 次',
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
