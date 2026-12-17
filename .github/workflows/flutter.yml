@@ -1,0 +1,110 @@
+name: Flutter APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Install Android platform
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.6'
+          cache: true
+      - name: Flutter dependencies
+        working-directory: flutter_app
+        run: flutter pub get
+      - name: Flutter analyze and tests
+        working-directory: flutter_app
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Restore release signing key
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_PASSWORD" && test -n "$KEY_ALIAS" || { echo 'Configure the four Android signing secrets before building release APKs.'; exit 1; }
+          umask 077
+          mkdir -p flutter_app/android/keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > flutter_app/android/keystore/position-release.jks
+          printf 'storeFile=keystore/position-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > flutter_app/android/signing.properties
+      - name: Build Flutter APKs
+        working-directory: flutter_app
+        run: |
+          if [ -f android/gradlew ]; then chmod +x android/gradlew; fi
+          flutter build apk --debug --no-pub
+          flutter build apk --release --no-pub
+      - name: Package APKs and verify signature
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          cp flutter_app/build/app/outputs/flutter-apk/app-debug.apk artifacts/position-simulator-flutter-debug.apk
+          cp flutter_app/build/app/outputs/flutter-apk/app-release.apk artifacts/position-simulator-flutter-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose artifacts/position-simulator-flutter-release.apk
+          (cd artifacts && sha256sum *.apk > SHA256SUMS.txt)
+      - name: Upload Flutter APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: position-simulator-flutter-apks
+          path: artifacts/*
+          retention-days: 30
+      - name: Upload Flutter test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-verification-reports
+          path: flutter_app/build/reports/
+          retention-days: 14
+      - name: Remove signing material from runner
+        if: always()
+        run: rm -f flutter_app/android/signing.properties flutter_app/android/keystore/position-release.jks
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: position-simulator-flutter-apks
+          path: artifacts
+      - name: Publish Flutter APKs to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" artifacts/position-simulator-flutter-release.apk artifacts/position-simulator-flutter-debug.apk artifacts/SHA256SUMS.txt --verify-tag --title "位置模拟 $RELEASE_TAG · Flutter 5.0" --generate-notes

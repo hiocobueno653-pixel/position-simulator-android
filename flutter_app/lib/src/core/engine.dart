@@ -1,0 +1,572 @@
+import 'dart:math' as math;
+
+import 'geo.dart';
+import 'models.dart';
+import 'route_geometry.dart';
+
+class _Hist {
+  final int t;
+  final double steps;
+  final double dist;
+  final double cadence;
+  _Hist(this.t, this.steps, this.dist, this.cadence);
+}
+
+/// 「位置模拟」5.0 的 Dart 引擎——由 Kotlin 4.2 CampusRunEngine 逐方法移植。
+class CampusRunEngine {
+  CampusRunEngine({int Function()? nowProvider})
+    : _nowProvider =
+          nowProvider ?? (() => DateTime.now().millisecondsSinceEpoch) {
+    for (var i = 0; i < 3; i++) {
+      _jitterPh[i] = _random.nextDouble() * 6.283185;
+    }
+    for (var i = 0; i < 2; i++) {
+      _gpsJitPh[i] = _random.nextDouble() * 6.283185;
+    }
+  }
+
+  final int Function() _nowProvider;
+  final math.Random _random = math.Random(20241217);
+
+  // ---- config ----
+  double _speed = 2.49;
+  double get speed => _speed;
+  set speed(double v) => _speed = v.isFinite ? v.clamp(0.5, 20.0) : 2.49;
+
+  double _cadence = 170.0;
+  double get cadence => _cadence;
+  set cadence(double v) {
+    _cadence = v.isFinite ? v.clamp(40.0, 300.0) : 170.0;
+    cadenceEff = _cadence;
+    cadenceTarget = _cadence;
+  }
+
+  int _loopCount = 1;
+  int get loopCount => _loopCount;
+  set loopCount(int v) => _loopCount = v.clamp(0, 9999);
+
+  bool hideNfc = false;
+  bool fusionEnabled = true;
+  bool checkpointEnabled = true;
+  bool fixedMode = false;
+
+  bool _closedRoute = true;
+  bool get closedRoute => _closedRoute;
+  set closedRoute(bool v) {
+    if (running) throw StateError('请先停止模拟再改变路线方式');
+    _closedRoute = v;
+    rebuildCache();
+  }
+
+  double _jitterMeters = 0.0;
+  double get jitterMeters => _jitterMeters;
+  set jitterMeters(double v) =>
+      _jitterMeters = v.isFinite ? v.clamp(0.0, 10.0) : 0.0;
+
+  double _altitudeMeters = 8.0;
+  double get altitudeMeters => _altitudeMeters;
+  set altitudeMeters(double v) =>
+      _altitudeMeters = v.isFinite ? v.clamp(-500.0, 10000.0) : 8.0;
+
+  double _accuracyMeters = 5.0;
+  double get accuracyMeters => _accuracyMeters;
+  set accuracyMeters(double v) =>
+      _accuracyMeters = v.isFinite ? v.clamp(1.0, 100.0) : 5.0;
+
+  // ---- route ----
+  final List<Coord> _routePoints = [];
+  RouteGeometry? geometry;
+  bool _routeIsCustom = false;
+  List<Coord> snapshotRoute() => List.of(_routePoints);
+  int get routeSize => _routePoints.length;
+  double get routeLength => geometry?.length ?? 0.0;
+  bool get routeIsCustom => _routeIsCustom;
+
+  // ---- state ----
+  bool _running = false;
+  bool get running => _running;
+  double traveled = 0.0;
+  int laps = 0;
+  int startDate = 0;
+  bool paused = false;
+  bool userPaused = false;
+  double pauseElapsed = 0.0;
+  double pauseDuration = 0.0;
+  int pauseCount = 0;
+  int checkpointCount = 0;
+  final Set<int> _visitedCheckpoints = {};
+
+  int get elapsedMillis => math.max(0, _lastTick - startDate);
+
+  double cadenceEff = 170.0;
+  double cadenceTarget = 170.0;
+  bool cadenceAdjusted = false;
+  double _stepAcc = 0.0;
+  double _totalSteps = 0.0;
+  int _totalStepsInt = 0;
+  double totalDistance = 0.0;
+  double _phaseBase = 0.0;
+  double _resumeRamp = 0.0;
+  final List<double> _jitterPh = List.generate(3, (_) => 0.0);
+  final List<double> _gpsJitPh = List.generate(2, (_) => 0.0);
+  int _lastTick = 0;
+  double _curvSmooth = 0.0;
+
+  final List<_Hist> _hist = [];
+  int _histCap = 14400;
+  String? lastStopReason;
+  void Function()? stepHandler;
+  void Function()? onChange;
+
+  // ===================== route =====================
+
+  void addPoint(Coord c) {
+    if (running) throw StateError('请先停止模拟再编辑路线');
+    if (!c.lat.isFinite ||
+        !c.lng.isFinite ||
+        c.lat < -85 ||
+        c.lat > 85 ||
+        c.lng < -180 ||
+        c.lng > 180) {
+      throw ArgumentError('坐标超出有效范围');
+    }
+    _routePoints.add(c);
+    _routeIsCustom = true;
+    rebuildCache();
+  }
+
+  void replaceRoute(List<Coord> points) {
+    if (running) throw StateError('请先停止模拟再编辑路线');
+    if (points.length > 2000) throw ArgumentError('点位过多');
+    _routePoints
+      ..clear()
+      ..addAll(points);
+    _routeIsCustom = true;
+    resetProgress();
+    rebuildCache();
+  }
+
+  void removeLastPoint() {
+    if (running) throw StateError('请先停止模拟再编辑路线');
+    if (_routePoints.isNotEmpty) _routePoints.removeLast();
+    _routeIsCustom = true;
+    rebuildCache();
+  }
+
+  void clearRoute() {
+    if (running) throw StateError('请先停止模拟再编辑路线');
+    _routePoints.clear();
+    geometry = null;
+    checkpointCount = 0;
+    _routeIsCustom = true;
+    postChange();
+  }
+
+  void movePointAtIndex(int index, Coord c) {
+    if (running) throw StateError('请先停止模拟再编辑路线');
+    if (index < 0 || index >= _routePoints.length) return;
+    _routePoints[index] = c;
+    _routeIsCustom = true;
+    rebuildCache();
+  }
+
+  Coord routeCenter() {
+    if (_routePoints.isEmpty) return const Coord(31.230416, 121.473701);
+    var lat = 0.0;
+    var lng = 0.0;
+    for (final p in _routePoints) {
+      lat += p.lat;
+      lng += p.lng;
+    }
+    return Coord(lat / _routePoints.length, lng / _routePoints.length);
+  }
+
+  void buildDefaultRouteAround(Coord center, [double radius = 40.0]) {
+    _routePoints.clear();
+    final r = math.max(radius, 30.0 / (2 * math.pi));
+    for (var i = 0; i < 36; i++) {
+      final angle = 2 * math.pi * i / 36;
+      _routePoints.add(
+        Geo.offset(center, r * math.cos(angle), r * math.sin(angle)),
+      );
+    }
+    _routeIsCustom = false;
+    rebuildCache();
+  }
+
+  void rebuildCache() {
+    geometry = _routePoints.length >= 2
+        ? RouteGeometry.build(_routePoints, closed: _closedRoute)
+        : null;
+    rebuildCheckpoints();
+    postChange();
+  }
+
+  void rebuildCheckpoints() {
+    checkpointCount = (_routePoints.length >= 4 && routeLength >= 60.0) ? 4 : 0;
+    _visitedCheckpoints.clear();
+  }
+
+  // ===================== start / stop =====================
+
+  bool start([int? now]) {
+    if (_running) return true;
+    if (fixedMode && _routePoints.isEmpty) {
+      lastStopReason = '请先选择一个位置';
+      return false;
+    }
+    if (!fixedMode && (_routePoints.length < 2 || routeLength < 30.0)) {
+      final c = _routePoints.isNotEmpty
+          ? _routePoints[0]
+          : const Coord(31.230416, 121.473701);
+      buildDefaultRouteAround(c, 40.0);
+    }
+    resetProgress();
+    _running = true;
+    paused = false;
+    userPaused = false;
+    startDate = now ?? _nowProvider();
+    _lastTick = startDate;
+    lastStopReason = null;
+    stepHandler?.call();
+    postChange();
+    return true;
+  }
+
+  void stop() => stopWithReason('手动停止');
+
+  void stopWithReason(String reason) {
+    if (!_running) return;
+    _running = false;
+    userPaused = false;
+    paused = false;
+    lastStopReason = reason;
+    postChange();
+  }
+
+  void resetProgress() {
+    startDate = 0;
+    _lastTick = 0;
+    traveled = 0;
+    laps = 0;
+    paused = false;
+    userPaused = false;
+    pauseElapsed = 0;
+    pauseDuration = 0;
+    pauseCount = 0;
+    _totalSteps = 0;
+    _totalStepsInt = 0;
+    totalDistance = 0;
+    _stepAcc = 0;
+    _phaseBase = 0;
+    _resumeRamp = 0;
+    _curvSmooth = 0;
+    _visitedCheckpoints.clear();
+    _hist.clear();
+    lastStopReason = null;
+  }
+
+  void postChange() => onChange?.call();
+
+  void togglePause([int? now]) {
+    if (!_running) return;
+    userPaused = !userPaused;
+    _lastTick = now ?? _nowProvider();
+    postChange();
+  }
+
+  // ===================== tick =====================
+
+  void tick([int? nowArg]) {
+    if (!_running) return;
+    final now = nowArg ?? _nowProvider();
+    var dt = (now - _lastTick) / 1000.0;
+    if (dt <= 0.0) return;
+    if (dt > 10.0) dt = 10.0;
+    _lastTick = now;
+    if (userPaused || fixedMode) return;
+
+    if (paused) {
+      pauseElapsed += dt;
+      _curvSmooth *= 0.8;
+      if (pauseElapsed >= pauseDuration) {
+        paused = false;
+        pauseElapsed = 0;
+        pauseDuration = 0;
+      }
+      recordSampleAt(now, _totalSteps, totalDistance);
+      stepHandler?.call();
+      postChange();
+      return;
+    }
+
+    updateCadenceForTick(dt, elapsedMillis / 1000.0);
+    final v = currentEffectiveSpeed();
+    var distance = v * dt;
+    if (!_closedRoute) {
+      distance = math.min(distance, math.max(0.0, routeLength - totalDistance));
+    } else if (_loopCount > 0) {
+      distance = math.min(
+        distance,
+        math.max(0.0, _loopCount * routeLength - totalDistance),
+      );
+    }
+    if (checkpointEnabled && checkpointCount > 0) {
+      int? next;
+      for (var i = 0; i < checkpointCount; i++) {
+        if (!_visitedCheckpoints.contains(i) &&
+            routeLength / checkpointCount * (i + 0.5) >= traveled - 0.001) {
+          next = i;
+          break;
+        }
+      }
+      if (next != null) {
+        final ahead = routeLength / checkpointCount * (next + 0.5) - traveled;
+        if (ahead <= distance) {
+          distance = math.max(0.0, ahead);
+          _visitedCheckpoints.add(next);
+          paused = true;
+          pauseElapsed = 0;
+          pauseDuration = 4.2 + _random.nextDouble() * 3.2;
+          pauseCount++;
+        }
+      }
+    }
+    advanceGaitBy(v > 0 ? distance / v : 0.0);
+    totalDistance += distance;
+    traveled += distance;
+    while (_closedRoute &&
+        routeLength > 0 &&
+        traveled >= routeLength - 0.000001) {
+      traveled = math.max(0.0, traveled - routeLength);
+      laps++;
+      _visitedCheckpoints.clear();
+    }
+    _updateCurvature();
+    recordSampleAt(now, _totalSteps, totalDistance);
+    if (!_closedRoute && traveled >= routeLength - 0.000001) {
+      traveled = routeLength;
+      laps = 1;
+      stopWithReason('已到达路线终点');
+      return;
+    }
+    if (_loopCount > 0 && laps >= _loopCount) {
+      stopWithReason('已跑满设定圈数');
+      return;
+    }
+    stepHandler?.call();
+    postChange();
+  }
+
+  void _updateCurvature() {
+    _curvSmooth = _curvSmooth * 0.9 + rawCurvature() * 0.1;
+  }
+
+  double rawCurvature() => geometry?.curvatureAt(traveled) ?? 0.0;
+  double currentCurvature() => _curvSmooth;
+  double currentYawRateDegrees() =>
+      currentCurvature() * currentEffectiveSpeed() * 180 / math.pi;
+  double currentLateralAccel() =>
+      currentEffectiveSpeed() * currentEffectiveSpeed() * currentCurvature();
+  double pauseProgress() =>
+      pauseDuration <= 0 ? 0 : (pauseElapsed / pauseDuration).clamp(0.0, 1.0);
+  double pauseRemaining() => math.max(0.0, pauseDuration - pauseElapsed);
+  void forceResume() {
+    if (paused) {
+      paused = false;
+      pauseElapsed = 0;
+      pauseDuration = 0;
+    }
+  }
+
+  Coord coordinateAtDistance(double d) =>
+      geometry?.coordinateAt(d) ?? Coord.zero;
+  Coord currentCoordinate() => fixedMode
+      ? (_routePoints.isEmpty ? Coord.zero : _routePoints.first)
+      : coordinateAtDistance(traveled);
+  double currentCourse() => headingAtDistance(traveled);
+  double currentAltitude() => _altitudeMeters;
+  double headingAtDistance(double d) => geometry?.headingAt(d) ?? 0.0;
+
+  Coord jitteredMapCoordinate() {
+    if (_jitterMeters == 0.0) return currentCoordinate();
+    final t = _nowProvider() / 1000.0;
+    final n =
+        math.sin(t * 1.37 + _gpsJitPh[0]) * 0.6 +
+        math.sin(t * 0.61 + _gpsJitPh[1]) * 0.3;
+    final e =
+        math.cos(t * 1.11 + _gpsJitPh[1]) * 0.5 +
+        math.sin(t * 0.73 + _gpsJitPh[0]) * 0.3;
+    final scale = _jitterMeters / math.max(1.0, math.sqrt(n * n + e * e));
+    return Geo.offset(currentCoordinate(), n * scale, e * scale);
+  }
+
+  double sampleSpeed() => _speed;
+
+  SimLocation locationFromMapCoordinate(Coord c, double spd, int at) {
+    final w = Geo.mapToSystem(c);
+    return SimLocation(
+      lat: w.lat,
+      lng: w.lng,
+      altitude: currentAltitude(),
+      horizontalAccuracy: _accuracyMeters,
+      verticalAccuracy: 3.0,
+      course: currentCourse(),
+      speed: spd,
+      timestampMillis: at,
+    );
+  }
+
+  SimLocation makeLocation() => locationFromMapCoordinate(
+    (paused || userPaused || fixedMode)
+        ? currentCoordinate()
+        : jitteredMapCoordinate(),
+    currentEffectiveSpeed(),
+    _nowProvider(),
+  );
+
+  void markStopReason(String reason) => lastStopReason = reason;
+
+  // ===================== cadence / gait =====================
+
+  double cadenceJitterAt(double t) {
+    final base =
+        math.sin(t * 1.9 + _jitterPh[0]) * 0.016 +
+        math.sin(t * 0.47 + _jitterPh[1]) * 0.011;
+    return 1.0 + base;
+  }
+
+  double updateCadenceForTick(double dt, double t) {
+    final target = _cadence;
+    cadenceAdjusted = false;
+    final stride = _cadence <= 0.0 ? 0.0 : _speed * 60.0 / _cadence;
+    double maxStride;
+    double minStride;
+    if (stride < 0.05) {
+      maxStride = double.maxFinite;
+      minStride = 0.0;
+    } else if (stride < 0.8) {
+      maxStride = 0.8;
+      minStride = 0.3;
+    } else if (stride < 1.8) {
+      maxStride = 1.05;
+      minStride = 0.4;
+    } else if (stride < 6.5) {
+      maxStride = 2.7;
+      minStride = 0.5;
+    } else {
+      maxStride = 1.95;
+      minStride = 0.5;
+    }
+    var v = target;
+    if (stride > maxStride && maxStride > 0) {
+      v = _speed * 60.0 / maxStride;
+      cadenceAdjusted = true;
+    }
+    if (stride < minStride && minStride > 0) {
+      v = _speed * 60.0 / minStride;
+      cadenceAdjusted = true;
+    }
+    v = v.clamp(35.0, 265.0);
+    _resumeRamp = (t / 2.5).clamp(0.0, 1.0);
+    cadenceEff = (v * (_resumeRamp * 0.45 + 0.55) * cadenceJitterAt(t)).clamp(
+      35.0,
+      265.0,
+    );
+    return cadenceEff;
+  }
+
+  double currentEffectiveSpeed() =>
+      (paused || userPaused || fixedMode || !_running) ? 0.0 : sampleSpeed();
+  double effectiveCadence() => cadenceEff;
+  double strideLength() =>
+      cadenceEff <= 0 ? 0.0 : currentEffectiveSpeed() * 60.0 / cadenceEff;
+  double totalSteps() => _totalSteps;
+  int totalStepsIntValue() => _totalStepsInt;
+
+  int advanceGaitBy(double dt) {
+    if (dt <= 0.0) return _totalStepsInt;
+    final stepsPerSec = math.max(cadenceEff, 0.0) / 60.0;
+    final add = stepsPerSec * dt;
+    _stepAcc += add;
+    while (_stepAcc >= 1.0) {
+      _stepAcc -= 1.0;
+      _totalStepsInt++;
+    }
+    _totalSteps += add;
+    _phaseBase = (_phaseBase + add) % 2.0;
+    return _totalStepsInt;
+  }
+
+  String cadenceAdvice() {
+    final stride = strideLength();
+    if (cadenceEff <= 0.0 || _speed <= 0.0) return '速度是 0，没有步';
+    if (stride > 1.05)
+      return '步长 ${stride.toStringAsFixed(2)} 米超人体上限 → 自动抬到 ${(_speed * 60 / 1.05).toStringAsFixed(0)} 步/分';
+    if (stride < 0.4)
+      return '步长 ${stride.toStringAsFixed(2)} 米太小 → 自动降到 ${(_speed * 60 / 0.4).toStringAsFixed(0)} 步/分';
+    return '步长 ${stride.toStringAsFixed(2)} 米 · 正常 · 已跑 $_totalStepsInt 步';
+  }
+
+  double gaitPhaseRadians() => (_phaseBase * math.pi) % (2 * math.pi);
+
+  // ===================== history =====================
+
+  void recordSampleAt(int t, double steps, double dist) {
+    if (_hist.isEmpty || t - _hist.last.t >= 1000) {
+      _hist.add(_Hist(t, steps, dist, cadenceEff));
+      while (_hist.length > _histCap) {
+        _hist.removeAt(0);
+      }
+    }
+  }
+
+  double stepsSinceDate(int since) {
+    final matches = _hist.where((h) => h.t >= since).toList();
+    final first = matches.isEmpty ? null : matches.first;
+    return first == null ? 0.0 : _totalSteps - first.steps;
+  }
+
+  double distanceSinceDate(int since) {
+    final matches = _hist.where((h) => h.t >= since).toList();
+    final first = matches.isEmpty ? null : matches.first;
+    return first == null ? 0.0 : totalDistance - first.dist;
+  }
+
+  double averageCadenceFrom(int from, int to) {
+    final slice = _hist.where((h) => h.t >= from && h.t <= to).toList();
+    if (slice.isEmpty) return 0.0;
+    return slice.fold(0.0, (a, h) => a + h.cadence) / slice.length;
+  }
+
+  // ===================== config =====================
+
+  void applyConfig(EngineConfig c) {
+    speed = c.speed;
+    cadence = c.cadence;
+    loopCount = c.loopCount;
+    hideNfc = c.hideNfc;
+    fusionEnabled = c.fusionEnabled;
+    checkpointEnabled = c.checkpointEnabled;
+    fixedMode = c.fixedMode;
+    _closedRoute = c.closedRoute;
+    jitterMeters = c.jitterMeters;
+    altitudeMeters = c.altitudeMeters;
+    accuracyMeters = c.accuracyMeters;
+    rebuildCache();
+  }
+
+  EngineConfig toConfig() => EngineConfig(
+    speed: _speed,
+    cadence: _cadence,
+    loopCount: _loopCount,
+    hideNfc: hideNfc,
+    fusionEnabled: fusionEnabled,
+    checkpointEnabled: checkpointEnabled,
+    fixedMode: fixedMode,
+    closedRoute: _closedRoute,
+    jitterMeters: _jitterMeters,
+    altitudeMeters: _altitudeMeters,
+    accuracyMeters: _accuracyMeters,
+  );
+}

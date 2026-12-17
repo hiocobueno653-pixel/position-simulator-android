@@ -108,10 +108,15 @@ class NfcActivity : Activity(), NfcAdapter.ReaderCallback {
     }.onFailure { input.error = it.message }.getOrNull()
     private fun updateState() {
         val supported = adapter != null
-        state.text = when { !supported -> "此设备不支持 NFC，无法读写实体标签"; adapter?.isEnabled != true -> "NFC 已关闭，请在系统设置中开启"; mode == 2 && !packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION) -> "此设备支持 NFC 读写，但不支持 HCE 手机模拟"; mode == 2 -> if (Graph.nfc.enabled) "手机模拟已启用 · 请保存内容并保持解锁" else "手机模拟未启用"; mode == 1 -> "写入模式 · 等待你确认后才写入"; else -> "读取模式 · 等待标签" }
+        val defaultHce = adapter?.let { runCatching { CardEmulation.getInstance(it).isDefaultServiceForCategory(ComponentName(this, CampusHceService::class.java), CardEmulation.CATEGORY_PAYMENT) }.getOrDefault(false) } ?: false
+        state.text = when { !supported -> "此设备不支持 NFC，无法读写实体标签"; adapter?.isEnabled != true -> "NFC 已关闭，请在系统设置中开启"; mode == 2 && !packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION) -> "此设备支持 NFC 读写，但不支持 HCE 手机模拟"; mode == 2 -> if (Graph.nfc.enabled) "手机模拟已启用 · 请保存内容并保持解锁" + (if (defaultHce) " · 已设为默认 NFC 服务" else " · 未设为默认（可在系统 NFC 设置中选择）") else "手机模拟未启用"; mode == 1 -> "写入模式 · 等待你确认后才写入"; else -> "读取模式 · 等待标签" }
         if (::armedButton.isInitialized && mode == 1) armedButton.isEnabled = supported && adapter?.isEnabled == true
     }
     private fun configureReader() {
+        // 5.0 修复：手机模拟必须在整个贴靠期间保持 Activity 前台；把屏幕常亮直到离开本页，
+        // 否则系统息屏 → onPause → unsetPreferredService，外部读卡器就读不到 HCE。
+        if (mode == 2) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (!resumed) return
         val nfc = adapter ?: return
         runCatching { nfc.disableReaderMode(this) }
@@ -178,7 +183,7 @@ class NfcActivity : Activity(), NfcAdapter.ReaderCallback {
     }
     private fun toast(value: String) { Toast.makeText(this, value, Toast.LENGTH_SHORT).show() }
     override fun onResume() { super.onResume(); resumed = true; if (mode == 1 && pendingWrite == null) armedButton.text = "开始写入"; updateState(); configureReader() }
-    override fun onPause() { resumed = false; if (mode == 1 && pendingWrite != null) { armWrite(null); result.text = "已离开页面，等待写入已取消" }; runCatching { adapter?.disableReaderMode(this) }; adapter?.let { runCatching { CardEmulation.getInstance(it).unsetPreferredService(this) } }; super.onPause() }
+    override fun onPause() { resumed = false; window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (mode == 1 && pendingWrite != null) { armWrite(null); result.text = "已离开页面，等待写入已取消" }; runCatching { adapter?.disableReaderMode(this) }; adapter?.let { runCatching { CardEmulation.getInstance(it).unsetPreferredService(this) } }; super.onPause() }
     override fun onSaveInstanceState(outState: Bundle) { outState.putInt("mode", mode); outState.putString("draft", input.text.toString()); outState.putBoolean("draftUri", uriDraft); super.onSaveInstanceState(outState) }
     override fun onDestroy() { runCatching { unregisterReceiver(stateReceiver) }; screen.removeCallbacksAndMessages(null); super.onDestroy() }
 }

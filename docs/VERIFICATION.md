@@ -1,5 +1,7 @@
 # 高德接入与点位编辑 4.2（本地验收完成，待确认公开发行许可）
 
+> 2026-12-17 后主线已改 Flutter 5.0 重写并修复模拟定位/NFC：见 `docs/VERIFICATION_5.0.md` 与 `docs/FLUTTER_REWRITE.md`；以下为 4.2 Kotlin 版历史记录。
+
 2026-12-17：开发者已完成认证，自有 Android SDK Key 绑定包名及正式／本地调试签名。当前代码在 `feat/amap-domestic-map` 分支，测试使用自有 Key，没有使用逆向样本的地图二进制、Key 或地图接口。
 
 - `assembleRelease assembleDebug testDebugUnitTest lintDebug lintRelease` 通过。
