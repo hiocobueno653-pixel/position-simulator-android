@@ -22,7 +22,7 @@ data class EngineConfig(
 )
 
 object CampusRunConstants {
-    const val VERSION = "4.1.0"
+    const val VERSION = "4.2.0"
     const val CONFIG_KEY = "THCampusRun.config.v1"
     const val BALL_POS_KEY = "THCampusRun.ballPos"
     const val PANEL_FRAME_KEY = "THCampusRun.panelFrame"

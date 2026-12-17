@@ -19,12 +19,17 @@ class MockLocationController(private val ctx: Context) {
         private set
     var lastError: String? = null
         private set
-
-    private val providers = mutableListOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).apply { if (Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER) }
-    private val installed = mutableSetOf<String>()
-    val activeProviders: List<String> get() = installed.toList()
     var lastWarning: String? = null
         private set
+    var lastReadback: String = ""
+        private set
+    var lastPushedAt: Long = 0
+        private set
+    var lastDelivered: Int = 0
+        private set
+
+    private val installed = mutableSetOf<String>()
+    val activeProviders: List<String> get() = installed.toList()
     private val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
     private val main = Handler(Looper.getMainLooper())
     private val opListener = android.app.AppOpsManager.OnOpChangedListener { _, packageName ->
@@ -43,9 +48,20 @@ class MockLocationController(private val ctx: Context) {
         appOps.checkOpNoThrow("android:mock_location", android.os.Process.myUid(), ctx.packageName) == android.app.AppOpsManager.MODE_ALLOWED
     } catch (e: Exception) { false }
 
+    /** gps / network / fused 加厂商 getProviders 里可写的同类通道。 */
+    private fun candidates(): List<String> {
+        val out = linkedSetOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        if (Build.VERSION.SDK_INT >= 31) out.add(LocationManager.FUSED_PROVIDER)
+        runCatching {
+            val all = if (Build.VERSION.SDK_INT >= 31) lm.allProviders else lm.getProviders(true)
+            for (p in all ?: emptyList()) if (p.contains("gps", true) || p.contains("network", true) || p.contains("fused", true)) out.add(p)
+        }
+        return out.toList()
+    }
+
     fun clearStaleProviders() {
         if (active || !isMockLocationApp()) return
-        providers.forEach { p -> runCatching { lm.removeTestProvider(p) }.onSuccess { installed.remove(p) } }
+        candidates().forEach { p -> runCatching { lm.removeTestProvider(p) }.onSuccess { installed.remove(p) } }
     }
 
     fun start(): Boolean {
@@ -54,7 +70,7 @@ class MockLocationController(private val ctx: Context) {
         clearStaleProviders()
         try {
             lastWarning = null
-            for (p in providers) {
+            for (p in candidates()) {
                 try {
                     if (Build.VERSION.SDK_INT >= 31) {
                         lm.addTestProvider(p, ProviderProperties.Builder().setHasAltitudeSupport(true).setHasSpeedSupport(true).setHasBearingSupport(true)
@@ -65,6 +81,10 @@ class MockLocationController(private val ctx: Context) {
                     }
                     installed.add(p)
                     lm.setTestProviderEnabled(p, true)
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        lm.setTestProviderStatus(p, android.location.LocationProvider.AVAILABLE, null, SystemClock.elapsedRealtime())
+                    }
                 } catch (e: SecurityException) { throw e }
                 catch (e: Exception) { installed.remove(p); runCatching { lm.removeTestProvider(p) }; lastWarning = "$p 通道不可用：${e.message}" }
             }
@@ -109,6 +129,14 @@ class MockLocationController(private val ctx: Context) {
             } catch (e: Exception) { lastError = e.message }
         }
         if (delivered == 0) { active = false; return false }
+        lastDelivered = delivered
+        lastPushedAt = System.currentTimeMillis()
+        // 回读：证明位置已进入系统 LocationManager（部分厂商会吞掉 TestProvider）。
+        try {
+            val first = installed.firstOrNull()
+            val got = if (first != null) lm.getLastKnownLocation(first) else null
+            lastReadback = if (got == null) "无回读" else "%.5f,%.5f".format(got.latitude, got.longitude)
+        } catch (_: Exception) {}
         lastError = null
         return true
     }

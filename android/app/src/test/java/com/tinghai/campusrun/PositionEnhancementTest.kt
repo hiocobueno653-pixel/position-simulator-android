@@ -36,8 +36,9 @@ class PositionEnhancementTest {
         var now = 1000L; val e = CampusRunEngine { now }; e.jitterMeters = 2.0; e.loopCount = 0; e.start(now)
         repeat(100) { now += 1000; e.tick(now); assertTrue(Geo.distance(e.currentCoordinate(), e.jitteredMapCoordinate()) <= 2.1) }
     }
-    @Test fun mapTemplatesUseCorrectEsriCoordinateOrder() {
-        assertTrue(MapLayer.SATELLITE.tileUrl(3, 4, 2).endsWith("/3/2/4")); assertTrue(MapLayer.ROAD.tileUrl(3, 4, 2).endsWith("/3/4/2.png"))
+    @Test fun storedMapLayerSurvivesProviderMigration() {
+        assertEquals(MapLayer.SATELLITE, MapLayer.from("SATELLITE"))
+        assertEquals(MapLayer.ROAD, MapLayer.from("ROAD"))
         assertEquals(MapLayer.ROAD, MapLayer.from("old-invalid-layer"))
     }
     private class Storage(override val capacity: Int, override val writable: Boolean = true, val corrupt: Boolean = false) : NdefStorage {

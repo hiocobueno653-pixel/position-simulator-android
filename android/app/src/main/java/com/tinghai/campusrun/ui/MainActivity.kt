@@ -54,13 +54,15 @@ class MainActivity : Activity() {
             root.addView(stage, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         (navigation as GlassNavigation).sampleContent(content)
-        installRoot(root); render()
+        installRoot(root)
     }
     override fun onResume() { super.onResume(); if (!Graph.engine.running) Graph.mockLocation.clearStaleProviders(); render(); handler.removeCallbacks(ticker); handler.post(ticker) }
-    override fun onPause() { handler.removeCallbacks(ticker); super.onPause() }
+    override fun onPause() { map?.pauseMap(); handler.removeCallbacks(ticker); super.onPause() }
+    override fun onDestroy() { map?.destroyMap(); super.onDestroy() }
     override fun onSaveInstanceState(outState: Bundle) { outState.putInt("tab", tab); outState.putString("export", exportText); super.onSaveInstanceState(outState) }
     private fun render() {
         if (!::content.isInitialized) return
+        map?.destroyMap()
         heading.text = titles[tab]; content.removeAllViews(); navigation.removeAllViews()
         stateText = null; distanceText = null; stepsText = null; timeText = null; coordinateText = null; startButton = null; pauseButton = null; map = null
         val wide = resources.configuration.screenWidthDp >= 600
@@ -78,7 +80,7 @@ class MainActivity : Activity() {
         if (!wide) body.setPadding(dp(20), dp(12), dp(20), dp(112))
         when (tab) { 0 -> home(body); 1 -> routes(body); 2 -> history(body); 3 -> settings(body) }
         content.addView(ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(body) })
-        updateLive()
+        map?.resumeMap(); updateLive()
     }
     private fun home(body: LinearLayout) {
         val e = Graph.engine
@@ -129,7 +131,8 @@ class MainActivity : Activity() {
             body.addView(space(16)); val item = card(); val top = hbox()
             top.addView(tv(r.name, 18f).bold(), LinearLayout.LayoutParams(0, -2, 1f))
             if (r.id == Graph.repository.selectedId) top.addView(tv("使用中", 12f, Palette.primary).bold())
-            item.addView(top); item.addView(tv(if (r.points.size == 1) "定点位置" else "%.0f 米 / 圈 · %d 个路线点".format(r.length, r.points.size), 13f, Palette.muted))
+            val length = RouteGeometry.build(r.points, Graph.engine.closedRoute).length
+            item.addView(top); item.addView(tv(if (r.points.size == 1) "定点位置" else "${if (Graph.engine.closedRoute) "一圈" else "单程"} %.0f 米 · %d 个路线点".format(length, r.points.size), 13f, Palette.muted))
             val row = hbox()
             row.addView(btn("使用") { if (Graph.engine.running) toast("请先停止模拟再切换路线") else { Graph.repository.select(r, Graph.engine, Graph.store); Graph.engine.fixedMode = r.points.size == 1; Graph.store.saveConfig(Graph.engine); tab = 0; render() } }, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(btn("编辑") { editRoute(r) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -168,12 +171,12 @@ class MainActivity : Activity() {
         options.addView(divider()); addSwitch(options, "应用内传感器预览", "生成预览数据，不替换其他应用的传感器", Graph.motion.enabled) { Graph.motion.enabled = it; Graph.store.putString("motionEnabled", it.toString()) }
         options.addView(actionRow("NFC 读写与手机模拟", "普通标签读写 · NDEF 手机模拟", "nfc") { startActivity(Intent(this, NfcActivity::class.java)) })
         options.addView(actionRow("传感器预览", "查看应用内模拟数据") { startActivity(Intent(this, ToolsActivity::class.java)) }); body.addView(options)
-        body.addView(actionRow("地图数据源", "标准与卫星底图 · 自定义兼容服务", "map") { editMapSources() })
+        body.addView(actionRow("高德地图设置", "高德标准／卫星图 · Key 与隐私设置", "map") { editMapSources() })
         addSwitch(body, "减少透明效果", "使用实色导航，增强对比度", Graph.store.getString("reducedGlass", "false").toBoolean()) { Graph.store.putString("reducedGlass", it.toString()); render() }
         body.addView(space(24)); body.addView(tv("关于", 18f).bold()); body.addView(space(8)); val about = card()
         about.addView(actionRow("使用说明", "权限设置、真实地图与常见问题", "info") { showHelp() })
         about.addView(divider()); about.addView(actionRow("运行诊断", "检查环境并复制运行日志", "shield") { startActivity(Intent(this, DiagnosticsActivity::class.java)) })
-        about.addView(divider()); about.addView(tv("位置模拟  ${CampusRunConstants.VERSION}\nAndroid 8.0 及以上 · 无需卡密或授权服务器\n路线与记录保存在本机。标准地图由 OpenStreetMap 提供，卫星／航空影像由 Esri 及数据提供方提供，不是实时画面。地图请求会携带所浏览区域。", 12f, Palette.muted).apply { setPadding(0, dp(16), 0, 0) })
+        about.addView(divider()); about.addView(tv("位置模拟  ${CampusRunConstants.VERSION}\nAndroid 8.0 及以上 · 无需卡密或授权服务器\n路线与记录保存在本机。标准地图、卫星影像与地点搜索由高德提供。影像不是实时画面，地图请求会携带所浏览区域。", 12f, Palette.muted).apply { setPadding(0, dp(16), 0, 0) })
         body.addView(about)
     }
     private fun updateLive() {
@@ -211,22 +214,7 @@ class MainActivity : Activity() {
             safeOpen(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         } else { Graph.store.putString("askedLocation", "true"); requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 11) }
     }
-    private fun editMapSources() {
-        val body = vbox(); val tile = field("HTTPS 瓦片地址，含 {z}/{x}/{y}", Graph.store.getString("tileSource", "https://tile.openstreetmap.org/{z}/{x}/{y}.png")!!)
-        val search = field("兼容 Nominatim 的 HTTPS 搜索服务", Graph.store.getString("searchSource", "https://nominatim.openstreetmap.org")!!)
-        val satellite = field("HTTPS 卫星瓦片地址，含 {z}/{x}/{y}", Graph.store.getString("satelliteSource", MapLayer.SATELLITE.template)!!)
-        body.addView(tv("默认使用 OpenStreetMap 标准底图和 Esri 卫星／航空影像。来源在地图底部显示，点按可查看许可。影像不是实时画面。可更换兼容服务；地名搜索仅在点击时请求并缓存。", 13f, Palette.muted)); body.addView(tile); body.addView(satellite); body.addView(search)
-        val d = AlertDialog.Builder(this).setTitle("地图数据源").setView(body).setNegativeButton("取消", null).setNeutralButton("恢复默认") { _, _ -> Graph.store.remove("tileSource"); Graph.store.remove("searchSource"); Graph.store.remove("satelliteSource"); render() }.setPositiveButton("保存", null).create()
-        d.setOnShowListener { d.getButton(-1).setOnClickListener {
-            val t = tile.text.toString().trim(); val s = search.text.toString().trim()
-            if (!t.startsWith("https://") || !listOf("{z}", "{x}", "{y}").all { t.contains(it) }) { tile.error = "填写带 {z}、{x}、{y} 的 HTTPS 地址"; return@setOnClickListener }
-            if (!s.startsWith("https://") || Uri.parse(s).host.isNullOrBlank()) { search.error = "请填写 HTTPS 服务地址"; return@setOnClickListener }
-            val sat = satellite.text.toString().trim()
-            if (!sat.startsWith("https://") || !listOf("{z}", "{x}", "{y}").all { sat.contains(it) }) { satellite.error = "填写带 {z}、{x}、{y} 的 HTTPS 地址"; return@setOnClickListener }
-            Graph.store.putString("satelliteSource", sat)
-            Graph.store.putString("tileSource", t); Graph.store.putString("searchSource", s.trimEnd('/')); d.dismiss(); render()
-        } }; d.show()
-    }
+    private fun editMapSources() { AmapAccess.showSettings(this) { render() } }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) { super.onRequestPermissionsResult(requestCode, permissions, grantResults); render(); if (requestCode == 11 && !locationGranted()) toast("需要精确定位权限；若不再弹出授权，请到系统应用设置中开启") }
     private fun openDeveloper() { safeOpen(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
     private fun safeOpen(intent: Intent) { runCatching { startActivity(intent) }.onFailure { toast("系统未提供该设置入口，请在系统设置中手动打开") } }
