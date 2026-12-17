@@ -38,6 +38,42 @@ class SettingsPage extends StatelessWidget {
               ),
               const Divider(height: 1),
               ListTile(
+                leading: const Icon(
+                  Icons.terrain_outlined,
+                  color: Palette.primary,
+                ),
+                title: const Text('自动海拔与数据来源'),
+                subtitle: Text(
+                  state.elevationConsent
+                      ? '已允许查询 · Open-Meteo / Copernicus DEM'
+                      : '首次选点获取时确认 · 约 90 米地形高程',
+                ),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('地面海拔数据'),
+                    content: const Text(
+                      '自动海拔会将选定路线点的 WGS-84 坐标发送至 Open-Meteo，使用 Copernicus DEM 90 米分辨率地形高程。已获取的高度保存在本机。它不包含建筑楼层高度，也不是实时测量值。',
+                    ),
+                    actions: [
+                      if (state.elevationConsent)
+                        TextButton(
+                          onPressed: () async {
+                            await state.revokeElevation();
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                          child: const Text('撤回查询同意'),
+                        ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('关闭'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
                 leading: const Icon(Icons.nfc_rounded, color: Palette.primary),
                 title: const Text('NFC 工具'),
                 subtitle: const Text('读取 · 写入 · 手机模拟标签'),

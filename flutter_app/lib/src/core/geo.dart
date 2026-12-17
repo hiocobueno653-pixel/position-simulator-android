@@ -104,7 +104,7 @@ class Geo {
   static Coord wgsToGcj(Coord c) {
     if (!isInChina(c)) return c;
     final d = _delta(c);
-    return Coord(c.lat + d.lat, c.lng + d.lng);
+    return Coord(c.lat + d.lat, c.lng + d.lng, altitude: c.altitude);
   }
 
   static Coord gcjToWgs(Coord c) {
@@ -112,7 +112,11 @@ class Geo {
     var w = c;
     for (var i = 0; i < 3; i++) {
       final g = wgsToGcj(w);
-      w = Coord(w.lat + (c.lat - g.lat), w.lng + (c.lng - g.lng));
+      w = Coord(
+        w.lat + (c.lat - g.lat),
+        w.lng + (c.lng - g.lng),
+        altitude: c.altitude,
+      );
     }
     return w;
   }
@@ -124,7 +128,11 @@ class Geo {
     final theta =
         math.atan2(c.lat, c.lng) +
         0.000003 * math.cos(c.lng * math.pi * 3000.0 / 180.0);
-    return Coord(z * math.sin(theta) + 0.006, z * math.cos(theta) + 0.0065);
+    return Coord(
+      z * math.sin(theta) + 0.006,
+      z * math.cos(theta) + 0.0065,
+      altitude: c.altitude,
+    );
   }
 
   static Coord bdToGcj(Coord c) {
@@ -135,7 +143,11 @@ class Geo {
         0.00002 * math.sin(y * math.pi * 3000.0 / 180.0);
     final theta =
         math.atan2(y, x) - 0.000003 * math.cos(x * math.pi * 3000.0 / 180.0);
-    return Coord(z * math.sin(theta), z * math.cos(theta));
+    return Coord(
+      z * math.sin(theta),
+      z * math.cos(theta),
+      altitude: c.altitude,
+    );
   }
 
   static Coord wgsToBd(Coord c) => gcjToBd(wgsToGcj(c));

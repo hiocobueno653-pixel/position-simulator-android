@@ -88,7 +88,10 @@ class _RoutesPageState extends State<RoutesPage> {
 
   Widget _routeCard(BuildContext context, SavedRoute r) {
     final active = state.selectedId == r.id;
-    final len = RouteGeometryHelper.length(r.points,closed:state.engine.closedRoute);
+    final len = RouteGeometryHelper.length(
+      r.points,
+      closed: state.engine.closedRoute,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: GlassCard(
@@ -141,10 +144,18 @@ class _RoutesPageState extends State<RoutesPage> {
   }
 
   Future<void> _menu(BuildContext context, SavedRoute r, String action) async {
-    if(state.running && !['gpx','export'].contains(action)) {ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('请先停止模拟再编辑路线')));return;}
+    if (state.running && !['gpx', 'export'].contains(action)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请先停止模拟再编辑路线')));
+      return;
+    }
     switch (action) {
       case 'export':
-        await NativeBridge.call('saveDocument',{'name':'${r.name}.gpx','mime':'application/gpx+xml','content':GpxFiles.export(r.name,r.points)});
+        await NativeBridge.call('saveDocument', {
+          'name': '${r.name}.gpx',
+          'mime': 'application/gpx+xml',
+          'content': GpxFiles.export(r.name, r.points),
+        });
         break;
       case 'edit':
         final pts = await Navigator.push<List<Coord>>(
@@ -181,8 +192,9 @@ class _RoutesPageState extends State<RoutesPage> {
             ],
           ),
         );
-        if (name != null && name.trim().isNotEmpty)
+        if (name != null && name.trim().isNotEmpty) {
           state.saveRoute(name, r.points, id: r.id);
+        }
         break;
       case 'delete':
         if (state.running) return;
@@ -207,7 +219,7 @@ class _RoutesPageState extends State<RoutesPage> {
         break;
       case 'gpx':
         final gpx = _gpx(r);
-        if (context.mounted)
+        if (context.mounted) {
           showDialog<void>(
             context: context,
             builder: (ctx) => AlertDialog(
@@ -221,6 +233,7 @@ class _RoutesPageState extends State<RoutesPage> {
               ],
             ),
           );
+        }
         break;
     }
   }
@@ -241,18 +254,33 @@ class _RoutesPageState extends State<RoutesPage> {
 
   Future<void> _newByCoord(BuildContext context) async {
     if (state.running) return;
-    final point=await showCoordinateDialog(context,Geo.wgsToGcj(const Coord(31.230416,121.473701)),title:'坐标新建',confirm:'保存定点');
-    if(point!=null) {final r=state.saveRoute('定点位置',[point]);state.selectRoute(r);}
+    final point = await showCoordinateDialog(
+      context,
+      Geo.wgsToGcj(const Coord(31.230416, 121.473701)),
+      title: '坐标新建',
+      confirm: '保存定点',
+    );
+    if (point != null) {
+      final r = state.saveRoute('定点位置', [point]);
+      state.selectRoute(r);
+    }
     return;
   }
 
   Future<void> _importGpx(BuildContext context) async {
-    if(state.running) return;
+    if (state.running) return;
     try {
-      final text=await NativeBridge.call('openGpxDocument');
-      if(text is! String || !context.mounted) return;
-      final parsed=GpxFiles.parse(text);final r=state.saveRoute(parsed.name,parsed.points);state.selectRoute(r);
-    } catch(e) {if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('导入失败：$e')));}
+      final text = await NativeBridge.call('openGpxDocument');
+      if (text is! String || !context.mounted) return;
+      final parsed = GpxFiles.parse(text);
+      final r = state.saveRoute(parsed.name, parsed.points);
+      state.selectRoute(r);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+      }
+    }
     return;
   }
 
@@ -265,15 +293,15 @@ class _RoutesPageState extends State<RoutesPage> {
   }
 
   String _gpx(SavedRoute r) {
-    return GpxFiles.export(r.name,r.points);
+    return GpxFiles.export(r.name, r.points);
   }
 }
 
 class RouteGeometryHelper {
-  static double length(List<Coord> points,{bool closed=true}) {
+  static double length(List<Coord> points, {bool closed = true}) {
     if (points.length < 2) return 0;
     var s = 0.0;
-    for (var i = 0; i < points.length-(closed?0:1); i++) {
+    for (var i = 0; i < points.length - (closed ? 0 : 1); i++) {
       s += Geo.distance(points[i], points[(i + 1) % points.length]);
     }
     return s;

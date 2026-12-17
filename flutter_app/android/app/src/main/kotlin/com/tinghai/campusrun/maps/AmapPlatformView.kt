@@ -21,6 +21,7 @@ class AmapPlatformView(
     private var view: TextureMapView? = null
     private var map: AMap? = null
     private var disposed = false
+    private var fitOnLoad = initial["fit"] != false
     private var points: List<LatLng> = emptyList()
     private var closed = true
     private var editable = false
@@ -36,8 +37,8 @@ class AmapPlatformView(
             try {
                 when (call.method) {
                     "update" -> { update(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()); result.success(true) }
-                    "fit" -> { fit(); result.success(true) }
-                    "center" -> { map?.moveCamera(CameraUpdateFactory.newLatLngZoom(coord(call.arguments)!!, 17f)); result.success(true) }
+                    "fit" -> { fitOnLoad=true;fit(); result.success(true) }
+                    "center" -> {fitOnLoad=false;map?.moveCamera(CameraUpdateFactory.newLatLngZoom(coord(call.arguments)!!, 17f)); result.success(true) }
                     "zoom" -> { map?.animateCamera(CameraUpdateFactory.zoomBy((call.arguments as Number).toFloat())); result.success(true) }
                     else -> result.notImplemented()
                 }
@@ -53,7 +54,7 @@ class AmapPlatformView(
                 isRotateGesturesEnabled = false; isTiltGesturesEnabled = false
             }
             m.isMyLocationEnabled = false
-            m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(31.2284737, 121.4782241), 15f))
+            m.moveCamera(CameraUpdateFactory.newLatLngZoom(coord(initial["center"]) ?: LatLng(31.2284737, 121.4782241), 15f))
             m.setOnMapClickListener { if (editable) event("tap", it) }
             m.setOnMapLongClickListener { if (editable) event("longPress", it) }
             m.setOnPOIClickListener { if (editable) event("poi", it.coordinate, mapOf("name" to (it.name ?: "地图地点"))) }
@@ -74,7 +75,7 @@ class AmapPlatformView(
                 override fun onCameraChange(position: CameraPosition) = Unit
                 override fun onCameraChangeFinish(position: CameraPosition) { event("camera", position.target) }
             })
-            m.setOnMapLoadedListener { channel.invokeMethod("loaded", null) }
+            m.setOnMapLoadedListener {root.post{if(fitOnLoad) fit()}; channel.invokeMethod("loaded", null) }
             update(initial)
             native.onResume()
             root.post { if (initial["fit"] != false) fit() }

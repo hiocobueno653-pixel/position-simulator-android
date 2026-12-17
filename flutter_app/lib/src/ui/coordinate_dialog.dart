@@ -24,7 +24,7 @@ Future<Coord?> showCoordinateDialog(
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<CoordinateSystem>(
-            key:ValueKey('${draft.system}:$error'),
+                key: ValueKey('${draft.system}:$error'),
                 initialValue: draft.system,
                 decoration: const InputDecoration(labelText: '输入坐标系'),
                 items: CoordinateSystem.values

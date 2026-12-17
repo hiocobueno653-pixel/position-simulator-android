@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,15 +13,29 @@ import '../core/route_geometry.dart';
 import '../platform/native_bridge.dart';
 import '../platform/amap.dart';
 import '../core/geo.dart';
+import '../platform/elevation.dart';
 
 /// 全局应用状态：Dart 引擎 + 路线库 + 记录 + 与 Android 平台桥的状态。
 class AppState extends ChangeNotifier {
+  AppState({this.autoLocate = true});
+  final bool autoLocate;
+  bool _disposed = false, _resuming = false, _overlayStartRequested = false;
+  int _realEpoch = 0;
+  Coord? realLocation;
+  double? realAccuracy;
+  bool locatingReal = false, previewSelectedRoute = false;
+  String? realLocationError;
+  bool get showingTarget => running || previewSelectedRoute;
+  Coord? get realMapCoordinate =>
+      realLocation == null ? null : Geo.wgsToGcj(realLocation!);
   final Stopwatch _clock = Stopwatch()..start();
   final int _origin = DateTime.now().millisecondsSinceEpoch;
   int _now() => _origin + _clock.elapsedMilliseconds;
   late final CampusRunEngine engine = CampusRunEngine(nowProvider: _now);
   final AmapSettings maps = AmapSettings();
-  String appVersion = '5.1.0';
+  final ElevationService elevation = ElevationService();
+  bool elevationConsent = false;
+  String appVersion = '5.1.2';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -37,6 +50,7 @@ class AppState extends ChangeNotifier {
   int _tickCount = 0;
   bool _lastRunNotified = false;
   bool _tickBusy = false;
+  Future<bool>? _startTask;
   int _generation = 0;
 
   // ---- persistence keys ----
@@ -62,6 +76,7 @@ class AppState extends ChangeNotifier {
   bool get locationEnabled => native['locationEnabled'] == true;
   bool get fineLocation => native['fineLocation'] == true;
   bool get overlayAllowed => native['overlayAllowed'] == true;
+  bool get overlayVisible => native['overlayVisible'] == true;
   bool get hasNfc => native['hasNfc'] == true;
   bool get nfcOn => native['nfcEnabled'] == true;
   bool get hceSupported => native['hceSupported'] == true;
@@ -85,12 +100,15 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     _readAll();
+    elevationConsent = _prefs?.getBool('terrain.consent') ?? false;
     NativeBridge.attach();
     NativeBridge.onEvent = (method, args) {
-      if(method=='stopSimulation') stopSimulation();
-      if(method=='togglePause' && running) pauseOrResume();
-      if (method == 'onResume' || method == 'onPermissionResult')
-        refreshStatus();
+      if (method == 'stopSimulation') stopSimulation();
+      if (method == 'togglePause' && running) pauseOrResume();
+      if (method == 'onResume' || method == 'onPermissionResult') {
+        if (initialized) unawaited(_resumeNative());
+      }
+      if (method == 'overlayChanged') unawaited(refreshStatus());
       if (method == 'nfcTag' && args is Map) {
         try {
           final list = (args['bytes'] as List).cast<int>();
@@ -121,6 +139,74 @@ class AppState extends ChangeNotifier {
       if (v is String && v.isNotEmpty) appVersion = v;
     } catch (_) {}
     notifyListeners();
+    unawaited(_resumeNative(requestPermission: autoLocate));
+  }
+
+  Future<void> _resumeNative({bool requestPermission = false}) async {
+    if (_resuming || _disposed) return;
+    _resuming = true;
+    try {
+      await refreshStatus();
+      if (_disposed) return;
+      final pending = await NativeBridge.call('takeOverlayStart');
+      if (_disposed) return;
+      _overlayStartRequested = _overlayStartRequested || pending == true;
+      if (_overlayStartRequested) {
+        final ok = await startSimulation();
+        _overlayStartRequested = !ok && !fineLocation;
+      } else if (autoLocate &&
+          !previewSelectedRoute &&
+          !running &&
+          native['mockActive'] != true &&
+          realLocation == null) {
+        unawaited(locateReal(requestPermission: requestPermission));
+      }
+    } catch (_) {
+      // A missing Android bridge must not block rendering the app.
+    } finally {
+      _resuming = false;
+    }
+  }
+
+  Future<void> locateReal({bool requestPermission = false}) async {
+    if (_disposed || locatingReal || running || native['mockActive'] == true) {
+      return;
+    }
+    if (!fineLocation) {
+      realLocationError = '请允许精确定位权限，以获取真实位置';
+      if (requestPermission) await callNative('requestLocationPermission');
+      if (!_disposed) notifyListeners();
+      return;
+    }
+    final epoch = ++_realEpoch;
+    locatingReal = true;
+    realLocationError = null;
+    notifyListeners();
+    try {
+      final result = await NativeBridge.call('getRealLocation');
+      if (_disposed || epoch != _realEpoch || running) return;
+      if (result is! Map || result['lat'] is! num || result['lng'] is! num) {
+        throw StateError('未获取到真实位置，请开启系统定位后重试');
+      }
+      final p = Coord(
+        (result['lat'] as num).toDouble(),
+        (result['lng'] as num).toDouble(),
+        altitude: (result['altitude'] as num?)?.toDouble(),
+      );
+      validateCoordinate(p);
+      realLocation = p;
+      realAccuracy = (result['accuracy'] as num?)?.toDouble();
+      previewSelectedRoute = false;
+    } catch (e) {
+      if (!_disposed && epoch == _realEpoch) {
+        realLocationError = e.toString().replaceFirst('Bad state: ', '');
+      }
+    } finally {
+      if (!_disposed && epoch == _realEpoch) {
+        locatingReal = false;
+        notifyListeners();
+      }
+    }
   }
 
   void _readAll() {
@@ -157,6 +243,7 @@ class AppState extends ChangeNotifier {
           return Coord(
             (m['lat'] as num).toDouble(),
             (m['lng'] as num).toDouble(),
+            altitude: (m['altitude'] as num?)?.toDouble(),
           );
         }).toList();
         if (pts.isNotEmpty) engine.replaceRoute(pts);
@@ -173,7 +260,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshStatus() async {
     try {
-      native = await NativeBridge.getStatus();
+      final result = await NativeBridge.getStatus();
+      if (_disposed) return;
+      native = result;
       notifyListeners();
     } catch (_) {}
   }
@@ -181,7 +270,13 @@ class AppState extends ChangeNotifier {
   Future<void> callNative(String method) async {
     try {
       await NativeBridge.call(method);
-    } catch (_) {}
+      await refreshStatus();
+    } catch (e) {
+      if (!_disposed) {
+        message = e.toString();
+        notifyListeners();
+      }
+    }
   }
 
   void saveSettings() {
@@ -191,7 +286,12 @@ class AppState extends ChangeNotifier {
     p.setString(
       _kRoute,
       jsonEncode([
-        for (final c in engine.snapshotRoute()) {'lat': c.lat, 'lng': c.lng},
+        for (final c in engine.snapshotRoute())
+          {
+            'lat': c.lat,
+            'lng': c.lng,
+            if (c.altitude != null) 'altitude': c.altitude,
+          },
       ]),
     );
   }
@@ -200,6 +300,18 @@ class AppState extends ChangeNotifier {
     _prefs?.setString(_kNfcText, nfcText);
     _prefs?.setBool(_kNfcUri, nfcUriMode);
     _prefs?.setBool(_kNfcEnabled, nfcEnabled);
+  }
+
+  Future<void> allowElevation() async {
+    elevationConsent = true;
+    await _prefs?.setBool('terrain.consent', true);
+    notifyListeners();
+  }
+
+  Future<void> revokeElevation() async {
+    elevationConsent = false;
+    await _prefs?.setBool('terrain.consent', false);
+    notifyListeners();
   }
 
   void _saveRoutes() {
@@ -266,7 +378,11 @@ class AppState extends ChangeNotifier {
   void selectRoute(SavedRoute r) {
     if (engine.running) throw StateError('请先停止模拟再切换路线');
     engine.replaceRoute(r.points);
+    _realEpoch++;
+    locatingReal = false;
+    unawaited(NativeBridge.call('cancelRealLocation'));
     engine.fixedMode = r.points.length == 1;
+    previewSelectedRoute = true;
     selectedId = r.id;
     saveSettings();
     _saveRoutes();
@@ -276,6 +392,36 @@ class AppState extends ChangeNotifier {
   // ===================== simulation =====================
 
   Future<bool> startSimulation() async {
+    if (running) return true;
+    if (_startTask != null) return _startTask!;
+    final task = _startSafely();
+    _startTask = task;
+    try {
+      return await task;
+    } finally {
+      _startTask = null;
+    }
+  }
+
+  Future<bool> _startSafely() async {
+    try {
+      return await _startCore();
+    } catch (e) {
+      message = e.toString().replaceFirst('Bad state: ', '');
+      engine.stopWithReason(message!);
+      try {
+        await NativeBridge.call('mockStop');
+      } catch (_) {}
+      try {
+        await NativeBridge.call('stopKeepAlive');
+      } catch (_) {}
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> _startCore() async {
+    final generation = _generation;
     await refreshStatus();
     if (!fineLocation) {
       message = '请先允许精确定位权限';
@@ -309,7 +455,11 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    _realEpoch++;
+    locatingReal = false;
+    await NativeBridge.call('cancelRealLocation');
     final ms = await NativeBridge.mockStart();
+    if (generation != _generation) throw StateError('模拟启动已取消');
     if (ms['ok'] != true) {
       message = '${ms['error'] ?? '系统拒绝启用模拟定位'}';
       notifyListeners();
@@ -326,6 +476,8 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    if (generation != _generation) throw StateError('模拟启动已取消');
+    native = {...native, 'activeProviders': ms['providers'] ?? const []};
     if (!engine.start(_now())) {
       try {
         await NativeBridge.call('mockStop');
@@ -339,6 +491,7 @@ class AppState extends ChangeNotifier {
     _tickCount = 0;
     // 首次定位点必须在 startSimulation 返回成功之前送进系统：否则到下一 tick 前有 1 秒空窗。
     final first = await NativeBridge.mockPush(engine.makeLocation().toMap());
+    _readPush(first);
     if (first['ok'] != true) {
       message = '${first['error'] ?? '位置输出失败'}';
       engine.stopWithReason(message ?? '位置输出失败');
@@ -346,7 +499,8 @@ class AppState extends ChangeNotifier {
       return false;
     }
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _timer = Timer.periodic(const Duration(milliseconds: 250), (_) => _tick());
+    await NativeBridge.call('overlayState', false);
     message = null;
     notifyListeners();
     return true;
@@ -361,13 +515,14 @@ class AppState extends ChangeNotifier {
       final loc = engine.makeLocation();
       final res = await NativeBridge.mockPush(loc.toMap());
       if (generation != _generation) return;
+      _readPush(res);
       if (res['ok'] != true) {
         message = '${res['error'] ?? '模拟定位中断'}';
         engine.stopWithReason(message ?? '模拟定位中断');
       }
-      motion.tick(1.0, engine.effectiveCadence());
+      motion.tick(.25, engine.effectiveCadence());
       _tickCount++;
-      if (_tickCount % 5 == 0 && engine.running) saveSettings();
+      if (_tickCount % 20 == 0 && engine.running) saveSettings();
       if (!engine.running) await _finishRun();
       notifyListeners();
     } catch (e) {
@@ -382,7 +537,20 @@ class AppState extends ChangeNotifier {
 
   void pauseOrResume() {
     engine.togglePause(_now());
+    unawaited(NativeBridge.call('overlayState', engine.userPaused));
+    // Publish speed=0 immediately instead of waiting for the next timer tick.
+    if (running) unawaited(_tick());
     notifyListeners();
+  }
+
+  void _readPush(Map<String, dynamic> data) {
+    native = {
+      ...native,
+      'mockActive': data['ok'] == true,
+      'lastReadback': data['readback'],
+      'lastDelivered': data['delivered'],
+      'lastReadbackAltitude': data['altitude'],
+    };
   }
 
   Future<void> stopSimulation() async {
@@ -396,6 +564,7 @@ class AppState extends ChangeNotifier {
     _lastRunNotified = true;
     _timer?.cancel();
     _timer = null;
+    previewSelectedRoute = false;
     try {
       await NativeBridge.call('mockStop');
     } catch (_) {}
@@ -420,6 +589,8 @@ class AppState extends ChangeNotifier {
       _saveRecords();
     }
     await refreshStatus();
+    await NativeBridge.call('overlayState', false);
+    if (autoLocate && !_disposed) unawaited(locateReal());
     notifyListeners();
   }
 
@@ -432,7 +603,7 @@ class AppState extends ChangeNotifier {
   // ===================== NFC =====================
 
   Future<Map<String, dynamic>> nfcSetEnabled(bool on) async {
-    if(on) await nfcConfigure(nfcText,nfcUriMode);
+    if (on) await nfcConfigure(nfcText, nfcUriMode);
     final r = await NativeBridge.call('nfcSetEnabled', on);
     if (r is Map && r['ok'] == true) {
       nfcEnabled = on;
@@ -443,8 +614,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> nfcConfigure(String text, bool uriMode) async {
-    final bytes=uriMode?NdefCodec.uri(text):NdefCodec.text(text);
-    if(bytes.length>4096) throw ArgumentError('模拟标签最多支持 4096 个 NDEF 字节');
+    final bytes = uriMode ? NdefCodec.uri(text) : NdefCodec.text(text);
+    if (bytes.length > 4096) throw ArgumentError('模拟标签最多支持 4096 个 NDEF 字节');
     nfcText = text;
     nfcUriMode = uriMode;
     saveNfc();
@@ -455,12 +626,14 @@ class AppState extends ChangeNotifier {
   // ===================== summaries =====================
 
   String get statusLabel {
-    if (message != null && message!.isNotEmpty && !engine.running)
+    if (message != null && message!.isNotEmpty && !engine.running) {
       return message!;
+    }
     if (engine.running && engine.userPaused) return '已暂停 · 位置保持不动';
     if (engine.running && engine.fixedMode) return '定点模拟运行中 · 位置保持不动';
-    if (engine.running)
+    if (engine.running) {
       return engine.closedRoute ? '模拟定位运行中 · ${engine.laps} 圈' : '单程模拟运行中';
+    }
     if (!fineLocation || !mockAllowed) return '完成权限设置，即可开始';
     if (engine.routeSize < 1) return '准备就绪 · 请先创建路线';
     return engine.lastStopReason ?? '准备就绪 · 可以开始模拟';
@@ -469,6 +642,10 @@ class AppState extends ChangeNotifier {
   double get routeLength => engine.routeLength;
   double get speedPace => engine.speed;
   String get formattedCoordinate {
+    if (!showingTarget && realLocation != null) {
+      final p = realLocation!;
+      return '真实位置 · WGS-84 ${p.lat.toStringAsFixed(6)}, ${p.lng.toStringAsFixed(6)}';
+    }
     if (engine.routeSize == 0) return '尚未选择模拟位置';
     final w = Geo.mapToSystem(engine.currentCoordinate());
     return 'WGS-84 ${w.lat.toStringAsFixed(6)}, ${w.lng.toStringAsFixed(6)}';
@@ -492,7 +669,10 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _realEpoch++;
     _timer?.cancel();
+    NativeBridge.onEvent = null;
     maps.dispose();
     super.dispose();
   }

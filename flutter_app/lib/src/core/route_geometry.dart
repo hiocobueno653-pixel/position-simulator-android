@@ -38,7 +38,10 @@ class RouteGeometry {
         final b = points[(i + 1) % points.length];
         final dl = ((b.lng - a.lng + 540.0) % 360.0) - 180.0;
         final lng = ((a.lng + dl * t + 540.0) % 360.0) - 180.0;
-        return Coord(a.lat + (b.lat - a.lat) * t, lng);
+        final altitude = a.altitude != null && b.altitude != null
+            ? a.altitude! + (b.altitude! - a.altitude!) * t
+            : a.altitude ?? b.altitude;
+        return Coord(a.lat + (b.lat - a.lat) * t, lng, altitude: altitude);
       }
       acc += seg;
     }
@@ -56,8 +59,9 @@ class RouteGeometry {
     var acc = 0.0;
     for (var i = 0; i < points.length; i++) {
       acc += distances[i];
-      if (d <= acc)
+      if (d <= acc) {
         return Geo.bearing(points[i], points[(i + 1) % points.length]);
+      }
     }
     return Geo.bearing(points.last, points[0]);
   }

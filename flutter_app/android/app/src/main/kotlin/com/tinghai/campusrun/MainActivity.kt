@@ -23,6 +23,8 @@ import android.provider.Settings
 import android.widget.Toast
 import com.tinghai.campusrun.native.LocationKeepAliveService
 import com.tinghai.campusrun.native.MockLocationEngine
+import com.tinghai.campusrun.native.RealLocationLookup
+import com.tinghai.campusrun.native.OverlayControlService
 import com.tinghai.campusrun.nfc.CampusHceService
 import com.tinghai.campusrun.nfc.HceStore
 import com.tinghai.campusrun.nfc.Type4Reader
@@ -57,14 +59,18 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private val amapAccess by lazy { AmapAccess(this) }
     private var documentResult: MethodChannel.Result? = null
     private var documentContent: String? = null
-    private val runControls=object:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){channel?.invokeMethod(if(intent.action==LocationKeepAliveService.STOP) "stopSimulation" else "togglePause",null)}}
+    private val realLookup by lazy {RealLocationLookup(this)}
+    private var pendingOverlayStart=false
+    private var pendingOverlayPermission=false
+    private val runControls=object:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){channel?.invokeMethod(when(intent.action){LocationKeepAliveService.STOP->"stopSimulation";OverlayControlService.CHANGED->"overlayChanged";else->"togglePause"},null)}}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mock = MockLocationEngine(applicationContext)
+        pendingOverlayStart=intent.getBooleanExtra("overlayStart",false)
+        mock = MockLocationEngine.get(applicationContext)
         mock.clearStaleProviders()
         adapter = (getSystemService(NFC_SERVICE) as? android.nfc.NfcManager)?.defaultAdapter
-        val filter=IntentFilter().apply{addAction(LocationKeepAliveService.STOP);addAction(LocationKeepAliveService.TOGGLE)}
+        val filter=IntentFilter().apply{addAction(LocationKeepAliveService.STOP);addAction(LocationKeepAliveService.TOGGLE);addAction(OverlayControlService.CHANGED)}
         if(Build.VERSION.SDK_INT>=33) registerReceiver(runControls,filter,Context.RECEIVER_NOT_EXPORTED) else @Suppress("DEPRECATION") registerReceiver(runControls,filter)
     }
 
@@ -94,9 +100,11 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             "lastPushedAt" to mock.lastPushedAt,
             "lastReadback" to mock.lastReadback,
             "lastDelivered" to mock.lastDelivered,
+            "lastReadbackAltitude" to mock.lastReadbackAltitude,
             "locationEnabled" to locationEnabled,
             "fineLocation" to (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED),
             "overlayAllowed" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
+            "overlayVisible" to OverlayControlService.visible,
             "hasNfc" to (adapter != null),
             "nfcEnabled" to (adapter?.isEnabled == true),
             "hceSupported" to packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION),
@@ -109,6 +117,15 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
+                "getRealLocation" -> realLookup.locate(result)
+                "cancelRealLocation" -> {realLookup.cancel();result.success(true)}
+                "takeOverlayStart" -> {val pending=pendingOverlayStart;pendingOverlayStart=false;result.success(pending)}
+                "overlayState" -> {OverlayControlService.paused=call.arguments==true;result.success(true)}
+                "toggleOverlay" -> {
+                    if(OverlayControlService.visible) {stopService(Intent(this,OverlayControlService::class.java));result.success(false)}
+                    else if(Settings.canDrawOverlays(this)) {OverlayControlService.show(this);result.success(true)}
+                    else {pendingOverlayPermission=true;startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")));result.success(false)}
+                }
                 "openGpxDocument" -> {
                     check(documentResult==null) { "请先完成当前文件操作" }
                     documentResult=result
@@ -138,6 +155,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 "openLocationSettings" -> { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); result.success(true) }
                 "openNfcSettings" -> { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)); result.success(true) }
                 "openOverlaySettings" -> {
+                    pendingOverlayPermission=true
                     if (Build.VERSION.SDK_INT >= 23) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     result.success(true)
                 }
@@ -158,12 +176,12 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     val ok = mock.push(
                         (a["lat"] as Number).toDouble(), (a["lng"] as Number).toDouble(),
                         (a["altitude"] as Number?)?.toDouble() ?: 0.0,
-                        (a["accuracy"] as Number?)?.toDouble() ?: 5.0,
+                        (a["horizontalAccuracy"] as Number?)?.toDouble() ?: 5.0,
                         (a["speed"] as Number?)?.toDouble() ?: 0.0,
                         (a["course"] as Number?)?.toDouble() ?: 0.0,
                         (a["verticalAccuracy"] as Number?)?.toDouble() ?: 3.0
                     )
-                    result.success(mapOf("ok" to ok, "error" to mock.lastError, "readback" to mock.lastReadback, "delivered" to mock.lastDelivered))
+                    result.success(mapOf("ok" to ok, "error" to mock.lastError, "readback" to mock.lastReadback, "delivered" to mock.lastDelivered,"altitude" to mock.lastReadbackAltitude))
                 }
                 "mockStop" -> { mock.stop(); result.success(true) }
                 "startKeepAlive" -> {
@@ -275,6 +293,8 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
 
     override fun onResume() {
         super.onResume()
+        if(Settings.canDrawOverlays(this) && (pendingOverlayPermission || OverlayControlService.enabled(this)) && !OverlayControlService.visible) OverlayControlService.show(this)
+        pendingOverlayPermission=false
         maps.forEach { it.resume() }
         if (::mock.isInitialized && !mock.active) mock.clearStaleProviders()
         if(readerOn) configureReader()
@@ -289,7 +309,8 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         pendingWrite = null
         super.onPause()
     }
-    override fun onDestroy() { maps.toList().forEach { it.dispose() };runCatching{unregisterReceiver(runControls)}; super.onDestroy() }
+    override fun onDestroy() {realLookup.cancel(); maps.toList().forEach { it.dispose() };runCatching{unregisterReceiver(runControls)}; super.onDestroy() }
+    override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("overlayStart",false)) {pendingOverlayStart=true;channel?.invokeMethod("onResume",null)}}
 
     private fun searchPlaces(args: Map<*, *>, result: MethodChannel.Result) {
         amapAccess.initialize()

@@ -45,11 +45,29 @@ class HomePage extends StatelessWidget {
           height: 240,
           child: AmapView(
             settings: state.maps,
-            points: e.snapshotRoute(),
-            position: e.routeSize > 0 ? e.currentCoordinate() : null,
+            points: state.showingTarget ? e.snapshotRoute() : const [],
+            position: state.showingTarget && e.routeSize > 0
+                ? e.currentCoordinate()
+                : state.realMapCoordinate,
+            center: state.showingTarget ? null : state.realMapCoordinate,
             closed: e.closedRoute,
           ),
         ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: e.running || state.locatingReal
+                ? null
+                : () => state.locateReal(requestPermission: true),
+            icon: const Icon(Icons.my_location, size: 18),
+            label: Text(state.locatingReal ? '正在获取真实位置…' : '定位到真实位置'),
+          ),
+        ),
+        if (state.realLocationError != null && !state.showingTarget)
+          Text(
+            state.realLocationError!,
+            style: const TextStyle(color: Palette.muted, fontSize: 12),
+          ),
         const SizedBox(height: 12),
         GlassCard(
           child: Column(
@@ -83,12 +101,18 @@ class HomePage extends StatelessWidget {
                 state.formattedCoordinate,
                 style: const TextStyle(fontSize: 13, color: Palette.muted),
               ),
+              Text(
+                !state.showingTarget && state.realLocation != null
+                    ? '真实定位精度 ${state.realAccuracy?.toStringAsFixed(0) ?? '—'} 米 · 海拔 ${state.realLocation!.altitude?.toStringAsFixed(1) ?? '—'} 米'
+                    : '海拔 ${e.currentAltitude().toStringAsFixed(1)} 米 · ${e.terrainAltitude && e.currentCoordinate().altitude != null ? '自动地形' : '手动设定'}',
+                style: const TextStyle(fontSize: 13, color: Palette.muted),
+              ),
               const SizedBox(height: 16),
               Row(
                 children: [
                   _metric(
                     '距离',
-                    '${state.engine.totalDistance.toStringAsFixed(0)}',
+                    state.engine.totalDistance.toStringAsFixed(0),
                     '米',
                   ),
                   _metric('步数', '${e.totalStepsIntValue()}', '步'),
@@ -100,6 +124,14 @@ class HomePage extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 16),
+              if (!state.showingTarget && e.routeSize > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    '待模拟：${state.currentRouteName} · 在“路线”中选择或修改',
+                    style: const TextStyle(fontSize: 12, color: Palette.muted),
+                  ),
+                ),
               row2(
                 PillButton(
                   label: e.running ? '停止模拟' : '开始模拟',
@@ -165,9 +197,13 @@ class HomePage extends StatelessWidget {
               _permissionRow(
                 Icons.layers_rounded,
                 '悬浮控制窗',
-                state.overlayAllowed ? '已允许' : '可选权限 · 点按设置',
-                state.overlayAllowed,
-                () => NativeBridge.call('openOverlaySettings'),
+                state.overlayVisible
+                    ? '已显示 · 点按关闭'
+                    : state.overlayAllowed
+                    ? '已授权 · 点按显示悬浮窗'
+                    : '点按授权并显示悬浮窗',
+                state.overlayVisible,
+                () => state.callNative('toggleOverlay'),
               ),
               const Divider(height: 1),
               _permissionRow(
@@ -288,19 +324,14 @@ class HomePage extends StatelessWidget {
                   state.touch();
                 },
               ),
-              SwitchListTile(
+              const ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('路线融合'),
-                subtitle: const Text(
-                  '过弯有转向和离心，直道更稳',
+                title: Text('精确跟随路线'),
+                subtitle: Text(
+                  '位置与方向统一转换后输出；暂停时保持当前位置',
                   style: TextStyle(fontSize: 12, color: Palette.muted),
                 ),
-                value: e.fusionEnabled,
-                onChanged: (v) {
-                  e.fusionEnabled = v;
-                  state.saveSettings();
-                  state.touch();
-                },
+                trailing: Icon(Icons.route, color: Palette.primary),
               ),
             ],
           ),
@@ -311,7 +342,7 @@ class HomePage extends StatelessWidget {
             children: [
               _numberRow(
                 '海拔',
-                '${e.altitudeMeters.toStringAsFixed(0)} 米',
+                '${e.currentAltitude().toStringAsFixed(1)} 米',
                 '−500 ～ 10000',
                 () => _editNumber(
                   context,
@@ -319,8 +350,27 @@ class HomePage extends StatelessWidget {
                   e.altitudeMeters,
                   -500,
                   10000,
-                  (v) => e.altitudeMeters = v,
+                  (v) {
+                    e.altitudeMeters = v;
+                    e.terrainAltitude = false;
+                  },
                 ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('自动海拔'),
+                subtitle: Text(
+                  e.snapshotRoute().any((p) => p.altitude != null)
+                      ? '按已获取的地形高程随路线平滑变化'
+                      : '在地图选点后获取地面海拔；缺失时使用手动值',
+                  style: const TextStyle(fontSize: 12, color: Palette.muted),
+                ),
+                value: e.terrainAltitude,
+                onChanged: (v) {
+                  e.terrainAltitude = v;
+                  state.saveSettings();
+                  state.touch();
+                },
               ),
               _numberRow(
                 '报告精度',
@@ -335,17 +385,12 @@ class HomePage extends StatelessWidget {
                   (v) => e.accuracyMeters = v,
                 ),
               ),
-              _numberRow(
-                '位置微扰',
-                '${e.jitterMeters.toStringAsFixed(1)} 米',
-                '0 ～ 10',
-                () => _editNumber(
-                  context,
-                  '位置微扰',
-                  e.jitterMeters,
-                  0,
-                  10,
-                  (v) => e.jitterMeters = v,
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('路线位置偏移'),
+                subtitle: Text(
+                  '已关闭随机横向微扰，模拟位置与地图游标保持一致',
+                  style: TextStyle(fontSize: 12, color: Palette.muted),
                 ),
               ),
             ],
@@ -495,43 +540,48 @@ class HomePage extends StatelessWidget {
     double max,
     ValueChanged<double> apply,
   ) async {
-    final c = TextEditingController(
-      text: current.toStringAsFixed(title == '海拔' || title == '报告精度' ? 0 : 1),
-    );
+    final c = TextEditingController(text: current.toString());
+    String? error;
     final value = await showDialog<double>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              '有效范围：$min – $max',
-              style: const TextStyle(fontSize: 12, color: Palette.muted),
-            ),
-            TextField(
-              controller: c,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '有效范围：$min – $max',
+                style: const TextStyle(fontSize: 12, color: Palette.muted),
               ),
+              TextField(
+                controller: c,
+                decoration: InputDecoration(labelText: title, errorText: error),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final v = double.tryParse(c.text);
+                if (v != null && v.isFinite && v >= min && v <= max) {
+                  Navigator.pop(ctx, v);
+                } else {
+                  setS(() => error = '请输入 $min ～ $max 之间的有效数值');
+                }
+              },
+              child: const Text('保存'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final v = double.tryParse(c.text);
-              if (v != null && v.isFinite && v >= min && v <= max)
-                Navigator.pop(ctx, v);
-            },
-            child: const Text('保存'),
-          ),
-        ],
       ),
     );
     if (value != null) {
@@ -551,9 +601,9 @@ class HomePage extends StatelessWidget {
             '1. 允许精确定位权限，并开启系统定位。\n'
             '2. 在开发者选项 → 选择模拟位置信息应用 → 选「位置模拟」。\n'
             '3. 路线 → 新建路线，添加至少 2 个点（≥30 米）；单点保存为定点位置。\n'
-            '4. 首页设置速度、圈数后开始。悬浮窗/通知也能控制。\n\n'
-            '5.0 修复：定位输出同时覆盖 gps / network / fused，并回读系统定位验证；'
-            'NFC 手机模拟改为 payment 类别 HCE，并自动保持屏幕常亮。\n\n'
+            '4. 首页设置速度、圈数后开始，可在通知栏暂停／继续或停止。\n'
+            '5. 地图选点可自动获取地面海拔，来源为 Open-Meteo / Copernicus DEM。支持手动海拔覆盖。\n'
+            '6. NFC 工具支持普通文字／网址标签读写和手机标签模拟。\n\n'
             '第三方应用可识别 Mock 标记并拒绝，本应用不绕过系统风控。',
           ),
         ),

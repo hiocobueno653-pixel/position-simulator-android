@@ -17,16 +17,18 @@ class DiagnosticsPage extends StatelessWidget {
         final rows = <List<String>>[
           ['SDK', '${n['sdkInt'] ?? '-'}'],
           ['设备', '${n['manufacturer'] ?? ''} ${n['model'] ?? ''}'],
-          ['模拟位置应用', '${n['mockAllowed'] == true ? '是' : '否'}'],
-          ['系统定位服务', '${n['locationEnabled'] == true ? '开' : '关'}'],
-          ['精确定位权限', '${n['fineLocation'] == true ? '已允许' : '未允许'}'],
-          ['模拟通道 active', '${n['mockActive'] == true ? '是' : '否'}'],
+          ['模拟位置应用', (n['mockAllowed'] == true ? '是' : '否')],
+          ['系统定位服务', (n['locationEnabled'] == true ? '开' : '关')],
+          ['精确定位权限', (n['fineLocation'] == true ? '已允许' : '未允许')],
+          ['模拟通道 active', (n['mockActive'] == true ? '是' : '否')],
           [
             '已安装 providers',
-            '${(n['activeProviders'] as List?)?.join(', ') ?? ''}',
+            ((n['activeProviders'] as List?)?.join(', ') ?? ''),
           ],
           ['最后投递', '${n['lastDelivered'] ?? 0} 通道 · ${n['lastPushedAt'] ?? 0}'],
           ['系统回读', '${n['lastReadback'] ?? ''}'],
+          ['系统回读海拔', '${n['lastReadbackAltitude'] ?? '—'} 米'],
+          ['海拔来源', state.engine.terrainAltitude ? '地形高程／缺失时手动值' : '手动设定'],
           ['lastError', '${n['lastError'] ?? ''}'],
           ['lastWarning', '${n['lastWarning'] ?? ''}'],
           [
@@ -37,8 +39,8 @@ class DiagnosticsPage extends StatelessWidget {
             'HCE 支持',
             '${n['hceSupported'] == true ? '是' : '否'} · ${n['hceEnabled'] == true ? '已启用' : '未启用'}',
           ],
-          ['Reader', '${n['readerOn'] == true ? '运行' : '停止'}'],
-          ['悬浮窗权限', '${n['overlayAllowed'] == true ? '已允许' : '未允许'}'],
+          ['Reader', (n['readerOn'] == true ? '运行' : '停止')],
+          ['悬浮窗权限', (n['overlayAllowed'] == true ? '已允许' : '未允许')],
         ];
         return Scaffold(
           appBar: AppBar(title: const Text('模拟定位诊断')),

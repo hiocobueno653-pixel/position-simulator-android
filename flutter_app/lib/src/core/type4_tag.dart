@@ -85,8 +85,9 @@ class Type4Tag {
         _selected = 1;
         return _status(0x9000);
       }
-      if ((u(2) != 0 && u(2) != 2) || (u(3) != 0 && u(3) != 12))
+      if ((u(2) != 0 && u(2) != 2) || (u(3) != 0 && u(3) != 12)) {
         return _status(0x6A86);
+      }
       if (_selected == 0) return _status(0x6985);
       if (data.length != 2) return _status(0x6700);
       final id = (data[0] << 8) | data[1];
@@ -133,23 +134,26 @@ class Type4Reader {
       final result = exchange(bytes);
       if (result.length < 2) throw StateError('NFC 响应不完整');
       final sw = (result[result.length - 2] << 8) | result.last;
-      if (sw != 0x9000 && sw != 0x6282)
+      if (sw != 0x9000 && sw != 0x6282) {
         throw StateError('NFC 标签不支持此命令（${sw.toRadixString(16)}）');
+      }
       return result.sublist(0, result.length - 2);
     }
 
     command(Uint8List.fromList([0, 0xA4, 4, 0, 7, ...Type4Tag.aid, 0]));
     command(Uint8List.fromList([0, 0xA4, 0, 12, 2, 0xE1, 3]));
     final cc = command(Uint8List.fromList([0, 0xB0, 0, 0, 15]));
-    if (cc.length < 15 || cc[7] != 4 || cc[13] != 0)
+    if (cc.length < 15 || cc[7] != 4 || cc[13] != 0) {
       throw StateError('标签未提供可读取的 NDEF 文件');
+    }
     final max = (((cc[3] << 8) | cc[4])).clamp(1, 240);
     command(Uint8List.fromList([0, 0xA4, 0, 12, 2, cc[9], cc[10]]));
     final nlen = command(Uint8List.fromList([0, 0xB0, 0, 0, 2]));
     final size = (nlen[0] << 8) | nlen[1];
     final cap = (cc[11] << 8) | cc[12];
-    if (size < 1 || size > 32766 || size > cap - 2)
+    if (size < 1 || size > 32766 || size > cap - 2) {
       throw StateError('NDEF 内容为空或超出标签声明的容量');
+    }
     final out = <int>[];
     var offset = 2;
     while (out.length < size) {

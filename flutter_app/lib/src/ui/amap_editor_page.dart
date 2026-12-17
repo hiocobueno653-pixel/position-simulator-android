@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,9 +32,14 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   final _undo = <List<Coord>>[], _redo = <List<Coord>>[];
   final _map = AmapController(), _search = TextEditingController();
   late Coord _center = _pts.isEmpty
-      ? Geo.wgsToGcj(const Coord(31.230416, 121.473701))
+      ? widget.state.realMapCoordinate ??
+            Geo.wgsToGcj(const Coord(31.230416, 121.473701))
       : _pts.first;
   bool _searching = false, _allowExit = false;
+  Timer? _terrainTimer;
+  Future<void>? _terrainTask;
+  bool _terrainBusy = false, _terrainDeclined = false, _saving = false;
+  String _terrainStatus = '选点后自动获取地面海拔';
   bool get _changed => !_same(_pts, widget.initial);
   bool _same(List<Coord> a, List<Coord> b) =>
       a.length == b.length &&
@@ -50,6 +56,10 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     if (_undo.length > 40) _undo.removeAt(0);
     _redo.clear();
     setState(() => _pts = List.of(next));
+    _terrainTimer?.cancel();
+    if (!_terrainDeclined && _pts.isNotEmpty) {
+      _terrainTimer = Timer(const Duration(milliseconds: 450), _loadTerrain);
+    }
   }
 
   void _message(String text) =>
@@ -57,6 +67,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   @override
   void dispose() {
     _search.dispose();
+    _terrainTimer?.cancel();
     super.dispose();
   }
 
@@ -66,6 +77,84 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
           _pts,
           closed: widget.state.engine.closedRoute,
         ).length;
+
+  Future<void> _loadTerrain() async {
+    if (_terrainTask != null) {
+      await _terrainTask;
+      // Points may have changed while the previous network request was pending.
+      if (mounted) await _loadTerrain();
+      return;
+    }
+    final task = _fetchTerrain();
+    _terrainTask = task;
+    try {
+      await task;
+    } finally {
+      _terrainTask = null;
+    }
+  }
+
+  Future<void> _fetchTerrain() async {
+    if (_pts.isEmpty) return;
+    if (!widget.state.elevationConsent) {
+      final agreed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('自动获取地面海拔'),
+          content: const Text(
+            '将所选路线点的坐标发送至 Open-Meteo，查询 Copernicus DEM 地形高程（约 90 米分辨率）。不会发送姓名、路线名称或标签内容。数据为地面估算，不包含建筑楼层高度。查询失败时可重试或手动设置海拔。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('暂用手动海拔'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('同意并获取'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (agreed != true) {
+        _terrainDeclined = true;
+        setState(() => _terrainStatus = '自动海拔未启用 · 使用手动海拔');
+        return;
+      }
+      await widget.state.allowElevation();
+    }
+    final missing = _pts.where((p) => p.altitude == null).toList();
+    if (missing.isEmpty) return;
+    setState(() {
+      _terrainBusy = true;
+      _terrainStatus = '正在查询地面海拔…';
+    });
+    try {
+      final heights = await widget.state.elevation.lookup(missing);
+      if (!mounted) return;
+      final resolved = {
+        for (var i = 0; i < missing.length; i++)
+          '${missing[i].lat},${missing[i].lng}': heights[i],
+      };
+      setState(() {
+        _pts = _pts.map((p) {
+          final h = resolved['${p.lat},${p.lng}'];
+          return p.altitude != null || h == null
+              ? p
+              : Coord(p.lat, p.lng, altitude: h);
+        }).toList();
+        final count = _pts.where((p) => p.altitude != null).length;
+        _terrainStatus =
+            '地面海拔 ${_pts.isNotEmpty && _pts.last.altitude != null ? _pts.last.altitude!.toStringAsFixed(1) : '—'} 米 · 已获取 $count/${_pts.length} 个点';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _terrainStatus = '海拔查询失败，请检查网络后重试或手动设置');
+    } finally {
+      if (mounted) setState(() => _terrainBusy = false);
+    }
+  }
+
   Future<void> _coordinate(
     Coord point, {
     int? index,
@@ -243,7 +332,9 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
           itemCount: _pts.length,
           itemBuilder: (ctx, i) => ListTile(
             title: Text('点位 ${i + 1}${i == 0 ? ' · 起点' : ''}'),
-            subtitle: Text('WGS-84  ${Geo.mapToSystem(_pts[i])}'),
+            subtitle: Text(
+              'WGS-84  ${Geo.mapToSystem(_pts[i])}\n地面海拔：${_pts[i].altitude?.toStringAsFixed(1) ?? '未获取'}${_pts[i].altitude == null ? '' : ' 米'}',
+            ),
             onTap: () => Navigator.pop(ctx, i),
           ),
         ),
@@ -326,12 +417,41 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     }
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (widget.state.running) {
       _message('请先停止模拟再保存路线');
       return;
     }
+    _terrainTimer?.cancel();
+    setState(() => _saving = true);
+    await _loadTerrain();
+    if (!mounted) return;
+    if (widget.state.elevationConsent && _pts.any((p) => p.altitude == null)) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('部分海拔未获取'),
+          content: const Text('可以返回重试，或先保存路线。没有地形高程的点位将使用首页设置的手动海拔。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('返回重试'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('仍然保存'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (proceed != true) {
+        setState(() => _saving = false);
+        return;
+      }
+    }
     if (_pts.isEmpty || _pts.length > 1 && _length < 30) {
+      setState(() => _saving = false);
       _message('请保存一个定点，或至少 30 米的移动路线');
       return;
     }
@@ -351,7 +471,12 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       backgroundColor: Palette.bg,
       appBar: AppBar(
         title: Text(widget.initialName ?? '编辑路线'),
-        actions: [TextButton(onPressed: _save, child: const Text('保存路线'))],
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? '保存中…' : '保存路线'),
+          ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -386,6 +511,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                   settings: widget.state.maps,
                   controller: _map,
                   points: List.of(_pts),
+                  center: _pts.isEmpty ? widget.state.realMapCoordinate : null,
                   editable: true,
                   closed: widget.state.engine.closedRoute,
                   onTap: (p) => _change([..._pts, p]),
@@ -394,6 +520,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                   onPoint: _pointMenu,
                   onMove: (i, p) {
                     if (i >= 0 && i < _pts.length) {
+                      if (p.lat == _pts[i].lat && p.lng == _pts[i].lng) return;
                       final next = List<Coord>.of(_pts);
                       next[i] = p;
                       _change(next);
@@ -487,6 +614,15 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                     child: const Text('点位列表'),
                   ),
                   TextButton(onPressed: _ring, child: const Text('环形')),
+                  TextButton(
+                    onPressed: _terrainBusy || _pts.isEmpty
+                        ? null
+                        : () {
+                            _terrainDeclined = false;
+                            _loadTerrain();
+                          },
+                    child: Text(_terrainBusy ? '海拔查询中' : '获取海拔'),
+                  ),
                 ],
               ),
             ),
@@ -495,6 +631,14 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
               child: Text(
                 '点按加点 · 长按精确选点 · 点按标记编辑 · 长按标记拖动',
                 style: TextStyle(fontSize: 11, color: Palette.muted),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Text(
+                '$_terrainStatus\n高程：Open-Meteo / Copernicus DEM · 90 米地面估算',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: Palette.muted),
               ),
             ),
           ],

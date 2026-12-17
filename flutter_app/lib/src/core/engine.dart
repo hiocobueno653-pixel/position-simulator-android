@@ -49,6 +49,7 @@ class CampusRunEngine {
   bool fusionEnabled = true;
   bool checkpointEnabled = true;
   bool fixedMode = false;
+  bool terrainAltitude = true;
 
   bool _closedRoute = true;
   bool get closedRoute => _closedRoute;
@@ -113,7 +114,7 @@ class CampusRunEngine {
   double _curvSmooth = 0.0;
 
   final List<_Hist> _hist = [];
-  int _histCap = 14400;
+  final int _histCap = 14400;
   String? lastStopReason;
   void Function()? stepHandler;
   void Function()? onChange;
@@ -194,7 +195,7 @@ class CampusRunEngine {
   }
 
   void buildDefaultRouteAround(Coord center, [double radius = 40.0]) {
-    if(running) throw StateError('请先停止模拟再编辑路线');
+    if (running) throw StateError('请先停止模拟再编辑路线');
     validateCoordinate(center);
     _routePoints.clear();
     final r = math.max(radius, 30.0 / (2 * math.pi));
@@ -230,7 +231,7 @@ class CampusRunEngine {
       return false;
     }
     if (!fixedMode && (_routePoints.length < 2 || routeLength < 30.0)) {
-      lastStopReason='移动路线至少需要两个点且长度不小于 30 米';
+      lastStopReason = '移动路线至少需要两个点且长度不小于 30 米';
       return false;
     }
     resetProgress();
@@ -294,7 +295,9 @@ class CampusRunEngine {
     final now = nowArg ?? _nowProvider();
     var dt = (now - _lastTick) / 1000.0;
     if (dt <= 0.0) return;
-    if (dt > 10.0) dt = 10.0;
+    // A delayed callback holds the last point; never teleport to catch up after
+    // Android suspends the process or a platform call stalls.
+    if (dt > 1.0) dt = 1.0;
     _lastTick = now;
     if (userPaused || fixedMode) return;
 
@@ -397,7 +400,21 @@ class CampusRunEngine {
       ? (_routePoints.isEmpty ? Coord.zero : _routePoints.first)
       : coordinateAtDistance(traveled);
   double currentCourse() => headingAtDistance(traveled);
-  double currentAltitude() => _altitudeMeters;
+  double systemCourse() {
+    if (fixedMode || geometry == null) return 0;
+    final end = !_closedRoute && traveled >= routeLength;
+    final a = Geo.mapToSystem(
+      coordinateAtDistance(end ? traveled - .05 : traveled),
+    );
+    final b = Geo.mapToSystem(
+      coordinateAtDistance(end ? traveled : traveled + .05),
+    );
+    return Geo.distance(a, b) > .0001 ? Geo.bearing(a, b) : 0;
+  }
+
+  double currentAltitude() => terrainAltitude
+      ? (currentCoordinate().altitude ?? _altitudeMeters)
+      : _altitudeMeters;
   double headingAtDistance(double d) => geometry?.headingAt(d) ?? 0.0;
 
   Coord jitteredMapCoordinate() {
@@ -423,16 +440,16 @@ class CampusRunEngine {
       altitude: currentAltitude(),
       horizontalAccuracy: _accuracyMeters,
       verticalAccuracy: 3.0,
-      course: currentCourse(),
+      course: systemCourse(),
       speed: spd,
       timestampMillis: at,
     );
   }
 
   SimLocation makeLocation() => locationFromMapCoordinate(
-    (paused || userPaused || fixedMode)
-        ? currentCoordinate()
-        : jitteredMapCoordinate(),
+    // All samples use the same canonical cursor as the map. Old saved jitter
+    // settings must not push a sample sideways, then snap it back at a pause.
+    currentCoordinate(),
     currentEffectiveSpeed(),
     _nowProvider(),
   );
@@ -511,13 +528,17 @@ class CampusRunEngine {
   }
 
   String cadenceAdvice() {
-    if(!_running || userPaused || fixedMode) return '设定步频 ${_cadence.toStringAsFixed(0)} 步/分 · 仅在本应用统计';
+    if (!_running || userPaused || fixedMode) {
+      return '设定步频 ${_cadence.toStringAsFixed(0)} 步/分 · 仅在本应用统计';
+    }
     final stride = strideLength();
     if (cadenceEff <= 0.0 || _speed <= 0.0) return '速度是 0，没有步';
-    if (stride > 1.05)
+    if (stride > 1.05) {
       return '步长 ${stride.toStringAsFixed(2)} 米超人体上限 → 自动抬到 ${(_speed * 60 / 1.05).toStringAsFixed(0)} 步/分';
-    if (stride < 0.4)
+    }
+    if (stride < 0.4) {
       return '步长 ${stride.toStringAsFixed(2)} 米太小 → 自动降到 ${(_speed * 60 / 0.4).toStringAsFixed(0)} 步/分';
+    }
     return '步长 ${stride.toStringAsFixed(2)} 米 · 正常 · 已跑 $_totalStepsInt 步';
   }
 
@@ -565,6 +586,7 @@ class CampusRunEngine {
     _closedRoute = c.closedRoute;
     jitterMeters = c.jitterMeters;
     altitudeMeters = c.altitudeMeters;
+    terrainAltitude = c.terrainAltitude;
     accuracyMeters = c.accuracyMeters;
     rebuildCache();
   }
@@ -580,6 +602,7 @@ class CampusRunEngine {
     closedRoute: _closedRoute,
     jitterMeters: _jitterMeters,
     altitudeMeters: _altitudeMeters,
+    terrainAltitude: terrainAltitude,
     accuracyMeters: _accuracyMeters,
   );
 }

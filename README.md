@@ -1,71 +1,70 @@
-# 位置模拟 · Flutter 重写版 5.0
+# 位置模拟
 
 [![Flutter APK](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml/badge.svg)](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml)
 
-原生 Kotlin 4.2 的**全功能 Flutter 重写**。Dart 负责 UI、轨迹引擎、几何计算、NDEF/Type4
-协议逻辑；Kotlin 只保留 Android 平台必需桥（TestProvider 定位、前台服务、NFC Reader/HCE）。
+Android 8.0+ 位置与普通 NFC 标签工具。浅色界面，高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
 
-**最新发布：[v5.0.2](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/tag/v5.0.2)**
-（`position-simulator-flutter-release.apk`，versionName 5.0.1 / versionCode 50001，
-SHA-256 `e9d827373ece0bd138249b954c5d1c3ad39a2058ce795f77b653e9cc71e1021d`）。
-（v5.0.0 / v5.0.1 是已废弃的 pre-release，勿用。）
-
-## 5.0 修复：模拟定位 / NFC 模拟为什么之前没生效
-
-- **模拟定位**：4.2 只装了 gps/network/fused 三个固定 provider，未 `setTestProviderStatus(AVAILABLE)`，
-  也没有系统回读；部分厂商系统会吞掉第一个点或 provider 名不同。
-  5.0 枚举 `allProviders` 同类通道 → addTestProvider → setEnabled → setStatus(AVAILABLE)
-  → 每 tick 回读 `getLastKnownLocation`，并在首页/「模拟定位诊断」显示 `lastReadback`、
-  `lastDelivered`、通道列表、`lastError`。
-- **NFC 手机模拟**：4.2 的 HCE `aid-group` 是 `category="other"`（系统 NFC 的「默认付款应用」
-  看不到）；且模拟页未保持屏幕常亮，息屏 onPause 即 `unsetPreferredService`。
-  5.0 改 `category="payment"`，模拟页 `FLAG_KEEP_SCREEN_ON`，显示是否已设为默认 NFC 服务，
-  保留标准 Type 4 NDEF 协议（AID D2760000850101 / CC E103 / NDEF E104 / 分段 / NLEN / 状态字）。
-
-详细：[Flutter 重写说明](docs/FLUTTER_REWRITE.md) · [5.0 修复记录](docs/FIX_5.0.md)
-
-## 目录
-
-- `flutter_app/` — **5.0 Flutter 源码（主线）**：`lib/src/core/` 纯 Dart 引擎 + `lib/src/ui/` 全套页面 +
-  `android/.../MainActivity.kt` 平台桥。
-- `android/` — 4.3 修复版 Kotlin 原实现（参考 / 回退，仍可构建）。
-- `docs/` — 逆向报告、功能矩阵、NFC 协议、验证记录、截图。
-- `analysis/` — 早期 iOS 插件逆向的材料（`听海校园跑`）。
+**[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [5.1.2 修复和验证](docs/FIX_5.1.2.md)
 
 ## 功能
 
-- **模拟定位**（5.0 重写）：GPS 速度 0.5–20 m/s、步频 40–300、圈数、海拔、精度 1–100m、
-  位置微扰 0–10m；闭合循环/单程到终点/定点；暂停继续；打卡点停顿；速度/步频自适应。
-- **路线**：路线库（保存/重命名/删除）、坐标新建（WGS-84/GCJ-02/BD-09）、GPX 文本导入、
-  默认 36 点环、地图画布点选（点按加点 / 长按改删 / 撤销重做）。
-- **记录**：最近 200 条（距离/步数/圈数/时长/原因），CSV 复制。
-- **NFC**：读取（普通 NDEF 与另一台手机 HCE）、写入（确认/容量/读回）、手机模拟
-  （Type 4 NDEF 文字/网址 HCE，payment 类别 + 屏幕常亮）。
-- **传感器 / 计步**：应用内预览（不跨应用）。
-- **无卡密、无账号、无授权服务器**；第三方应用可识别 Mock 标记并拒绝，本应用不绕过。
+- 高德标准／卫星地图、地点搜索、点按选点、拖动标记、坐标精确输入、撤销／重做。
+- WGS-84、GCJ-02、BD-09 坐标输入。地图内部使用 GCJ-02，Android 系统输出使用 WGS-84。
+- 定点、闭合循环、单程路线；速度、圈数、暂停／继续／停止；可选沿途停留。
+- 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
+- 可拖动悬浮窗和前台通知控制。授权悬浮窗后实际显示面板，点击开始会打开应用并启动已选位置／路线。
+- 选点自动查询地面海拔，路线中插值；可手动覆盖。查询失败会明确提示，保留手动值。
+- 路线库、GPX 文件导入／导出（含海拔）、本地运行记录。
+- 普通 NDEF 文字／网址标签读取、写入与读回验证；手机 Type 4 NDEF 标签模拟（HCE，类别 `other`，无需改默认付款应用）。
 
-## 构建（GitHub Actions 出 APK，不本地打包）
+步频、计步和传感器预览仅供本应用统计，不修改其他应用的传感器数据。
 
-推送到 `main` / `v*` 标签 → `.github/workflows/flutter.yml`：
+## 开始使用
 
-1. `flutter pub get` → `flutter analyze --no-fatal-infos` → `flutter test`
-2. `flutter build apk --debug` / `flutter build apk --release`（签名从 GitHub Secrets 注入）
-3. 上传 artifact：`position-simulator-flutter-release.apk`、`-debug.apk`、`SHA256SUMS.txt`
-4. `v*` 标签：`release` job 用 `gh release create` 发布 GitHub Release
+1. 允许精确定位并开启系统定位服务。首次打开会获取真实位置，室内无定位时可到开阔处重试。
+2. 系统开发者选项 → 选择模拟位置信息应用 → 选择“位置模拟”。
+3. 在“路线”中选点并保存。单点是定点位置，多点路线至少 30 米。地图连线就是模拟行进路径，不会自动生成道路导航路线。
+4. 选择位置／路线后点击“开始模拟”。可在应用、通知栏、悬浮窗暂停或停止。
+5. 首页“悬浮控制窗”授权后返回应用即可显示；点击面板“×”可关闭悬浮窗。关闭面板不会停止正在运行的模拟。
 
-本地只做测试：`cd flutter_app && flutter test`（Flutter 3.47.6 / Dart 3.13.5 / JDK 17+ /
-Android SDK platform 36）。
+第三方应用可能使用自己的网络定位、缓存或拒绝 Android 模拟位置；系统成功回读不代表所有第三方应用都会采用。诊断页展示实际通道、系统坐标、海拔和投递状态。本应用保留标准 Mock 标记，不提供绕过机制。
 
-## 文档
+## 地图与海拔
 
-- [Flutter 重写说明与功能对照](docs/FLUTTER_REWRITE.md)
-- [5.0 修复记录](docs/FIX_5.0.md)
-- [验证记录](docs/VERIFICATION.md) · [4.2 功能范围](docs/FEATURE_MATRIX.md) · [NFC 协议](docs/NFC.md)
-- [听海校园跑 iOS 逆向报告](docs/REVERSE_ENGINEERING_REPORT.md)
+地图由高德 Android SDK 提供。初次使用需同意地图隐私说明，SDK Key 绑定应用包名与签名。正式包由 GitHub Secret `AMAP_ANDROID_KEY` 注入；也可在“高德地图设置”填写本机 Key。
 
-## 历史
+海拔来自 [Open-Meteo Elevation API](https://open-meteo.com/en/docs/elevation-api) / Copernicus DEM GLO-90，约 90 米分辨率，是地面估算，不能推断楼层高度。首次查询需单独同意发送点位坐标，可在设置撤回。服务可用性及使用范围以供应商条款为准，无需自建服务器。
 
-- 4.0/4.1：Kotlin 原版，定位 + NFC。
-- 4.2：接入高德标准/卫星地图与精确坐标编辑（draft PR）。
-- 4.3：Kotlin 版模拟定位 / NFC 修复（同步为 Flutter 5.0 的平台桥实现）。
-- **5.0：Flutter 全量重写（当前主线）。**
+## 构建与发布
+
+主线源码位于 `flutter_app/`，Dart 负责界面和轨迹，Kotlin 负责高德视图、LocationManager、前台服务、悬浮窗、NFC。`android/` 保留早期原生实现作参考。
+
+GitHub Actions 在 `main`、PR、`v*` 标签和手动触发时运行：
+
+1. Flutter 静态检查和全部测试。
+2. ARM64 调试包；可信分支／标签构建 ARMv7 + ARM64 正式包。
+3. 校验 APK 版本与源码版本、真实地图渲染库和正式包 Key、签名及 16 KB ZIP 对齐。
+4. 上传 APK 和 SHA256；`v*` 标签自动发布 Release。
+
+需要以下仓库 Secrets：
+
+- `AMAP_ANDROID_KEY`
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+PR 不注入签名或地图密钥，不发布正式包。密钥、签名文件和第三方 APK 不应提交到仓库。
+
+本地检查：
+
+```powershell
+cd flutter_app
+flutter pub get
+flutter analyze
+flutter test
+```
+
+本地调试用忽略的 `flutter_app/android/amap.properties`（`androidKey=...`）；注册调试签名后可验证地图。高德 SDK 的渲染库仅含 ARM，x86 模拟器需支持 ARM 转译并安装 ARM64 APK。正式安装包由 GitHub Actions 签名和发布。
+
+NFC 射频收发需要带 NFC 的实体手机与实际标签，模拟器无法代替硬件验证。

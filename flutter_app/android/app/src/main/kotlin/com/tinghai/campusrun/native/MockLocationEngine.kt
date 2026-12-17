@@ -19,6 +19,14 @@ import android.os.SystemClock
  *  - 权限被撤销时不吞异常，回传明确错误给 Flutter。
  */
 class MockLocationEngine(private val ctx: Context) {
+    companion object {
+        @Volatile private var shared:MockLocationEngine?=null
+        fun get(ctx:Context):MockLocationEngine=shared?:synchronized(this){shared?:MockLocationEngine(ctx.applicationContext).also{shared=it}}
+    }
+    private data class Sample(val lat:Double,val lng:Double,val altitude:Double,val accuracy:Double,val speed:Double,val bearing:Double,val vertical:Double)
+    private var sample:Sample?=null
+    var lastSampleAt:Long=0
+        private set
     private val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
 
@@ -29,6 +37,8 @@ class MockLocationEngine(private val ctx: Context) {
     var lastPushedAt: Long = 0
     var lastReadback: String = ""
     var lastDelivered: Int = 0
+    var lastReadbackAltitude: Double? = null
+        private set
     val installed = linkedSetOf<String>()
 
     private fun providerCandidates(): List<String> {
@@ -103,7 +113,23 @@ class MockLocationEngine(private val ctx: Context) {
         lat: Double, lng: Double, altitude: Double, accuracy: Double,
         speed: Double, bearing: Double, accuracyVertical: Double
     ): Boolean {
+        if(!active) return false
+        sample=Sample(lat,lng,altitude,accuracy,speed,bearing,accuracyVertical)
+        lastSampleAt=SystemClock.elapsedRealtime()
+        return publish(lat,lng,altitude,accuracy,speed,bearing,accuracyVertical)
+    }
+    fun maintain() {
+        if(!active || System.currentTimeMillis()-lastPushedAt<200) return
+        val s=sample?:return
+        // Never claim motion at a fresh timestamp while replaying an old point:
+        // map clients may extrapolate that velocity off-route, then snap back.
+        val fresh=SystemClock.elapsedRealtime()-lastSampleAt<=750
+        publish(s.lat,s.lng,s.altitude,s.accuracy,if(fresh) s.speed else 0.0,s.bearing,s.vertical)
+    }
+    private fun publish(lat:Double,lng:Double,altitude:Double,accuracy:Double,speed:Double,bearing:Double,accuracyVertical:Double):Boolean {
         if (!active) return false
+        val enabled=if(Build.VERSION.SDK_INT>=28) lm.isLocationEnabled else lm.isProviderEnabled("gps")
+        if(!enabled) {lastError="系统定位已关闭";stop();return false}
         if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
             lastError = "拒绝输出无效位置数据"; stop(); return false
         }
@@ -127,6 +153,7 @@ class MockLocationEngine(private val ctx: Context) {
             } catch (e: Exception) { lastError = e.message }
         }
         lastDelivered = delivered
+        if(delivered<installed.size) lastWarning="仅成功投递 $delivered/${installed.size} 个模拟通道，请检查定位诊断"
         lastPushedAt = System.currentTimeMillis()
         if (delivered == 0) { active = false; return false }
         lastError = null
@@ -134,16 +161,18 @@ class MockLocationEngine(private val ctx: Context) {
         try {
             val first = installed.firstOrNull()
             val got = if (first != null) lm.getLastKnownLocation(first) else null
-            lastReadback = if (got == null) "无回读" else "%.5f,%.5f".format(got.latitude, got.longitude)
+            lastReadback = if (got == null) "无回读" else "%.7f,%.7f".format(java.util.Locale.US,got.latitude, got.longitude)
+            lastReadbackAltitude=got?.takeIf {it.hasAltitude()}?.altitude
         } catch (_: Exception) {}
         return true
     }
 
     fun stop() {
+        active = false
+        sample=null
         for (p in installed.toList()) {
             runCatching { lm.setTestProviderEnabled(p, false) }
             runCatching { lm.removeTestProvider(p); installed.remove(p) }
         }
-        active = false
     }
 }

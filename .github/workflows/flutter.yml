@@ -60,18 +60,28 @@ jobs:
       - name: Build Flutter APKs
         working-directory: flutter_app
         env:
-          AMAP_ANDROID_KEY: ${{ secrets.AMAP_ANDROID_KEY }}
+          AMAP_ANDROID_KEY: ${{ github.event_name != 'pull_request' && secrets.AMAP_ANDROID_KEY || '' }}
         run: |
           if [ -f android/gradlew ]; then chmod +x android/gradlew; fi
-          flutter build apk --debug --no-pub
-          flutter build apk --release --no-pub
+          flutter build apk --debug --target-platform android-arm64 --no-pub
+          if [ "$GITHUB_EVENT_NAME" != 'pull_request' ]; then
+            test -n "$AMAP_ANDROID_KEY" || { echo 'Configure AMAP_ANDROID_KEY before building a release with maps.'; exit 1; }
+            flutter build apk --release --target-platform android-arm,android-arm64 --no-pub
+          fi
       - name: Package APKs and verify signature
+        env:
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: |
           set -euo pipefail
           mkdir -p artifacts
           cp flutter_app/build/app/outputs/flutter-apk/app-debug.apk artifacts/position-simulator-flutter-debug.apk
-          cp flutter_app/build/app/outputs/flutter-apk/app-release.apk artifacts/position-simulator-flutter-release.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose artifacts/position-simulator-flutter-release.apk
+          python tools/verify_android_apk.py artifacts/position-simulator-flutter-debug.apk
+          if [ "$IS_PULL_REQUEST" != 'true' ]; then
+            cp flutter_app/build/app/outputs/flutter-apk/app-release.apk artifacts/position-simulator-flutter-release.apk
+            python tools/verify_android_apk.py artifacts/position-simulator-flutter-release.apk --require-map-key
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose artifacts/position-simulator-flutter-release.apk
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 artifacts/position-simulator-flutter-release.apk
+          fi
           (cd artifacts && sha256sum *.apk > SHA256SUMS.txt)
       - name: Upload Flutter APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -109,4 +119,4 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" artifacts/position-simulator-flutter-release.apk artifacts/position-simulator-flutter-debug.apk artifacts/SHA256SUMS.txt --verify-tag --title "位置模拟 $RELEASE_TAG · Flutter 5.0" --generate-notes
+          gh release create "$RELEASE_TAG" artifacts/position-simulator-flutter-release.apk artifacts/position-simulator-flutter-debug.apk artifacts/SHA256SUMS.txt --verify-tag --title "位置模拟 $RELEASE_TAG" --generate-notes

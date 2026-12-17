@@ -17,10 +17,35 @@ class NdefCodec {
     'https://',
     'tel:',
     'mailto:',
-    'ftp://anonymous:anonymous@', 'ftp://ftp.', 'ftps://', 'sftp://', 'smb://', 'nfs://',
-    'ftp://', 'dav://', 'news:', 'telnet://', 'imap:', 'rtsp://', 'urn:', 'pop:', 'sip:',
-    'sips:', 'tftp:', 'btspp://', 'btl2cap://', 'btgoep://', 'tcpobex://', 'irdaobex://',
-    'file://', 'urn:epc:id:', 'urn:epc:tag:', 'urn:epc:pat:', 'urn:epc:raw:', 'urn:epc:', 'urn:nfc:',
+    'ftp://anonymous:anonymous@',
+    'ftp://ftp.',
+    'ftps://',
+    'sftp://',
+    'smb://',
+    'nfs://',
+    'ftp://',
+    'dav://',
+    'news:',
+    'telnet://',
+    'imap:',
+    'rtsp://',
+    'urn:',
+    'pop:',
+    'sip:',
+    'sips:',
+    'tftp:',
+    'btspp://',
+    'btl2cap://',
+    'btgoep://',
+    'tcpobex://',
+    'irdaobex://',
+    'file://',
+    'urn:epc:id:',
+    'urn:epc:tag:',
+    'urn:epc:pat:',
+    'urn:epc:raw:',
+    'urn:epc:',
+    'urn:nfc:',
   ];
 
   static Uint8List text(String value, [String language = 'zh']) {
@@ -122,7 +147,12 @@ class NdefCodec {
         out.add(
           NdefEntry(
             '文字',
-            (payload[0]&0x80)==0 ? utf8.decode(payload.sublist(1+langLength),allowMalformed:true) : _utf16(payload.sublist(1+langLength)),
+            (payload[0] & 0x80) == 0
+                ? utf8.decode(
+                    payload.sublist(1 + langLength),
+                    allowMalformed: true,
+                  )
+                : _utf16(payload.sublist(1 + langLength)),
           ),
         );
       } else if (tnf == 1 && type.length == 1 && type[0] == 0x55) {
@@ -148,10 +178,20 @@ class NdefCodec {
   }
 
   static String _utf16(List<int> bytes) {
-    if(bytes.length.isOdd) throw ArgumentError('UTF-16 文字记录长度无效');
-    var offset=0;var little=false;
-    if(bytes.length>=2 && bytes[0]==0xff && bytes[1]==0xfe) {little=true;offset=2;}
-    else if(bytes.length>=2 && bytes[0]==0xfe && bytes[1]==0xff) {offset=2;}
-    return String.fromCharCodes([for(var i=offset;i<bytes.length;i+=2) little?bytes[i]|(bytes[i+1]<<8):(bytes[i]<<8)|bytes[i+1]]);
+    if (bytes.length.isOdd) throw ArgumentError('UTF-16 文字记录长度无效');
+    var offset = 0;
+    var little = false;
+    if (bytes.length >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe) {
+      little = true;
+      offset = 2;
+    } else if (bytes.length >= 2 && bytes[0] == 0xfe && bytes[1] == 0xff) {
+      offset = 2;
+    }
+    return String.fromCharCodes([
+      for (var i = offset; i < bytes.length; i += 2)
+        little
+            ? bytes[i] | (bytes[i + 1] << 8)
+            : (bytes[i] << 8) | bytes[i + 1],
+    ]);
   }
 }
