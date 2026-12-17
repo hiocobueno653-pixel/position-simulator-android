@@ -46,7 +46,7 @@ TestProvider 定位、前台保活、NFC ReaderMode/HCE。
 
 ```
 flutter_app/
-  pubspec.yaml                       Flutter 项目，version 5.0.0+50000，package com.tinghai.campusrun
+  pubspec.yaml                       Flutter 项目，version 5.0.1+50001，package com.tinghai.campusrun
   lib/main.dart
   lib/src/core/                     纯 Dart：可独立单测，无 Flutter/Android 依赖
     geo.dart                        Haversine、WGS-84/GCJ-02/BD-09 互转

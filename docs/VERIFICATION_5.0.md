@@ -22,7 +22,7 @@
 `cd flutter_app && flutter build apk --debug --no-pub` → **√ Built build\app\outputs\flutter-apk\app-debug.apk**
 
 - 大小 154,779,268 字节（debug 含全部 ABI + Flutter engine）。
-- `aapt2 dump badging`：`package: name='com.tinghai.campusrun' versionCode='50000' versionName='5.0.0'`，
+- `aapt2 dump badging`：`package: name='com.tinghai.campusrun' versionCode='50001' versionName='5.0.1'`，
   minSdk 26, target/compile 36，权限含 ACCESS_FINE_LOCATION / ACCESS_MOCK_LOCATION /
   SYSTEM_ALERT_WINDOW / FOREGROUND_SERVICE_LOCATION / NFC 等。
 - 本机第一次 build 遇到 Windows 跨盘符 Kotlin 增量缓存
