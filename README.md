@@ -5,6 +5,11 @@
 原生 Kotlin 4.2 的**全功能 Flutter 重写**。Dart 负责 UI、轨迹引擎、几何计算、NDEF/Type4
 协议逻辑；Kotlin 只保留 Android 平台必需桥（TestProvider 定位、前台服务、NFC Reader/HCE）。
 
+**最新发布：[v5.0.2](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/tag/v5.0.2)**
+（`position-simulator-flutter-release.apk`，versionName 5.0.1 / versionCode 50001，
+SHA-256 `e9d827373ece0bd138249b954c5d1c3ad39a2058ce795f77b653e9cc71e1021d`）。
+（v5.0.0 / v5.0.1 是已废弃的 pre-release，勿用。）
+
 ## 5.0 修复：模拟定位 / NFC 模拟为什么之前没生效
 
 - **模拟定位**：4.2 只装了 gps/network/fused 三个固定 provider，未 `setTestProviderStatus(AVAILABLE)`，

@@ -1,5 +1,7 @@
 # 位置模拟 5.0 · Flutter 重写版
 
+> 最终发布：GitHub Release `v5.0.2`（APK versionName 5.0.1/50001，`position-simulator-flutter-release.apk`）。
+
 > 2026-12-17：主线应用改为 **Flutter 3.47 / Dart 3.13** 重写（`flutter_app/`）。
 > 原 Kotlin 4.2 保留在 `android/` 作为参考实现与回退；其 4.3 修复版仍可单独构建。
 
