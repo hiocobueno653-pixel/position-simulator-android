@@ -59,6 +59,8 @@ jobs:
           printf 'storeFile=keystore/position-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > flutter_app/android/signing.properties
       - name: Build Flutter APKs
         working-directory: flutter_app
+        env:
+          AMAP_ANDROID_KEY: ${{ secrets.AMAP_ANDROID_KEY }}
         run: |
           if [ -f android/gradlew ]; then chmod +x android/gradlew; fi
           flutter build apk --debug --no-pub
