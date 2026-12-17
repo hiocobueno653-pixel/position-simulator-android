@@ -1,6 +1,13 @@
 /// 位置模拟 Flutter 版的纯 Dart 数据模型（不依赖 Flutter/Android）。
+library;
 
 void validateCoordinate(Coord point) {
+  if (point.altitude != null &&
+      (!point.altitude!.isFinite ||
+          point.altitude! < -500 ||
+          point.altitude! > 10000)) {
+    throw ArgumentError('海拔须在 -500～10000 米之间');
+  }
   if (!point.lat.isFinite ||
       !point.lng.isFinite ||
       point.lat < -85 ||
@@ -21,8 +28,9 @@ void validateRoute(List<Coord> points) {
 class Coord {
   final double lat;
   final double lng;
+  final double? altitude;
 
-  const Coord(this.lat, this.lng);
+  const Coord(this.lat, this.lng, {this.altitude});
 
   static const zero = Coord(0, 0);
 
@@ -31,10 +39,13 @@ class Coord {
 
   @override
   bool operator ==(Object other) =>
-      other is Coord && other.lat == lat && other.lng == lng;
+      other is Coord &&
+      other.lat == lat &&
+      other.lng == lng &&
+      other.altitude == altitude;
 
   @override
-  int get hashCode => Object.hash(lat, lng);
+  int get hashCode => Object.hash(lat, lng, altitude);
 
   @override
   String toString() => '${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}';
@@ -84,6 +95,7 @@ class EngineConfig {
   bool closedRoute;
   double jitterMeters;
   double altitudeMeters;
+  bool terrainAltitude;
   double accuracyMeters;
 
   EngineConfig({
@@ -97,6 +109,7 @@ class EngineConfig {
     this.closedRoute = true,
     this.jitterMeters = 0.0,
     this.altitudeMeters = 8.0,
+    this.terrainAltitude = true,
     this.accuracyMeters = 5.0,
   });
 
@@ -111,6 +124,7 @@ class EngineConfig {
     closedRoute: j['closedRoute'] as bool? ?? true,
     jitterMeters: (j['jitterMeters'] as num?)?.toDouble() ?? 0.0,
     altitudeMeters: (j['altitudeMeters'] as num?)?.toDouble() ?? 8.0,
+    terrainAltitude: j['terrainAltitude'] as bool? ?? true,
     accuracyMeters: (j['accuracyMeters'] as num?)?.toDouble() ?? 5.0,
   );
 
@@ -125,6 +139,7 @@ class EngineConfig {
     'closedRoute': closedRoute,
     'jitterMeters': jitterMeters,
     'altitudeMeters': altitudeMeters,
+    'terrainAltitude': terrainAltitude,
     'accuracyMeters': accuracyMeters,
   };
 }
@@ -147,7 +162,12 @@ class SavedRoute {
     'name': name,
     'updatedAt': updatedAt,
     'points': [
-      for (final p in points) {'lat': p.lat, 'lng': p.lng},
+      for (final p in points)
+        {
+          'lat': p.lat,
+          'lng': p.lng,
+          if (p.altitude != null) 'altitude': p.altitude,
+        },
     ],
   };
 
@@ -160,6 +180,7 @@ class SavedRoute {
         Coord(
           ((p as Map)['lat'] as num).toDouble(),
           (p['lng'] as num).toDouble(),
+          altitude: (p['altitude'] as num?)?.toDouble(),
         ),
     ],
   );

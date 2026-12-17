@@ -18,16 +18,19 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
-          if (call.method == 'getStatus')
+          if (call.method == 'getStatus') {
             return {
               'fineLocation': true,
               'mockAllowed': true,
               'locationEnabled': true,
             };
-          if (call.method == 'mockStart' || call.method == 'mockPush')
+          }
+          if (call.method == 'mockStart' || call.method == 'mockPush') {
             return {'ok': true};
-          if (call.method == 'startKeepAlive' && failService)
+          }
+          if (call.method == 'startKeepAlive' && failService) {
             throw PlatformException(code: 'DENIED', message: 'service denied');
+          }
           return true;
         });
   });

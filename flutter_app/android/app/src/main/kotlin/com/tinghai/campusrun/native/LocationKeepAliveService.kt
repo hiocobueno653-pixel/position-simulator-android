@@ -25,6 +25,7 @@ class LocationKeepAliveService : Service() {
 
     private var wake: PowerManager.WakeLock? = null
     private val handler=Handler(Looper.getMainLooper())
+    private val pulse=object:Runnable {override fun run(){val engine=MockLocationEngine.get(this@LocationKeepAliveService);engine.maintain();if(!engine.active&&engine.lastSampleAt>0){stopSelf();return};handler.postDelayed(this,250)}}
     private val renew=object:Runnable {override fun run(){wake?.let{if(it.isHeld) it.release();it.acquire(60*60*1000L)};handler.postDelayed(this,50*60*1000L)}}
 
     override fun onCreate() {
@@ -40,18 +41,19 @@ class LocationKeepAliveService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "position_simulator:run").apply { setReferenceCounted(false); acquire(60 * 60 * 1000L) }
         handler.postDelayed(renew,50*60*1000L)
+        handler.postDelayed(pulse,250)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if(intent?.action==TOGGLE || intent?.action==STOP) sendBroadcast(Intent(intent.action).setPackage(packageName))
-        if(intent?.action==STOP) {MockLocationEngine(this).clearStaleProviders();stopSelf()}
+        if(intent?.action==STOP) {MockLocationEngine.get(this).stop();stopSelf()}
         return START_NOT_STICKY
     }
-    override fun onTaskRemoved(rootIntent:Intent?) {MockLocationEngine(this).clearStaleProviders();stopSelf();super.onTaskRemoved(rootIntent)}
+    override fun onTaskRemoved(rootIntent:Intent?) {MockLocationEngine.get(this).stop();stopSelf();super.onTaskRemoved(rootIntent)}
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        MockLocationEngine(this).clearStaleProviders()
+        MockLocationEngine.get(this).stop()
         wake?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }

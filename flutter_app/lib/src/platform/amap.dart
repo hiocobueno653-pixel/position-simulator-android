@@ -65,7 +65,7 @@ class AmapView extends StatefulWidget {
   final AmapSettings settings;
   final AmapController? controller;
   final List<Coord> points;
-  final Coord? position;
+  final Coord? position, center;
   final bool editable, closed;
   final ValueChanged<Coord>? onTap, onLongPress, onCamera;
   final void Function(int, Coord)? onMove;
@@ -77,6 +77,7 @@ class AmapView extends StatefulWidget {
     this.controller,
     this.points = const [],
     this.position,
+    this.center,
     this.editable = false,
     this.closed = true,
     this.onTap,
@@ -99,6 +100,8 @@ class _AmapViewState extends State<AmapView> {
     'editable': widget.editable,
     'closed': widget.closed,
     'satellite': widget.settings.satellite,
+    'center': widget.center == null ? null : _coord(widget.center!),
+    'fit': widget.center == null,
   };
   @override
   void didUpdateWidget(covariant AmapView oldWidget) {
@@ -106,8 +109,19 @@ class _AmapViewState extends State<AmapView> {
     if (!listEquals(oldWidget.points, widget.points) ||
         oldWidget.position != widget.position ||
         oldWidget.closed != widget.closed ||
-        oldWidget.editable != widget.editable)
+        oldWidget.editable != widget.editable) {
       _update();
+    }
+    if (oldWidget.center != widget.center && widget.center != null) {
+      _channel?.invokeMethod('center', _coord(widget.center!));
+    }
+    if (widget.center == null &&
+        !widget.editable &&
+        (oldWidget.center != null ||
+            !listEquals(oldWidget.points, widget.points)) &&
+        widget.points.isNotEmpty) {
+      _channel?.invokeMethod('fit');
+    }
   }
 
   Future<void> _update() async {
@@ -158,8 +172,9 @@ class _AmapViewState extends State<AmapView> {
   @override
   void dispose() {
     _channel?.setMethodCallHandler(null);
-    if (widget.controller?._channel == _channel)
+    if (widget.controller?._channel == _channel) {
       widget.controller?._channel = null;
+    }
     super.dispose();
   }
 
@@ -168,7 +183,7 @@ class _AmapViewState extends State<AmapView> {
     animation: widget.settings,
     builder: (context, _) {
       final settings = widget.settings;
-      if (!settings.ready)
+      if (!settings.ready) {
         return Container(
           color: const Color(0xFFF0F4FA),
           alignment: Alignment.center,
@@ -198,71 +213,89 @@ class _AmapViewState extends State<AmapView> {
             ],
           ),
         );
+      }
       _update();
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: AndroidView(
-                key: ValueKey(settings.revision),
-                viewType: 'position_simulator/amap',
-                creationParams: _data(),
-                creationParamsCodec: const StandardMessageCodec(),
-                onPlatformViewCreated: _created,
-                gestureRecognizers: {
-                  Factory<OneSequenceGestureRecognizer>(
-                    () => EagerGestureRecognizer(),
-                  ),
-                },
+      return Semantics(
+        container: true,
+        label: '高德真实地图',
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: AndroidView(
+                  key: ValueKey(settings.revision),
+                  viewType: 'position_simulator/amap',
+                  creationParams: _data(),
+                  creationParamsCodec: const StandardMessageCodec(),
+                  onPlatformViewCreated: _created,
+                  gestureRecognizers: {
+                    Factory<OneSequenceGestureRecognizer>(
+                      () => EagerGestureRecognizer(),
+                    ),
+                  },
+                ),
               ),
-            ),
-            Positioned(
-              top: 10,
-              right: 10,
-              child: Material(
-                color: Colors.white.withValues(alpha: .95),
-                borderRadius: BorderRadius.circular(22),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextButton(
-                        onPressed: () => settings.setSatellite(false),
-                        child: Text(
-                          '标准',
-                          style: TextStyle(
-                            fontWeight: settings.satellite
-                                ? FontWeight.w400
-                                : FontWeight.w800,
+              Positioned(
+                top: 10,
+                right: 10,
+                child: Material(
+                  color: Colors.white.withValues(alpha: .95),
+                  borderRadius: BorderRadius.circular(22),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: () => settings.setSatellite(false),
+                          child: Text(
+                            '标准',
+                            style: TextStyle(
+                              fontWeight: settings.satellite
+                                  ? FontWeight.w400
+                                  : FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => settings.setSatellite(true),
-                        child: Text(
-                          '卫星',
-                          style: TextStyle(
-                            fontWeight: settings.satellite
-                                ? FontWeight.w800
-                                : FontWeight.w400,
+                        TextButton(
+                          onPressed: () => settings.setSatellite(true),
+                          child: Text(
+                            '卫星',
+                            style: TextStyle(
+                              fontWeight: settings.satellite
+                                  ? FontWeight.w800
+                                  : FontWeight.w400,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            if (_error != null)
               Positioned(
-                bottom: 35,
+                top: 8,
                 left: 8,
-                right: 8,
-                child: Material(color: Colors.white, child: Text(_error!)),
+                child: Material(
+                  color: Colors.white.withValues(alpha: .95),
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    tooltip: '高德地图设置',
+                    onPressed: () => showAmapSettings(context, settings),
+                    icon: const Icon(Icons.tune, size: 20),
+                  ),
+                ),
               ),
-          ],
+              if (_error != null)
+                Positioned(
+                  bottom: 35,
+                  left: 8,
+                  right: 8,
+                  child: Material(color: Colors.white, child: Text(_error!)),
+                ),
+            ],
+          ),
         ),
       );
     },

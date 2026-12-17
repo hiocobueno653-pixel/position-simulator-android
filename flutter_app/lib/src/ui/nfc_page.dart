@@ -205,6 +205,7 @@ class _NfcPageState extends State<NfcPage> with WidgetsBindingObserver {
       bytes = _uri
           ? NdefCodec.uri(value).toList()
           : NdefCodec.text(value).toList();
+      if (bytes.length > 4096) throw ArgumentError('标签内容最多支持 4096 个 NDEF 字节');
     } catch (e) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.toString())));
@@ -266,20 +267,30 @@ class _NfcPageState extends State<NfcPage> with WidgetsBindingObserver {
                 icon: Icons.save,
                 onTap: () async {
                   try {
-                    if (_uri)
+                    if (_uri) {
                       NdefCodec.uri(_text.text);
-                    else
+                    } else {
                       NdefCodec.text(_text.text);
+                    }
                   } catch (e) {
                     ScaffoldMessenger.of(context)
                         .showSnackBar(SnackBar(content: Text(e.toString())));
                     return;
                   }
-                  await s.nfcConfigure(_text.text, _uri);
-                  if (mounted)
+                  try {
+                    await s.nfcConfigure(_text.text, _uri);
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('$e')));
+                    }
+                    return;
+                  }
+                  if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('模拟内容已保存，下一次贴靠读取生效')),
                     );
+                  }
                 },
               ),
               SwitchListTile(
@@ -289,14 +300,23 @@ class _NfcPageState extends State<NfcPage> with WidgetsBindingObserver {
                 onChanged: !supported || !s.nfcOn
                     ? null
                     : (v) async {
-                        Map<String,dynamic> r;
-                        try {r=await s.nfcSetEnabled(v);} catch(e) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));return;}
-                        if (v && r['ok'] != true && mounted)
+                        Map<String, dynamic> r;
+                        try {
+                          r = await s.nfcSetEnabled(v);
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context)
+                                .showSnackBar(SnackBar(content: Text('$e')));
+                          }
+                          return;
+                        }
+                        if (v && r['ok'] != true && mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text('${r['error'] ?? '无法启用 HCE'}'),
                             ),
                           );
+                        }
                         if (mounted) setState(() {});
                       },
               ),
