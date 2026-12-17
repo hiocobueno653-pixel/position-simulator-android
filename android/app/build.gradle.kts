@@ -5,6 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val amapProperties = Properties()
+val amapFile = rootProject.file("amap.properties")
+if (amapFile.exists()) amapFile.inputStream().use { amapProperties.load(it) }
+val amapAndroidKey = (System.getenv("AMAP_ANDROID_KEY") ?: amapProperties.getProperty("androidKey", "")).trim()
+require(amapAndroidKey.isEmpty() || amapAndroidKey.matches(Regex("[0-9a-fA-F]{32}"))) { "AMAP_ANDROID_KEY must be a 32-character Android SDK key" }
+
 android {
     namespace = "com.tinghai.campusrun"
     compileSdk = 36
@@ -13,8 +19,10 @@ android {
         applicationId = "com.tinghai.campusrun"
         minSdk = 26
         targetSdk = 36
-        versionCode = 40100
-        versionName = "4.1.0"
+        versionCode = 40200
+        versionName = "4.2.0"
+        buildConfigField("String", "AMAP_ANDROID_KEY", "\"$amapAndroidKey\"")
+        manifestPlaceholders["amapAndroidKey"] = amapAndroidKey
     }
 
     val localSigning = Properties()
@@ -49,9 +57,11 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+    buildFeatures { buildConfig = true }
 }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("com.amap.api:3dmap-location-search:11.3.100_loc11.3.101_sea9.8.1")
     testImplementation("junit:junit:4.13.2")
 }

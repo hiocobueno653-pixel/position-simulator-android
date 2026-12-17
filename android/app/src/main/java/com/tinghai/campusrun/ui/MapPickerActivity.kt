@@ -9,10 +9,11 @@ import android.view.*
 import android.widget.*
 import com.tinghai.campusrun.Graph
 import com.tinghai.campusrun.core.*
-import com.tinghai.campusrun.net.HttpJson
-import org.json.JSONArray
-import java.net.URLEncoder
-import java.util.Locale
+import com.amap.api.services.core.AMapException
+import com.amap.api.services.core.LatLonPoint
+import com.amap.api.services.poisearch.PoiSearchV2
+import com.amap.api.services.geocoder.GeocodeSearch
+import com.amap.api.services.geocoder.GeocodeQuery
 
 class MapPickerActivity : Activity() {
     private lateinit var map: RouteMapView
@@ -38,6 +39,7 @@ class MapPickerActivity : Activity() {
         row.addView(search, LinearLayout.LayoutParams(0, -2, 1f)); row.addView(searchButton)
         root.addView(row)
         map = RouteMapView(this)
+        map.restoreNativeState(savedInstanceState?.getBundle("amapState"))
         val coordinates = savedInstanceState?.getDoubleArray("points")
         map.setPoints(if (coordinates != null) coordinates.toList().chunked(2).map { Coord(it[0], it[1]) } else original)
         map.onChanged = { refreshInfo() }
@@ -55,8 +57,8 @@ class MapPickerActivity : Activity() {
         info = tv("", 14f).bold(); foot.addView(info)
         foot.addView(tv("点按加点 · 拖动空白平移 · 拖动点位调整 · 双指缩放", 12f, Palette.muted))
         val actions = hbox()
-        actions.addView(btn("撤销") { if (map.points.isNotEmpty()) map.points.removeAt(map.points.lastIndex); map.invalidate(); refreshInfo() }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(btn("清空") { AlertDialog.Builder(this).setTitle("清空当前点位？").setMessage("保存的路线不会受影响，直到你再次保存。").setNegativeButton("取消", null).setPositiveButton("清空") { _, _ -> map.points.clear(); map.invalidate(); refreshInfo() }.show() }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(btn("撤销") { if (map.points.isNotEmpty()) map.points.removeAt(map.points.lastIndex); map.refreshRoute(); refreshInfo() }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(btn("清空") { AlertDialog.Builder(this).setTitle("清空当前点位？").setMessage("保存的路线不会受影响，直到你再次保存。").setNegativeButton("取消", null).setPositiveButton("清空") { _, _ -> map.points.clear(); map.refreshRoute(); refreshInfo() }.show() }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(btn("环形") { ring() }, LinearLayout.LayoutParams(0, -2, 1f))
         foot.addView(actions)
         foot.addView(primaryButton("保存路线") { saveRoute() }, LinearLayout.LayoutParams(-1, dp(56)))
@@ -74,7 +76,7 @@ class MapPickerActivity : Activity() {
             val radius = input.text.toString().toDoubleOrNull()
             if (radius == null || !radius.isFinite() || radius !in 5.0..5000.0) { input.error = "请输入 5–5000 米"; return@setOnClickListener }
             map.points.clear(); repeat(36) { val angle = 2 * Math.PI * it / 36; map.points.add(Geo.offset(map.center, radius * kotlin.math.cos(angle), radius * kotlin.math.sin(angle))) }
-            map.fitRoute(); refreshInfo(); dialog.dismiss()
+            map.refreshRoute(); map.fitRoute(); refreshInfo(); dialog.dismiss()
         } }; dialog.show()
     }
     private fun doSearch() {
@@ -83,30 +85,30 @@ class MapPickerActivity : Activity() {
         if (query.isEmpty()) { search.error = "请输入地点名称或坐标"; return }
         val pair = query.split(',', '，', ' ').filter { it.isNotBlank() }.mapNotNull { it.toDoubleOrNull() }
         if (pair.size == 2 && pair[0].isFinite() && pair[1].isFinite() && pair[0] in -85.0..85.0 && pair[1] in -180.0..180.0) { map.centerOn(Geo.wgsToGCJ(Coord(pair[0], pair[1]))); toast("已移动到 WGS-84 坐标位置"); return }
+        if (!AmapAccess.consent) { AmapAccess.showConsent(this) { doSearch() }; return }
+        if (!AmapConfig.validKey(AmapAccess.key)) { AmapAccess.showSettings(this) {}; return }
+        AmapAccess.initialize()
+        val poiQuery = PoiSearchV2.Query(query, "").apply { pageSize = 10; pageNum = 0; location = LatLonPoint(map.center.lat, map.center.lng) }
+        val poiSearch = runCatching { PoiSearchV2(this, poiQuery) }.getOrElse { toast("高德搜索初始化失败，请检查 Key 和隐私设置"); return }
+        val geocoder = runCatching { GeocodeSearch(this) }.getOrElse { toast("高德地址搜索初始化失败"); return }
         searchButton.isEnabled = false; searchButton.text = "搜索中"
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
         Thread {
             val results = arrayListOf<Pair<String, Coord>>()
             try {
-                @Suppress("DEPRECATION")
-                if (Geocoder.isPresent()) Geocoder(this, Locale.CHINA).getFromLocationName(query, 6)?.forEach { a -> results.add((a.getAddressLine(0) ?: a.featureName ?: query) to Geo.wgsToGCJ(Coord(a.latitude, a.longitude))) }
+                poiSearch.searchPOI()?.pois?.forEach { p -> p.latLonPoint?.let { coordinate ->
+                    results.add((p.title + " · " + listOfNotNull(p.cityName, p.snippet).joinToString(" ")) to Coord(coordinate.latitude, coordinate.longitude))
+                } }
                 if (results.isEmpty()) {
-                    val source = Graph.store.getString("searchSource", "https://nominatim.openstreetmap.org")!!.trimEnd('/')
-                    val cacheKey = "searchCache." + java.security.MessageDigest.getInstance("SHA-256").digest((source + query).toByteArray()).joinToString("") { "%02x".format(it) }
-                    val cached = Graph.store.getString(cacheKey)
-                    val json = if (cached != null) cached else {
-                        val response = HttpJson.request(source + "/search?format=jsonv2&limit=6&accept-language=zh-CN&q=" + URLEncoder.encode(query, "UTF-8"))
-                        if (response.code !in 200..299) error("搜索服务暂时不可用（${response.code}），可输入坐标定位")
-                        Graph.store.putString(cacheKey, response.body); response.body
-                    }
-                    val a = JSONArray(json)
-                    repeat(a.length()) { val o = a.getJSONObject(it); results.add(o.optString("display_name") to Geo.wgsToGCJ(Coord(o.getDouble("lat"), o.getDouble("lon")))) }
+                    geocoder.getFromLocationName(GeocodeQuery(query, ""))?.take(10)?.forEach { address -> address.latLonPoint?.let { coordinate ->
+                        results.add((address.formatAddress ?: query) to Coord(coordinate.latitude, coordinate.longitude))
+                    } }
                 }
                 runOnUiThread { if (!isFinishing && !isDestroyed) {
                     if (results.isEmpty()) toast("没有找到地点，请输入详细地址或坐标")
                     else AlertDialog.Builder(this).setTitle("选择搜索结果").setItems(results.map { it.first }.toTypedArray()) { _, i -> map.centerOn(results[i].second); toast("已移动到该地点，点地图添加路线点") }.setNegativeButton("取消", null).show()
                 } }
-            } catch (e: Exception) { runOnUiThread { if (!isFinishing) toast(e.message?.take(100) ?: "搜索失败，请检查网络或输入坐标") } }
+            } catch (e: Exception) { runOnUiThread { if (!isFinishing && !isDestroyed) toast(if (e is AMapException) AmapConfig.searchError(e.errorCode) else "搜索失败，请检查网络或输入坐标") } }
             finally { runOnUiThread { handler.postDelayed({ if (!isDestroyed) { searchButton.isEnabled = true; searchButton.text = "搜索" } }, 1500) } }
         }.start()
     }
@@ -152,7 +154,9 @@ class MapPickerActivity : Activity() {
     // API 33+ uses the OnBackInvokedDispatcher callback registered in onCreate.
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Legacy API 26–32 back button") override fun onBackPressed() { requestExit() }
-    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putString("id", routeId); outState.putDoubleArray("points", map.points.flatMap { listOf(it.lat, it.lng) }.toDoubleArray()); outState.putDouble("centerLat", map.center.lat); outState.putDouble("centerLng", map.center.lng); outState.putInt("zoom", map.zoom); outState.putString("search", search.text.toString()) }
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); locationListener?.let { runCatching { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) } }; super.onDestroy() }
+    override fun onResume() { super.onResume(); map.resumeMap() }
+    override fun onPause() { map.pauseMap(); super.onPause() }
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putBundle("amapState", Bundle().also { map.saveMapState(it) }); outState.putString("id", routeId); outState.putDoubleArray("points", map.points.flatMap { listOf(it.lat, it.lng) }.toDoubleArray()); outState.putDouble("centerLat", map.center.lat); outState.putDouble("centerLng", map.center.lng); outState.putInt("zoom", map.zoom); outState.putString("search", search.text.toString()) }
+    override fun onDestroy() { map.destroyMap(); handler.removeCallbacksAndMessages(null); locationListener?.let { runCatching { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) } }; super.onDestroy() }
     private fun toast(message: String) { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
 }
