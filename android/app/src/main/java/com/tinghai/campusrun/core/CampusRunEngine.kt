@@ -15,13 +15,13 @@ import kotlin.random.Random
  * 方法名与 ivar 名基本逐一对齐，方便和原插件做行为比对：
  *   - 路线：addPoint:/removeLastPoint/clearRoute/movePointAtIndex:toCoordinate:/
  *           routeCenter/prepareCustomRouteEdit/setDefaultRouteAround:radius:/
- *           buildDefaultRouteAround:radius:/rebuildCache/rebuildCheckpoints/routeLength/
+ *           buildDefaultRouteAround:radius:/rebuildCache/routeLength/
  *           routeIsCustom/routeValues
- *   - 仿真：start/stop/stopWithReason:/resetProgress/tick/nextCheckpointDistanceAhead:/
+ *   - 仿真：start/stop/stopWithReason:/resetProgress/tick/
  *           distanceAtIndex:/headingAtDistance:/bearingFrom:to:/rawCurvature/
  *           updateCurvature/currentCurvature/currentYawRateDegrees/currentLateralAccel/
  *           coordinateAtDistance:/currentCoordinate/currentCourse/currentAltitude/
- *           jitteredMapCoordinate/sampleSpeed/locationFromMapCoordinate:speed:at:/
+ *           sampleSpeed/locationFromMapCoordinate:speed:at:/
  *           makeLocation/makeAMapLocation
  *   - 步态：cadenceJitterAt:/updateCadenceForTick:at:/currentEffectiveSpeed/
  *           advanceGaitBy:/effectiveCadence/strideLength/totalSteps/totalDistance/
@@ -44,12 +44,9 @@ class CampusRunEngine(
         set(v) { field = v.coerceIn(0, 9999) }
     var hideNfc: Boolean = false
     var fusionEnabled: Boolean = true
-    var checkpointEnabled: Boolean = true
     var fixedMode: Boolean = false
     var closedRoute: Boolean = true
         set(value) { check(!running) { "请先停止模拟再改变路线方式" }; field = value; rebuildCache() }
-    var jitterMeters: Double = 0.0
-        set(value) { field = if (value.isFinite()) value.coerceIn(0.0, 10.0) else 0.0 }
     var altitudeMeters: Double = 8.0
         set(value) { field = if (value.isFinite()) value.coerceIn(-500.0, 10000.0) else 8.0 }
     var accuracyMeters: Double = 5.0
@@ -75,20 +72,8 @@ class CampusRunEngine(
     val routeIsCustom: Boolean get() = _routeIsCustom
     var startDate: Long = 0L
         private set
-    var paused: Boolean = false
-        private set
     var userPaused: Boolean = false
         private set
-    var pauseElapsed: Double = 0.0
-        private set
-    var pauseDuration: Double = 0.0
-        private set
-    var pauseCount: Int = 0
-        private set
-    private var checkpointCountValue: Int = 0
-    val checkpointCount: Int get() = checkpointCountValue
-    private var visitedCheckpoints: MutableSet<Int> = HashSet()
-    private val checkpoints: MutableSet<Int> = HashSet()
 
     // ---- cadence / gait ----
     var cadenceEff: Double = 170.0
@@ -106,7 +91,6 @@ class CampusRunEngine(
     private var phaseBaseTime: Double = 0.0
     private var resumeRamp: Double = 0.0
     private val jitterPh = DoubleArray(3) { Random.nextDouble(0.0, 6.283185) }
-    private val gpsJitPh = DoubleArray(2) { Random.nextDouble(0.0, 6.283185) }
     private var lastTick: Long = 0L
     private var curvSmooth: Double = 0.0
     private var cadenceDirty = false
@@ -130,7 +114,6 @@ class CampusRunEngine(
         loopCount = 1
         hideNfc = false
         fusionEnabled = true
-        checkpointEnabled = true
     }
 
     // ===================== route =====================
@@ -163,7 +146,6 @@ class CampusRunEngine(
         check(!running) { "请先停止模拟再编辑路线" }
         routePoints.clear()
         geometry = null
-        checkpointCountValue = 0
         _routeIsCustom = true
         postChange()
     }
@@ -204,25 +186,7 @@ class CampusRunEngine(
 
     fun rebuildCache() {
         geometry = if (routePoints.size >= 2) RouteGeometry.build(routePoints, closedRoute) else null
-        rebuildCheckpoints()
         postChange()
-    }
-
-    /**
-     * -rebuildCheckpoints：route<4 或 <60m 不设点。
-     * 原实现按 routeLength 分档（60/700/1200）决定每圈停顿点数量和间隔；这里取
-     * 常用档：60~700m 约每 200m 一个，最多 6 个；>1200m 取 6 个。
-     */
-    fun rebuildCheckpoints() {
-        checkpoints.clear(); visitedCheckpoints.clear()
-        val n = routePoints.size
-        val len = routeLength
-        // 原版 UI 文案「每圈 4 处，停下掏手机再起步」；rebuildCheckpoints 按
-        // routeCount/长度分档（反编译 60/700/1200 米），常态取 4 处。
-        checkpointCountValue = if (n < 4 || len < 60.0) 0 else 4
-        if (checkpointCountValue > 0) {
-            for (i in 0 until checkpointCountValue) checkpoints.add(i)
-        }
     }
 
     fun routeValues(): Map<String, Double> = mapOf(
@@ -245,7 +209,6 @@ class CampusRunEngine(
         }
         resetProgress()
         running = true
-        paused = false
         userPaused = false
         simulationSessionActive = true
         startDate = now
@@ -262,7 +225,6 @@ class CampusRunEngine(
         if (!running) return
         running = false
         userPaused = false
-        paused = false
         lastStopReason = reason
         simulationSessionActive = false
         postChange()
@@ -273,11 +235,7 @@ class CampusRunEngine(
         lastTick = 0L
         traveled = 0.0
         laps = 0
-        paused = false
         userPaused = false
-        pauseElapsed = 0.0
-        pauseDuration = 0.0
-        pauseCount = 0
         totalSteps = 0.0
         totalStepsInt = 0L
         totalDistance = 0.0
@@ -286,7 +244,6 @@ class CampusRunEngine(
         phaseBaseTime = 0.0
         resumeRamp = 0.0
         curvSmooth = 0.0
-        visitedCheckpoints.clear()
         hist.clear()
         lastStopReason = null
     }
@@ -313,48 +270,17 @@ class CampusRunEngine(
 
         if (userPaused || fixedMode) return
 
-        if (paused) {
-            pauseElapsed += dt
-            curvSmooth *= 0.8
-            if (pauseElapsed >= pauseDuration) {
-                paused = false
-                pauseElapsed = 0.0
-                pauseDuration = 0.0
-            }
-            recordSampleAt(now, totalSteps, totalDistance)
-            stepHandler?.invoke()
-            postChange()
-            return
-        }
-
         updateCadenceForTick(dt, elapsedSeconds())
         val v = currentEffectiveSpeed()
         var distance = v * dt
         if (!closedRoute) distance = min(distance, max(0.0, routeLength - totalDistance))
         else if (loopCount > 0) distance = min(distance, max(0.0, loopCount * routeLength - totalDistance))
-        if (checkpointEnabled && checkpointCountValue > 0) {
-            val next = (0 until checkpointCountValue).firstOrNull {
-                it !in visitedCheckpoints && routeLength / checkpointCountValue * (it + 0.5) >= traveled - 0.001
-            }
-            if (next != null) {
-                val ahead = routeLength / checkpointCountValue * (next + 0.5) - traveled
-                if (ahead <= distance) {
-                    distance = max(0.0, ahead)
-                    visitedCheckpoints.add(next)
-                    paused = true
-                    pauseElapsed = 0.0
-                    pauseDuration = 4.2 + Random.nextDouble(0.0, 3.2)
-                    pauseCount++
-                }
-            }
-        }
         advanceGaitBy(if (v > 0) distance / v else 0.0)
         totalDistance += distance
         traveled += distance
         while (closedRoute && routeLength > 0 && traveled >= routeLength - 0.000001) {
             traveled = max(0.0, traveled - routeLength)
             laps++
-            visitedCheckpoints.clear()
         }
         updateCurvature()
         recordSampleAt(now, totalSteps, totalDistance)
@@ -370,18 +296,6 @@ class CampusRunEngine(
     }
 
     private fun elapsedSeconds(): Double = elapsedMillis / 1000.0
-
-    /** 距下一个还没停过的 checkpoint 还有多远；没有返回 -1。 */
-    fun nextCheckpointDistanceAhead(d: Double): Double {
-        if (checkpointCountValue <= 0 || routeLength <= 0.0) return -1.0
-        val step = routeLength / checkpointCountValue
-        for (i in 0 until checkpointCountValue) {
-            val at = step * (i + 0.5)
-            val delta = ((at - d) % routeLength + routeLength) % routeLength
-            if (delta > 0.05 && delta < routeLength / checkpointCountValue && i !in visitedCheckpoints) return delta
-        }
-        return -1.0
-    }
 
     fun distanceAtIndex(i: Int): Double {
         val g = geometry ?: return 0.0
@@ -401,24 +315,10 @@ class CampusRunEngine(
     fun currentCurvature(): Double = curvSmooth
     fun currentYawRateDegrees(): Double = Math.toDegrees(currentCurvature() * currentEffectiveSpeed())
     fun currentLateralAccel(): Double = currentEffectiveSpeed().pow(2) * currentCurvature()
-    fun pauseProgress(): Double = if (pauseDuration <= 0.0) 0.0 else (pauseElapsed / pauseDuration).coerceIn(0.0, 1.0)
-    fun pauseRemaining(): Double = max(0.0, pauseDuration - pauseElapsed)
-    fun forceResume() { if (paused) { paused = false; pauseElapsed = 0.0; pauseDuration = 0.0 } }
-
     fun coordinateAtDistance(d: Double): Coord = geometry?.coordinateAt(d) ?: Coord.ZERO
     fun currentCoordinate(): Coord = if (fixedMode) routePoints.firstOrNull() ?: Coord.ZERO else coordinateAtDistance(traveled)
     fun currentCourse(): Double = headingAtDistance(traveled)
     fun currentAltitude(): Double = altitudeMeters
-
-    /** 轻微的地图抖动（原 _gpsJitPh[2] 双相位、米级噪声）。 */
-    fun jitteredMapCoordinate(): Coord {
-        if (jitterMeters == 0.0) return currentCoordinate()
-        val t = nowProvider() / 1000.0
-        val n = sin(t * 1.37 + gpsJitPh[0]) * 0.6 + sin(t * 0.61 + gpsJitPh[1]) * 0.3
-        val e = cos(t * 1.11 + gpsJitPh[1]) * 0.5 + sin(t * 0.73 + gpsJitPh[0]) * 0.3
-        val scale = jitterMeters / max(1.0, kotlin.math.hypot(n, e))
-        return Geo.offset(currentCoordinate(), n * scale, e * scale)
-    }
 
     fun sampleSpeed(): Double = speed
 
@@ -428,7 +328,7 @@ class CampusRunEngine(
         return SimLocation(w.lat, w.lng, currentAltitude(), accuracyMeters, 3.0, currentCourse(), spd, at)
     }
 
-    fun makeLocation(): SimLocation = locationFromMapCoordinate(if (paused || userPaused || fixedMode) currentCoordinate() else jitteredMapCoordinate(), currentEffectiveSpeed(), nowProvider())
+    fun makeLocation(): SimLocation = locationFromMapCoordinate(currentCoordinate(), currentEffectiveSpeed(), nowProvider())
     fun makeAMapLocation(): SimLocation = locationFromMapCoordinate(currentCoordinate(), currentEffectiveSpeed(), nowProvider())
 
     fun markStopReason(reason: String) { lastStopReason = reason }
@@ -468,7 +368,7 @@ class CampusRunEngine(
         return cadenceEff
     }
 
-    fun currentEffectiveSpeed(): Double = if (paused || userPaused || fixedMode || !running) 0.0 else sampleSpeed()
+    fun currentEffectiveSpeed(): Double = if (userPaused || fixedMode || !running) 0.0 else sampleSpeed()
     fun effectiveCadence(): Double = cadenceEff
     fun strideLength(): Double = if (cadenceEff <= 0.0) 0.0 else currentEffectiveSpeed() * 60.0 / cadenceEff
 
@@ -546,15 +446,15 @@ class CampusRunEngine(
 
     fun applyConfig(c: EngineConfig) {
         speed = c.speed; cadence = c.cadence; loopCount = c.loopCount
-        hideNfc = c.hideNfc; fusionEnabled = c.fusionEnabled; checkpointEnabled = c.checkpointEnabled
+        hideNfc = c.hideNfc; fusionEnabled = c.fusionEnabled
         fixedMode = c.fixedMode
-        closedRoute = c.closedRoute; jitterMeters = c.jitterMeters; altitudeMeters = c.altitudeMeters; accuracyMeters = c.accuracyMeters
+        closedRoute = c.closedRoute; altitudeMeters = c.altitudeMeters; accuracyMeters = c.accuracyMeters
     }
 
     fun toConfig(): EngineConfig = EngineConfig(
         speed = speed, cadence = cadence, loopCount = loopCount, hideNfc = hideNfc,
-        fusionEnabled = fusionEnabled, checkpointEnabled = checkpointEnabled, fixedMode = fixedMode,
-        closedRoute = closedRoute, jitterMeters = jitterMeters, altitudeMeters = altitudeMeters, accuracyMeters = accuracyMeters
+        fusionEnabled = fusionEnabled, fixedMode = fixedMode,
+        closedRoute = closedRoute, altitudeMeters = altitudeMeters, accuracyMeters = accuracyMeters
     )
 
     fun saveConfig(): EngineConfig = toConfig()

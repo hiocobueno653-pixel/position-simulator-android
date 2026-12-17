@@ -20,9 +20,6 @@ class CampusRunEngine {
     for (var i = 0; i < 3; i++) {
       _jitterPh[i] = _random.nextDouble() * 6.283185;
     }
-    for (var i = 0; i < 2; i++) {
-      _gpsJitPh[i] = _random.nextDouble() * 6.283185;
-    }
   }
 
   final int Function() _nowProvider;
@@ -47,7 +44,6 @@ class CampusRunEngine {
 
   bool hideNfc = false;
   bool fusionEnabled = true;
-  bool checkpointEnabled = true;
   bool fixedMode = false;
   bool terrainAltitude = true;
 
@@ -58,11 +54,6 @@ class CampusRunEngine {
     _closedRoute = v;
     rebuildCache();
   }
-
-  double _jitterMeters = 0.0;
-  double get jitterMeters => _jitterMeters;
-  set jitterMeters(double v) =>
-      _jitterMeters = v.isFinite ? v.clamp(0.0, 10.0) : 0.0;
 
   double _altitudeMeters = 8.0;
   double get altitudeMeters => _altitudeMeters;
@@ -89,13 +80,7 @@ class CampusRunEngine {
   double traveled = 0.0;
   int laps = 0;
   int startDate = 0;
-  bool paused = false;
   bool userPaused = false;
-  double pauseElapsed = 0.0;
-  double pauseDuration = 0.0;
-  int pauseCount = 0;
-  int checkpointCount = 0;
-  final Set<int> _visitedCheckpoints = {};
 
   int get elapsedMillis => math.max(0, _lastTick - startDate);
 
@@ -109,7 +94,6 @@ class CampusRunEngine {
   double _phaseBase = 0.0;
   double _resumeRamp = 0.0;
   final List<double> _jitterPh = List.generate(3, (_) => 0.0);
-  final List<double> _gpsJitPh = List.generate(2, (_) => 0.0);
   int _lastTick = 0;
   double _curvSmooth = 0.0;
 
@@ -169,7 +153,6 @@ class CampusRunEngine {
     if (running) throw StateError('请先停止模拟再编辑路线');
     _routePoints.clear();
     geometry = null;
-    checkpointCount = 0;
     _routeIsCustom = true;
     postChange();
   }
@@ -213,13 +196,7 @@ class CampusRunEngine {
     geometry = _routePoints.length >= 2
         ? RouteGeometry.build(_routePoints, closed: _closedRoute)
         : null;
-    rebuildCheckpoints();
     postChange();
-  }
-
-  void rebuildCheckpoints() {
-    checkpointCount = (_routePoints.length >= 4 && routeLength >= 60.0) ? 4 : 0;
-    _visitedCheckpoints.clear();
   }
 
   // ===================== start / stop =====================
@@ -236,7 +213,6 @@ class CampusRunEngine {
     }
     resetProgress();
     _running = true;
-    paused = false;
     userPaused = false;
     startDate = now ?? _nowProvider();
     _lastTick = startDate;
@@ -252,7 +228,6 @@ class CampusRunEngine {
     if (!_running) return;
     _running = false;
     userPaused = false;
-    paused = false;
     lastStopReason = reason;
     postChange();
   }
@@ -262,11 +237,7 @@ class CampusRunEngine {
     _lastTick = 0;
     traveled = 0;
     laps = 0;
-    paused = false;
     userPaused = false;
-    pauseElapsed = 0;
-    pauseDuration = 0;
-    pauseCount = 0;
     _totalSteps = 0;
     _totalStepsInt = 0;
     totalDistance = 0;
@@ -274,7 +245,6 @@ class CampusRunEngine {
     _phaseBase = 0;
     _resumeRamp = 0;
     _curvSmooth = 0;
-    _visitedCheckpoints.clear();
     _hist.clear();
     lastStopReason = null;
   }
@@ -301,20 +271,6 @@ class CampusRunEngine {
     _lastTick = now;
     if (userPaused || fixedMode) return;
 
-    if (paused) {
-      pauseElapsed += dt;
-      _curvSmooth *= 0.8;
-      if (pauseElapsed >= pauseDuration) {
-        paused = false;
-        pauseElapsed = 0;
-        pauseDuration = 0;
-      }
-      recordSampleAt(now, _totalSteps, totalDistance);
-      stepHandler?.call();
-      postChange();
-      return;
-    }
-
     updateCadenceForTick(dt, elapsedMillis / 1000.0);
     final v = currentEffectiveSpeed();
     var distance = v * dt;
@@ -326,27 +282,6 @@ class CampusRunEngine {
         math.max(0.0, _loopCount * routeLength - totalDistance),
       );
     }
-    if (checkpointEnabled && checkpointCount > 0) {
-      int? next;
-      for (var i = 0; i < checkpointCount; i++) {
-        if (!_visitedCheckpoints.contains(i) &&
-            routeLength / checkpointCount * (i + 0.5) >= traveled - 0.001) {
-          next = i;
-          break;
-        }
-      }
-      if (next != null) {
-        final ahead = routeLength / checkpointCount * (next + 0.5) - traveled;
-        if (ahead <= distance) {
-          distance = math.max(0.0, ahead);
-          _visitedCheckpoints.add(next);
-          paused = true;
-          pauseElapsed = 0;
-          pauseDuration = 4.2 + _random.nextDouble() * 3.2;
-          pauseCount++;
-        }
-      }
-    }
     advanceGaitBy(v > 0 ? distance / v : 0.0);
     totalDistance += distance;
     traveled += distance;
@@ -355,7 +290,6 @@ class CampusRunEngine {
         traveled >= routeLength - 0.000001) {
       traveled = math.max(0.0, traveled - routeLength);
       laps++;
-      _visitedCheckpoints.clear();
     }
     _updateCurvature();
     recordSampleAt(now, _totalSteps, totalDistance);
@@ -383,17 +317,6 @@ class CampusRunEngine {
       currentCurvature() * currentEffectiveSpeed() * 180 / math.pi;
   double currentLateralAccel() =>
       currentEffectiveSpeed() * currentEffectiveSpeed() * currentCurvature();
-  double pauseProgress() =>
-      pauseDuration <= 0 ? 0 : (pauseElapsed / pauseDuration).clamp(0.0, 1.0);
-  double pauseRemaining() => math.max(0.0, pauseDuration - pauseElapsed);
-  void forceResume() {
-    if (paused) {
-      paused = false;
-      pauseElapsed = 0;
-      pauseDuration = 0;
-    }
-  }
-
   Coord coordinateAtDistance(double d) =>
       geometry?.coordinateAt(d) ?? Coord.zero;
   Coord currentCoordinate() => fixedMode
@@ -417,19 +340,6 @@ class CampusRunEngine {
       : _altitudeMeters;
   double headingAtDistance(double d) => geometry?.headingAt(d) ?? 0.0;
 
-  Coord jitteredMapCoordinate() {
-    if (_jitterMeters == 0.0) return currentCoordinate();
-    final t = _nowProvider() / 1000.0;
-    final n =
-        math.sin(t * 1.37 + _gpsJitPh[0]) * 0.6 +
-        math.sin(t * 0.61 + _gpsJitPh[1]) * 0.3;
-    final e =
-        math.cos(t * 1.11 + _gpsJitPh[1]) * 0.5 +
-        math.sin(t * 0.73 + _gpsJitPh[0]) * 0.3;
-    final scale = _jitterMeters / math.max(1.0, math.sqrt(n * n + e * e));
-    return Geo.offset(currentCoordinate(), n * scale, e * scale);
-  }
-
   double sampleSpeed() => _speed;
 
   SimLocation locationFromMapCoordinate(Coord c, double spd, int at) {
@@ -447,8 +357,7 @@ class CampusRunEngine {
   }
 
   SimLocation makeLocation() => locationFromMapCoordinate(
-    // All samples use the same canonical cursor as the map. Old saved jitter
-    // settings must not push a sample sideways, then snap it back at a pause.
+    // Mock samples use the same canonical cursor as the visible map route.
     currentCoordinate(),
     currentEffectiveSpeed(),
     _nowProvider(),
@@ -506,7 +415,7 @@ class CampusRunEngine {
   }
 
   double currentEffectiveSpeed() =>
-      (paused || userPaused || fixedMode || !_running) ? 0.0 : sampleSpeed();
+      (userPaused || fixedMode || !_running) ? 0.0 : sampleSpeed();
   double effectiveCadence() => cadenceEff;
   double strideLength() =>
       cadenceEff <= 0 ? 0.0 : currentEffectiveSpeed() * 60.0 / cadenceEff;
@@ -581,10 +490,8 @@ class CampusRunEngine {
     loopCount = c.loopCount;
     hideNfc = c.hideNfc;
     fusionEnabled = c.fusionEnabled;
-    checkpointEnabled = c.checkpointEnabled;
     fixedMode = c.fixedMode;
     _closedRoute = c.closedRoute;
-    jitterMeters = c.jitterMeters;
     altitudeMeters = c.altitudeMeters;
     terrainAltitude = c.terrainAltitude;
     accuracyMeters = c.accuracyMeters;
@@ -597,10 +504,8 @@ class CampusRunEngine {
     loopCount: _loopCount,
     hideNfc: hideNfc,
     fusionEnabled: fusionEnabled,
-    checkpointEnabled: checkpointEnabled,
     fixedMode: fixedMode,
     closedRoute: _closedRoute,
-    jitterMeters: _jitterMeters,
     altitudeMeters: _altitudeMeters,
     terrainAltitude: terrainAltitude,
     accuracyMeters: _accuracyMeters,

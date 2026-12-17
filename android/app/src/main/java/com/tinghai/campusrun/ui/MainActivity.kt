@@ -164,8 +164,6 @@ class MainActivity : Activity() {
         permissions.addView(divider()); permissions.addView(actionRow("悬浮控制窗", if (Settings.canDrawOverlays(this)) "已允许 · 点按显示或收起" else "可选权限 · 便于切换应用时控制") { if (!Settings.canDrawOverlays(this)) safeOpen(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) else if (!locationGranted()) requestLocation() else service(FloatingPanelService.OVERLAY) })
         permissions.addView(divider()); permissions.addView(actionRow("后台电池设置", "若锁屏后停止，可在系统中允许后台运行") { safeOpen(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }); body.addView(permissions)
         body.addView(space(24)); body.addView(tv("模拟设置", 18f).bold()); body.addView(space(8)); val options = card()
-        addSwitch(options, "路线点停顿", "每圈在指定点短暂停留", Graph.engine.checkpointEnabled) { Graph.engine.checkpointEnabled = it; Graph.store.saveConfig(Graph.engine) }
-        options.addView(divider()); options.addView(actionRow("位置微扰", if (Graph.engine.jitterMeters == 0.0) "关闭 · 精确沿路线输出" else "最大 %.1f 米".format(Graph.engine.jitterMeters)) { editNumber("位置微扰半径（米）", Graph.engine.jitterMeters.toString(), 0.0, 10.0) { Graph.engine.jitterMeters = it } })
         options.addView(divider()); options.addView(actionRow("模拟海拔", "%.1f 米".format(Graph.engine.altitudeMeters)) { editNumber("模拟海拔（米）", Graph.engine.altitudeMeters.toString(), -500.0, 10000.0) { Graph.engine.altitudeMeters = it } })
         options.addView(divider()); options.addView(actionRow("报告定位精度", "%.1f 米 · 模拟数据声明值".format(Graph.engine.accuracyMeters)) { editNumber("报告定位精度（米）", Graph.engine.accuracyMeters.toString(), 1.0, 100.0) { Graph.engine.accuracyMeters = it } })
         options.addView(divider()); addSwitch(options, "应用内传感器预览", "生成预览数据，不替换其他应用的传感器", Graph.motion.enabled) { Graph.motion.enabled = it; Graph.store.putString("motionEnabled", it.toString()) }
@@ -182,7 +180,7 @@ class MainActivity : Activity() {
     private fun updateLive() {
         val e = Graph.engine
         val ready = locationGranted() && Graph.mockLocation.isMockLocationApp()
-        stateText?.text = when { e.running && e.userPaused -> "已暂停 · 位置保持不动"; e.running && e.fixedMode -> "定点模拟运行中 · 位置保持不动"; e.running && e.paused -> "运行中 · 路线点停留"; e.running && !e.closedRoute -> "单程模拟运行中"; e.running -> "模拟定位运行中 · ${e.laps} 圈"; FloatingPanelService.error != null -> FloatingPanelService.error; !ready -> "完成权限设置，即可开始"; e.routeSize < 1 -> "准备就绪 · 请先创建路线"; else -> e.lastStopReason ?: "准备就绪 · 可以开始模拟" }
+        stateText?.text = when { e.running && e.userPaused -> "已暂停 · 位置保持不动"; e.running && e.fixedMode -> "定点模拟运行中 · 位置保持不动"; e.running && !e.closedRoute -> "单程模拟运行中"; e.running -> "模拟定位运行中 · ${e.laps} 圈"; FloatingPanelService.error != null -> FloatingPanelService.error; !ready -> "完成权限设置，即可开始"; e.routeSize < 1 -> "准备就绪 · 请先创建路线"; else -> e.lastStopReason ?: "准备就绪 · 可以开始模拟" }
         stateText?.setTextColor(if (FloatingPanelService.error != null && !e.running) Palette.error else Palette.primary)
         distanceText?.text = "%.0f".format(e.totalDistance); stepsText?.text = e.totalStepsIntValue().toString()
         timeText?.text = duration(e.elapsedMillis / 1000)

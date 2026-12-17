@@ -90,10 +90,8 @@ class EngineConfig {
   int loopCount;
   bool hideNfc;
   bool fusionEnabled;
-  bool checkpointEnabled;
   bool fixedMode;
   bool closedRoute;
-  double jitterMeters;
   double altitudeMeters;
   bool terrainAltitude;
   double accuracyMeters;
@@ -104,10 +102,8 @@ class EngineConfig {
     this.loopCount = 1,
     this.hideNfc = false,
     this.fusionEnabled = true,
-    this.checkpointEnabled = true,
     this.fixedMode = false,
     this.closedRoute = true,
-    this.jitterMeters = 0.0,
     this.altitudeMeters = 8.0,
     this.terrainAltitude = true,
     this.accuracyMeters = 5.0,
@@ -119,10 +115,8 @@ class EngineConfig {
     loopCount: (j['loop'] as num?)?.toInt() ?? 1,
     hideNfc: j['nfc'] as bool? ?? false,
     fusionEnabled: j['fusion'] as bool? ?? true,
-    checkpointEnabled: j['checkpoint'] as bool? ?? true,
     fixedMode: j['fixedMode'] as bool? ?? false,
     closedRoute: j['closedRoute'] as bool? ?? true,
-    jitterMeters: (j['jitterMeters'] as num?)?.toDouble() ?? 0.0,
     altitudeMeters: (j['altitudeMeters'] as num?)?.toDouble() ?? 8.0,
     terrainAltitude: j['terrainAltitude'] as bool? ?? true,
     accuracyMeters: (j['accuracyMeters'] as num?)?.toDouble() ?? 5.0,
@@ -134,10 +128,8 @@ class EngineConfig {
     'loop': loopCount,
     'nfc': hideNfc,
     'fusion': fusionEnabled,
-    'checkpoint': checkpointEnabled,
     'fixedMode': fixedMode,
     'closedRoute': closedRoute,
-    'jitterMeters': jitterMeters,
     'altitudeMeters': altitudeMeters,
     'terrainAltitude': terrainAltitude,
     'accuracyMeters': accuracyMeters,

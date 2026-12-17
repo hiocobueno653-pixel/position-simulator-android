@@ -87,7 +87,7 @@ flutter_app/
 | 地图编辑：点选加点、撤销/重做、坐标输入、环形 | `map_editor_page.dart` + 自绘 Canvas |
 | WGS-84/GCJ-02/BD-09 换算 | `core/geo.dart`、`CoordinateSystem` |
 | 轨迹几何、距离插值、曲率 | `core/route_geometry.dart` |
-| 步态/步频自适应、打卡点停顿、历史采样 | `core/engine.dart` |
+| 步态/步频自适应、历史采样 | `core/engine.dart` |
 | 记录（最近 200 条、CSV） | `history_page.dart` |
 | 后台服务 / 通知 | `LocationKeepAliveService` 前台服务 + 通知 |
 | 悬浮窗 | Flutter 版暂不提供悬浮窗（4.2 保留）|

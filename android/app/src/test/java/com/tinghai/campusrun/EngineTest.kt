@@ -39,7 +39,6 @@ class EngineTest {
         assertEquals(170.0, e.cadence, 1e-9)
         assertEquals(1, e.loopCount)
         assertTrue(e.fusionEnabled)
-        assertTrue(e.checkpointEnabled)
         assertFalse(e.hideNfc)
         e.buildDefaultRouteAround(Coord(31.230416, 121.473701), 40.0)
         assertEquals(36, e.routeSize)
@@ -49,7 +48,6 @@ class EngineTest {
     @Test fun engineTicksAndCountsSteps() {
         var now = 0L
         val e = CampusRunEngine { now }
-        e.checkpointEnabled = false
         e.buildDefaultRouteAround(Coord(31.230416, 121.473701), 40.0)
         assertTrue(e.start(0L))
         now = 1000L; e.tick(now)
@@ -64,7 +62,6 @@ class EngineTest {
     @Test fun engineStopsAtLoopCount() {
         var now = 0L
         val e = CampusRunEngine { now }
-        e.checkpointEnabled = false
         e.buildDefaultRouteAround(Coord(31.230416, 121.473701), 40.0)
         e.loopCount = 1
         e.start(0L)

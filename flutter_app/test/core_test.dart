@@ -41,7 +41,6 @@ void main() {
     expect(e.cadence, 170.0);
     expect(e.loopCount, 1);
     expect(e.fusionEnabled, isTrue);
-    expect(e.checkpointEnabled, isTrue);
     e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 40.0);
     expect(e.routeSize, 36);
     expect(e.routeLength, greaterThan(200));
@@ -50,7 +49,6 @@ void main() {
   test('engine ticks and counts steps', () {
     var now = 0;
     final e = CampusRunEngine(nowProvider: () => now);
-    e.checkpointEnabled = false;
     e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 40.0);
     expect(e.start(0), isTrue);
     now = 1000;
@@ -66,7 +64,6 @@ void main() {
   test('engine stops after configured laps', () {
     var now = 0;
     final e = CampusRunEngine(nowProvider: () => now);
-    e.checkpointEnabled = false;
     e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 40.0);
     e.loopCount = 1;
     e.start(0);

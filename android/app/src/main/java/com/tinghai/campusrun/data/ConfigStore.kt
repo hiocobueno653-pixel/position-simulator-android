@@ -23,10 +23,8 @@ class ConfigStore(private val ctx: Context) {
                 loopCount = o.optInt("loop", o.optInt("loopCount", 1)),
                 hideNfc = o.optBoolean("nfc", false),
                 fusionEnabled = o.optBoolean("fusion", true),
-                checkpointEnabled = o.optBoolean("checkpoint", true),
                 fixedMode = o.optBoolean("fixedMode", false),
                 closedRoute = o.optBoolean("closedRoute", true),
-                jitterMeters = o.optDouble("jitterMeters", 0.0),
                 altitudeMeters = o.optDouble("altitudeMeters", 8.0),
                 accuracyMeters = o.optDouble("accuracyMeters", 5.0)
             )
@@ -40,9 +38,8 @@ class ConfigStore(private val ctx: Context) {
             .put("loop", engine.loopCount)
             .put("nfc", engine.hideNfc)
             .put("fusion", engine.fusionEnabled)
-            .put("checkpoint", engine.checkpointEnabled)
             .put("fixedMode", engine.fixedMode)
-            .put("closedRoute", engine.closedRoute).put("jitterMeters", engine.jitterMeters)
+            .put("closedRoute", engine.closedRoute)
             .put("altitudeMeters", engine.altitudeMeters).put("accuracyMeters", engine.accuracyMeters)
         prefs.edit().putString(CampusRunConstants.CONFIG_KEY, o.toString()).apply()
     }

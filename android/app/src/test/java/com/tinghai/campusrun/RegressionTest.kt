@@ -7,7 +7,7 @@ import org.junit.Test
 class RegressionTest {
     @Test fun distanceIsMetersRatherThanSteps() {
         var now = 1000L; val e = CampusRunEngine { now }
-        e.checkpointEnabled = false; e.loopCount = 0; e.speed = 2.0; e.cadence = 240.0
+        e.loopCount = 0; e.speed = 2.0; e.cadence = 240.0
         e.buildDefaultRouteAround(Coord(31.23, 121.47)); e.start(now)
         repeat(30) { now += 1000; e.tick(now) }
         assertEquals(60.0, e.totalDistance, 2.0)
@@ -15,19 +15,19 @@ class RegressionTest {
         assertTrue(e.totalStepsIntValue() > e.totalDistance)
     }
     @Test fun completedRunHasExactDistanceIncludingFinalTick() {
-        var now = 1000L; val e = CampusRunEngine { now }; e.checkpointEnabled = false
+        var now = 1000L; val e = CampusRunEngine { now }
         e.loopCount = 2; e.buildDefaultRouteAround(Coord(31.23, 121.47)); val target = e.routeLength * 2; e.start(now)
         repeat(1000) { now += 1000; e.tick(now) }
         assertFalse(e.running); assertEquals(2, e.laps); assertEquals(target, e.totalDistance, .0001)
     }
     @Test fun unlimitedModeWrapsAcrossMultipleLaps() {
-        var now = 1000L; val e = CampusRunEngine { now }; e.checkpointEnabled = false
+        var now = 1000L; val e = CampusRunEngine { now }
         e.loopCount = 0; e.speed = 20.0; e.buildDefaultRouteAround(Coord(0.0, 0.0), 6.0); e.start(now)
         now += 10000; e.tick(now)
         assertTrue(e.running); assertTrue(e.laps >= 4); assertTrue(e.traveled >= 0 && e.traveled < e.routeLength)
     }
     @Test fun manualPauseFreezesDistanceStepsAndLocation() {
-        var now = 1000L; val e = CampusRunEngine { now }; e.checkpointEnabled = false
+        var now = 1000L; val e = CampusRunEngine { now }
         e.buildDefaultRouteAround(Coord(31.23, 121.47)); e.start(now); now += 1000; e.tick(now)
         e.togglePause(now); val d = e.totalDistance; val steps = e.totalStepsIntValue(); val c = e.makeLocation()
         repeat(20) { now += 1000; e.tick(now) }
@@ -35,13 +35,8 @@ class RegressionTest {
         assertEquals(c.lat, e.makeLocation().lat, 0.0); e.togglePause(now); now += 1000; e.tick(now)
         assertTrue(e.totalDistance > d); assertTrue(e.totalDistance - d < 4)
     }
-    @Test fun checkpointsAreVisitedOnlyOncePerLap() {
-        var now = 1000L; val e = CampusRunEngine { now }; e.buildDefaultRouteAround(Coord(31.23, 121.47)); e.start(now)
-        repeat(400) { now += 1000; e.tick(now) }
-        assertFalse(e.running); assertEquals(4, e.pauseCount); assertEquals(e.routeLength, e.totalDistance, .0001)
-    }
     @Test fun cadenceDoesNotRampToMaximumOverTime() {
-        var now = 1000L; val e = CampusRunEngine { now }; e.checkpointEnabled = false; e.loopCount = 0; e.cadence = 170.0
+        var now = 1000L; val e = CampusRunEngine { now }; e.loopCount = 0; e.cadence = 170.0
         e.buildDefaultRouteAround(Coord(31.23, 121.47)); e.start(now)
         repeat(120) { now += 1000; e.tick(now) }
         assertTrue(e.effectiveCadence() in 160.0..180.0)

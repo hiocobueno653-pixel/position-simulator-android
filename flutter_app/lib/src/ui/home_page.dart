@@ -164,13 +164,6 @@ class HomePage extends StatelessWidget {
                         onTap: state.refreshStatus,
                       ),
               ),
-              if (e.running) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '${e.pauseCount} 次暂停 · ${e.pauseCount > 0 ? '最近 ${e.pauseRemaining().toStringAsFixed(1)}s' : '无停留'}',
-                  style: const TextStyle(fontSize: 12, color: Palette.muted),
-                ),
-              ],
             ],
           ),
         ),
@@ -309,20 +302,6 @@ class HomePage extends StatelessWidget {
                         state.saveSettings();
                         state.touch();
                       },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('打卡点停顿'),
-                subtitle: Text(
-                  '每圈 ${e.checkpointCount} 处 · 已停 ${e.pauseCount} 次',
-                  style: const TextStyle(fontSize: 12, color: Palette.muted),
-                ),
-                value: e.checkpointEnabled,
-                onChanged: (v) {
-                  e.checkpointEnabled = v;
-                  state.saveSettings();
-                  state.touch();
-                },
               ),
               const ListTile(
                 contentPadding: EdgeInsets.zero,

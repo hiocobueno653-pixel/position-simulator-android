@@ -52,7 +52,7 @@ class FloatingPanelService : Service() {
                         if (e.running) e.stopWithReason(error!!)
                     }
                 }
-                if (!e.userPaused && !e.paused) { Graph.motion.tick(1.0, e.effectiveCadence(), e.speed); if (Graph.motion.enabled) Graph.motion.notifyPulse() }
+                if (!e.userPaused) { Graph.motion.tick(1.0, e.effectiveCadence(), e.speed); if (Graph.motion.enabled) Graph.motion.notifyPulse() }
                 if (ticks % 5 == 0 && e.running) Graph.repository.record(e, "进程退出时中断（自动保存）")
                 if (e.running && SystemClock.elapsedRealtime() >= renewWakeAt) renewWakeLock()
             }

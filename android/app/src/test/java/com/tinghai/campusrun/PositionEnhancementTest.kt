@@ -7,7 +7,7 @@ import java.io.IOException
 
 class PositionEnhancementTest {
     @Test fun oneWayRouteStopsAtLastPointWithoutTeleportingToStart() {
-        var now = 1000L; val e = CampusRunEngine { now }; e.closedRoute = false; e.checkpointEnabled = false; e.loopCount = 0
+        var now = 1000L; val e = CampusRunEngine { now }; e.closedRoute = false; e.loopCount = 0
         val points = listOf(Coord(31.0, 121.0), Coord(31.001, 121.0)); e.replaceRoute(points); val length = e.routeLength
         e.start(now); repeat(200) { now += 1000; e.tick(now) }
         assertFalse(e.running); assertEquals("已到达路线终点", e.lastStopReason); assertEquals(points.last(), e.currentCoordinate())
@@ -27,14 +27,10 @@ class PositionEnhancementTest {
         runCatching { e.replaceRoute(listOf(Coord(Double.NaN, 0.0))) }; assertEquals(valid, e.snapshotRoute()); assertEquals(0, e.elapsedMillis)
     }
     @Test(expected = IllegalStateException::class) fun liveRouteCannotBeReplaced() { val e = CampusRunEngine(); e.start(); e.replaceRoute(listOf(Coord(0.0, 0.0))) }
-    @Test fun zeroJitterGivesExactRouteAndConfiguredAltitudeAccuracy() {
+    @Test fun simulatedLocationFollowsExactRouteWithConfiguredAltitudeAccuracy() {
         val e = CampusRunEngine(); e.replaceRoute(listOf(Coord(31.0, 121.0), Coord(31.001, 121.0))); e.altitudeMeters = -20.0; e.accuracyMeters = 3.0
         e.start(); val loc = e.makeLocation(); val w = Geo.gcjToWGS(e.currentCoordinate())
         assertEquals(w.lat, loc.lat, 1e-10); assertEquals(w.lng, loc.lng, 1e-10); assertEquals(-20.0, loc.altitude, 0.0); assertEquals(3.0, loc.horizontalAccuracy, 0.0)
-    }
-    @Test fun enabledJitterStaysWithinChosenRadius() {
-        var now = 1000L; val e = CampusRunEngine { now }; e.jitterMeters = 2.0; e.loopCount = 0; e.start(now)
-        repeat(100) { now += 1000; e.tick(now); assertTrue(Geo.distance(e.currentCoordinate(), e.jitteredMapCoordinate()) <= 2.1) }
     }
     @Test fun storedMapLayerSurvivesProviderMigration() {
         assertEquals(MapLayer.SATELLITE, MapLayer.from("SATELLITE"))
