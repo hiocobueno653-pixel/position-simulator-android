@@ -99,10 +99,13 @@ class AmapPlatformView(
     private fun update(args: Map<*, *>) {
         val m = map ?: return
         if (args.containsKey("satellite")) m.mapType = if (args["satellite"] == true) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
+        if (args.containsKey("fit")) fitOnLoad = args["fit"] != false
         val nextEditable = args["editable"] as? Boolean ?: editable
         val nextClosed = args["closed"] as? Boolean ?: closed
         val nextPoints = (args["points"] as? List<*>)?.also { require(it.size <= 2000) }?.mapNotNull { coord(it) } ?: points
+        var pointsChanged = false
         if (nextPoints != points || nextClosed != closed || nextEditable != editable) {
+            pointsChanged = nextPoints != points
             points = nextPoints; closed = nextClosed; editable = nextEditable
             val positions = points.toMutableList().apply { if (closed && size > 1) add(first()) }
             line?.remove(); casing?.remove(); line = null; casing = null
@@ -124,6 +127,9 @@ class AmapPlatformView(
             else if (current == null) current = m.addMarker(MarkerOptions().position(point).icon(icon(-1)).anchor(.5f,.5f).zIndex(8f))
             else current?.position = point
         }
+        if (pointsChanged && fitOnLoad && points.isNotEmpty()) {
+            root.post { if (!disposed && fitOnLoad) fit() }
+        }
     }
     private fun icon(index: Int): BitmapDescriptor {
         val size=(if(index<=0) 28*density else 18*density).toInt()
@@ -135,10 +141,34 @@ class AmapPlatformView(
         return BitmapDescriptorFactory.fromBitmap(bitmap)
     }
     private fun fit() {
-        val m=map ?: return
-        if(points.isEmpty() || root.width==0 || root.height==0) return
-        if(points.size==1) m.moveCamera(CameraUpdateFactory.newLatLngZoom(points.first(),17f))
-        else m.moveCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.builder().apply { points.forEach { include(it) } }.build(),root.width,root.height,(28*density).toInt().coerceAtMost(minOf(root.width,root.height)/4)))
+        val m = map ?: return
+        if (root.width == 0 || root.height == 0) {
+            if (points.isNotEmpty() || current != null) {
+                fitOnLoad = true
+                root.post { if (!disposed && fitOnLoad) fit() }
+            }
+            return
+        }
+        if (points.isEmpty()) {
+            current?.position?.let {
+                m.moveCamera(CameraUpdateFactory.newLatLngZoom(it, 17f))
+                fitOnLoad = false
+            }
+            return
+        }
+        if (points.size == 1) {
+            m.moveCamera(CameraUpdateFactory.newLatLngZoom(points.first(), 17f))
+        } else {
+            m.moveCamera(
+                CameraUpdateFactory.newLatLngBounds(
+                    LatLngBounds.builder().apply { points.forEach { include(it) } }.build(),
+                    root.width,
+                    root.height,
+                    (28 * density).toInt().coerceAtMost(minOf(root.width, root.height) / 4),
+                ),
+            )
+        }
+        fitOnLoad = false
     }
     fun resume() { if(!disposed) view?.onResume() }
     fun pause() { if(!disposed) view?.onPause() }

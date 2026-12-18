@@ -622,11 +622,15 @@ class AppState extends ChangeNotifier {
 
   // ===================== simulation =====================
 
-  Map<String, Object> _mockPushPayload(SimLocation loc) => {
+  Map<String, Object> _mockPushPayload(
+    SimLocation loc, {
+    bool prime = false,
+  }) => {
     ...loc.toMap(),
     'traveled': engine.traveled,
     'reversing': engine.reversing,
     'laps': engine.laps,
+    if (prime) 'prime': true,
   };
 
   Map<String, Object> _nativeRoutePayload() {
@@ -675,7 +679,12 @@ class AppState extends ChangeNotifier {
   /// 二段启动第一步：点击模拟时仅在起点开启定点模拟，不立即沿路线移动。
   Future<bool> startPointSimulation() async {
     if (running) return true;
-    if (engine.routeSize == 0) {
+    if (engine.routeSize > 0) {
+      // 立即取消进行中的真实定位回调，防止覆盖即将锁定的起点。
+      _realEpoch++;
+      locatingReal = false;
+      unawaited(NativeBridge.tryCall('cancelRealLocation'));
+    } else {
       if (realMapCoordinate == null) await locateReal(requestPermission: true);
       final origin = realMapCoordinate;
       if (origin != null) engine.replaceRoute([origin]);
@@ -685,6 +694,7 @@ class AppState extends ChangeNotifier {
       _notify();
       return false;
     }
+    engine.traveled = 0;
     engine.fixedMode = true;
     previewSelectedRoute = true;
     saveSettings();
@@ -841,9 +851,9 @@ class AppState extends ChangeNotifier {
     _tickCount = 0;
     _pendingImmediatePush = false;
     await NativeBridge.tryCall('mockSetRoute', _nativeRoutePayload());
-    // 首次定位点必须在 startSimulation 返回成功之前送进系统：否则到下一 tick 前有 1 秒空窗。
+    // 首次定位点必须在 startSimulation 返回成功之前送进系统，并携带 prime 标记触发起点强锁定脉冲。
     final first = await NativeBridge.mockPush(
-      _mockPushPayload(engine.makeLocation()),
+      _mockPushPayload(engine.makeLocation(), prime: true),
     );
     if (generation != _generation || _disposed) {
       throw StateError('模拟启动已取消');

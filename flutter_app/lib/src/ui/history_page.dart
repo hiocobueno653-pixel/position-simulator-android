@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -14,104 +15,125 @@ class HistoryPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final records = state.records;
     final summary = state.runSummary;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 8, 0, 124),
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      children: [
-        IosPageHeader(
-          title: '记录',
-          subtitle: '最近 ${records.length} 条（最多 200 条）· 每 5 秒自动保存检查点',
-          actions: [
-            if (records.isNotEmpty)
-              IconButton(
-                tooltip: '清空记录',
-                icon: const Icon(
-                  Icons.delete_outline_rounded,
-                  color: Palette.error,
-                ),
-                onPressed: () async {
-                  final ok = await showIosConfirm(
-                    context,
-                    title: '清空所有运行记录？',
-                    message: '此操作不可撤销。',
-                    confirmLabel: '清空',
-                    destructive: true,
-                  );
-                  if (ok) state.clearRecords();
-                },
-              ),
-            IconButton(
-              tooltip: '复制 CSV',
-              onPressed: records.isEmpty ? null : () => _copyCsv(context),
-              icon: Icon(
-                Icons.copy_rounded,
-                color: records.isEmpty ? Palette.gray3 : Palette.primary,
-              ),
-            ),
-          ],
+    return CupertinoPageScaffold(
+      backgroundColor: Palette.bg,
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
         ),
-        const SizedBox(height: 6),
-        if (records.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GlassCard(
-              radius: 20,
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              child: Row(
-                children: [
-                  _summaryItem(
-                    '总里程',
-                    (summary.totalDistance / 1000).toStringAsFixed(2),
-                    '公里',
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: const Text('记录'),
+            border: null,
+            backgroundColor: Palette.bg.withValues(alpha: 0.92),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (records.isNotEmpty)
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(34, 36),
+                    onPressed: () async {
+                      final ok = await showIosConfirm(
+                        context,
+                        title: '清空所有运行记录？',
+                        message: '此操作不可撤销。',
+                        confirmLabel: '清空',
+                        destructive: true,
+                      );
+                      if (ok) state.clearRecords();
+                    },
+                    child: const Icon(
+                      CupertinoIcons.trash,
+                      color: Palette.error,
+                      size: 21,
+                    ),
                   ),
-                  _summaryItem(
-                    '总时长',
-                    '${summary.totalDurationSeconds ~/ 60}',
-                    '分钟',
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(34, 36),
+                  onPressed: records.isEmpty ? null : () => _copyCsv(context),
+                  child: Icon(
+                    CupertinoIcons.doc_on_clipboard,
+                    color: records.isEmpty ? Palette.gray3 : Palette.primary,
+                    size: 21,
                   ),
-                  _summaryItem(
-                    '总步数',
-                    '${summary.totalSteps}',
-                    '步',
+                ),
+              ],
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(0, 0, 0, 140),
+            sliver: SliverList.list(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+                  child: Text(
+                    '最近 ${records.length} 条（最多 200 条）· 每 5 秒自动保存检查点',
+                    style: IosText.footnote,
                   ),
+                ),
+                if (records.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: GlassCard(
+                      radius: 16,
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                      child: Row(
+                        children: [
+                          _summaryItem(
+                            '总里程',
+                            (summary.totalDistance / 1000).toStringAsFixed(2),
+                            '公里',
+                          ),
+                          _summaryItem(
+                            '总时长',
+                            '${summary.totalDurationSeconds ~/ 60}',
+                            '分钟',
+                          ),
+                          _summaryItem(
+                            '总步数',
+                            '${summary.totalSteps}',
+                            '步',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                 ],
-              ),
+                if (records.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 80),
+                    child: Column(
+                      children: [
+                        Icon(
+                          CupertinoIcons.clock,
+                          size: 42,
+                          color: Palette.gray3,
+                        ),
+                        SizedBox(height: 10),
+                        Text('还没有运行记录', style: IosText.headline),
+                        SizedBox(height: 4),
+                        Text(
+                          '完成一次模拟后，记录会自动保存在这里',
+                          style: IosText.footnote,
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  IosGroupedSection(
+                    children: [
+                      for (final r in records) _recordTile(context, r),
+                    ],
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
         ],
-        if (records.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 90),
-            child: Column(
-              children: [
-                Icon(
-                  Icons.history_rounded,
-                  size: 44,
-                  color: Palette.gray3,
-                ),
-                const SizedBox(height: 10),
-                const Text('还没有运行记录', style: IosText.headline),
-                const SizedBox(height: 4),
-                const Text(
-                  '完成一次模拟后，记录会自动保存在这里',
-                  style: IosText.footnote,
-                ),
-              ],
-            ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                for (final r in records) _recordCard(context, r),
-              ],
-            ),
-          ),
-      ],
+      ),
     );
   }
 
@@ -125,7 +147,7 @@ class HistoryPage extends StatelessWidget {
           overflow: TextOverflow.fade,
           softWrap: false,
           style: const TextStyle(
-            fontSize: 22,
+            fontSize: 21,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.4,
             color: Palette.ink,
@@ -137,73 +159,61 @@ class HistoryPage extends StatelessWidget {
     ),
   );
 
-  Widget _recordCard(BuildContext context, RunRecord r) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: GlassCard(
-      radius: 20,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      onTap: () => _recordMenu(context, r),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: Palette.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: const Icon(
-                  Icons.directions_run_rounded,
-                  color: Palette.primary,
-                  size: 19,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  r.routeName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: IosText.headline.copyWith(fontSize: 16),
-                ),
-              ),
-              Text(
-                state.durationText(r.duration),
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: Palette.primary,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _tag('${r.distance.toStringAsFixed(0)} 米'),
-              _tag('${r.steps} 步'),
-              _tag('${r.laps} 圈'),
-              _tag(r.reason),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(_date(r.endedAt), style: IosText.caption),
-        ],
+  Widget _recordTile(BuildContext context, RunRecord r) => CupertinoListTile(
+    leading: Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: Palette.primary.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: const Icon(
+        CupertinoIcons.speedometer,
+        color: Palette.primary,
+        size: 19,
       ),
     ),
+    title: Text(
+      r.routeName,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: IosText.headline.copyWith(fontSize: 15.5),
+    ),
+    subtitle: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 5,
+          children: [
+            _tag('${r.distance.toStringAsFixed(0)} 米'),
+            _tag('${r.steps} 步'),
+            _tag('${r.laps} 圈'),
+            _tag(r.reason),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Text(_date(r.endedAt), style: IosText.caption),
+      ],
+    ),
+    trailing: Text(
+      state.durationText(r.duration),
+      style: const TextStyle(
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        color: Palette.primary,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    ),
+    onTap: () => _recordMenu(context, r),
   );
 
   Widget _tag(String text) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
       color: Palette.gray6,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(7),
     ),
     child: Text(
       text,
@@ -228,11 +238,11 @@ class HistoryPage extends StatelessWidget {
       title: r.routeName,
       message:
           '${_date(r.endedAt)} · ${r.distance.toStringAsFixed(0)} 米 · ${r.steps} 步',
-      items: const [IosSheetOption('删除这条记录', value: 'delete', destructive: true)],
+      items: const [
+        IosSheetOption('删除这条记录', value: 'delete', destructive: true),
+      ],
     );
-    if (action == 'delete') {
-      state.deleteRecord(r.id);
-    }
+    if (action == 'delete') state.deleteRecord(r.id);
   }
 
   void _copyCsv(BuildContext context) {

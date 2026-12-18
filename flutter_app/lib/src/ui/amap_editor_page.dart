@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -213,86 +214,43 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
         _message('没有找到地点，请输入详细地址或坐标');
         return;
       }
-      final selected = await showModalBottomSheet<Map>(
+      final selected = await showCupertinoModalPopup<Map>(
         context: context,
-        showDragHandle: false,
-        backgroundColor: const Color(0xFFF7F7FA),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        builder: (ctx) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 38,
-                height: 5,
-                margin: const EdgeInsets.only(top: 8),
-                decoration: BoxDecoration(
-                  color: Palette.gray3,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
-                child: Row(
+        builder: (ctx) => CupertinoActionSheet(
+          title: const Text('选择搜索结果'),
+          message: Text('${found.length} 个结果'),
+          actions: [
+            for (final item in found)
+              CupertinoActionSheetAction(
+                onPressed: () => Navigator.pop(ctx, item),
+                child: Column(
                   children: [
-                    Text('选择搜索结果', style: IosText.title3),
+                    Text(
+                      '${item['name']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      '${item['address']}',
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Palette.muted,
+                      ),
+                    ),
                   ],
                 ),
               ),
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  itemCount: found.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (ctx, i) {
-                    final item = found[i];
-                    return LiquidPressable(
-                      radius: 14,
-                      pressedScale: 0.985,
-                      onTap: () => Navigator.pop(ctx, item),
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            const IosIconBadge(
-                              icon: Icons.place_rounded,
-                              color: Palette.primary,
-                              size: 32,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${item['name']}',
-                                    style: IosText.headline.copyWith(fontSize: 15.5),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${item['address']}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: IosText.footnote,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
+          ],
+          cancelButton: CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
           ),
         ),
       );
@@ -369,79 +327,41 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   }
 
   Future<void> _points() async {
-    final index = await showModalBottomSheet<int>(
+    final index = await showCupertinoModalPopup<int>(
       context: context,
-      showDragHandle: false,
-      backgroundColor: const Color(0xFFF7F7FA),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 38,
-              height: 5,
-              margin: const EdgeInsets.only(top: 8),
-              decoration: BoxDecoration(
-                color: Palette.gray3,
-                borderRadius: BorderRadius.circular(3),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
-              child: Row(children: [Text('点位列表', style: IosText.title3)]),
-            ),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: _pts.length,
-                itemBuilder: (ctx, i) => Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: LiquidPressable(
-                    radius: 14,
-                    pressedScale: 0.985,
-                    onTap: () => Navigator.pop(ctx, i),
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        children: [
-                          IosIconBadge(
-                            icon: i == 0
-                                ? Icons.flag_rounded
-                                : Icons.place_rounded,
-                            color: i == 0 ? Palette.ok : Palette.primary,
-                            size: 30,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '点位 ${i + 1}${i == 0 ? ' · 起点' : ''}',
-                                  style: IosText.headline.copyWith(fontSize: 15),
-                                ),
-                                Text(
-                                  'WGS-84  ${Geo.mapToSystem(_pts[i])} · 海拔 ${_pts[i].altitude?.toStringAsFixed(1) ?? '未获取'}${_pts[i].altitude == null ? '' : ' 米'}',
-                                  style: IosText.caption,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('点位列表'),
+        message: Text('${_pts.length} 个点 · 点按查看操作'),
+        actions: [
+          for (var i = 0; i < _pts.length; i++)
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(ctx, i),
+              child: Column(
+                children: [
+                  Text(
+                    '点位 ${i + 1}${i == 0 ? ' · 起点' : ''}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
-                ),
+                  Text(
+                    'WGS-84 ${Geo.mapToSystem(_pts[i])} · 海拔 ${_pts[i].altitude?.toStringAsFixed(1) ?? '未获取'}${_pts[i].altitude == null ? '' : ' 米'}',
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Palette.muted,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('取消'),
         ),
       ),
     );
@@ -456,13 +376,34 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => IosDialog(
           title: '生成环形路线',
-          content: TextField(
-            controller: c,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: '半径（5～5000 米）',
-              errorText: error,
-            ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CupertinoTextField(
+                controller: c,
+                keyboardType: TextInputType.number,
+                placeholder: '半径（5～5000 米）',
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: error == null ? Palette.separator : Palette.error,
+                    width: 0.5,
+                  ),
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  error!,
+                  style: IosText.caption.copyWith(color: Palette.error),
+                ),
+              ],
+            ],
           ),
           actions: IosDialogButtons(
             confirmLabel: '生成',
@@ -563,51 +504,43 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     },
     child: Scaffold(
       backgroundColor: Palette.bg,
-      appBar: AppBar(
-        title: Text(widget.initialName ?? '编辑路线'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-          onPressed: () {
-            if (_allowExit || !_changed) {
-              Navigator.pop(context);
-            } else {
-              _exit();
-            }
-          },
-        ),
-        actions: [
-          TextButton(
+      body: CupertinoPageScaffold(
+        backgroundColor: Palette.bg,
+        navigationBar: CupertinoNavigationBar(
+          previousPageTitle: '路线',
+          middle: Text(widget.initialName ?? '编辑路线'),
+          trailing: CupertinoButton(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 36),
             onPressed: _saving ? null : _save,
-            child: Text(_saving ? '保存中…' : '保存路线'),
+            child: Text(
+              _saving ? '保存中…' : '保存',
+              style: const TextStyle(fontSize: 16),
+            ),
           ),
-        ],
-      ),
-      body: SafeArea(
+        ),
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: CupertinoSearchTextField(
                       controller: _search,
-                      textInputAction: TextInputAction.search,
+                      placeholder: '搜索地点或 WGS-84 纬度,经度',
                       onSubmitted: (_) => _find(),
-                      decoration: const InputDecoration(
-                        hintText: '搜索地点或 WGS-84 纬度,经度',
-                        prefixIcon: Icon(
-                          Icons.search_rounded,
-                          color: Palette.secondaryLabel,
-                        ),
-                        isDense: true,
-                      ),
                     ),
                   ),
                   const SizedBox(width: 6),
-                  TextButton(
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    minimumSize: const Size(0, 36),
                     onPressed: _searching ? null : _find,
-                    child: Text(_searching ? '搜索中' : '搜索'),
+                    child: Text(
+                      _searching ? '搜索中' : '搜索',
+                      style: const TextStyle(fontSize: 15),
+                    ),
                   ),
                 ],
               ),
@@ -615,26 +548,33 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: AmapView(
-                  settings: widget.state.maps,
-                  controller: _map,
-                  points: List.of(_pts),
-                  center: _pts.isEmpty ? widget.state.realMapCoordinate : null,
-                  editable: true,
-                  closed: widget.state.engine.closedRoute,
-                  onTap: (p) => _change([..._pts, p]),
-                  onLongPress: (p) => _coordinate(p, title: '长按选点'),
-                  onPoi: (name, p) => _coordinate(p, title: name),
-                  onPoint: _pointMenu,
-                  onMove: (i, p) {
-                    if (i >= 0 && i < _pts.length) {
-                      if (p.lat == _pts[i].lat && p.lng == _pts[i].lng) return;
-                      final next = List<Coord>.of(_pts);
-                      next[i] = p;
-                      _change(next);
-                    }
-                  },
-                  onCamera: (p) => _center = p,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: AmapView(
+                    settings: widget.state.maps,
+                    controller: _map,
+                    points: List.of(_pts),
+                    center: _pts.isEmpty
+                        ? widget.state.realMapCoordinate
+                        : null,
+                    editable: true,
+                    closed: widget.state.engine.closedRoute,
+                    onTap: (p) => _change([..._pts, p]),
+                    onLongPress: (p) => _coordinate(p, title: '长按选点'),
+                    onPoi: (name, p) => _coordinate(p, title: name),
+                    onPoint: _pointMenu,
+                    onMove: (i, p) {
+                      if (i >= 0 && i < _pts.length) {
+                        if (p.lat == _pts[i].lat && p.lng == _pts[i].lng) {
+                          return;
+                        }
+                        final next = List<Coord>.of(_pts);
+                        next[i] = p;
+                        _change(next);
+                      }
+                    },
+                    onCamera: (p) => _center = p,
+                  ),
                 ),
               ),
             ),
@@ -645,51 +585,68 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                   Expanded(
                     child: Text(
                       '${_pts.length} 个点 · ${widget.state.engine.closedRoute ? '一圈' : '单程'} ${_length.toStringAsFixed(0)} 米',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      style: IosText.headline.copyWith(fontSize: 15),
                     ),
                   ),
-                  IconButton(
-                    tooltip: '缩小地图',
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(36, 36),
                     onPressed: () => _map.zoom(-1),
-                    icon: const Icon(Icons.remove),
+                    child: const Icon(
+                      CupertinoIcons.minus_circle,
+                      color: Palette.secondaryLabel,
+                      size: 22,
+                    ),
                   ),
-                  IconButton(
-                    tooltip: '放大地图',
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(36, 36),
                     onPressed: () => _map.zoom(1),
-                    icon: const Icon(Icons.add),
+                    child: const Icon(
+                      CupertinoIcons.plus_circle,
+                      color: Palette.primary,
+                      size: 22,
+                    ),
                   ),
-                  TextButton(onPressed: _map.fit, child: const Text('全览')),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 36),
+                    onPressed: _map.fit,
+                    child: const Text('全览', style: TextStyle(fontSize: 15)),
+                  ),
                 ],
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
               child: Wrap(
                 alignment: WrapAlignment.center,
-                spacing: 3,
+                spacing: 2,
                 children: [
-                  TextButton.icon(
-                    onPressed: _undo.isEmpty
+                  _toolButton(
+                    '撤销',
+                    CupertinoIcons.arrow_uturn_left,
+                    _undo.isEmpty
                         ? null
                         : () {
                             _redo.add(List.of(_pts));
                             setState(() => _pts = _undo.removeLast());
                           },
-                    icon: const Icon(Icons.undo, size: 18),
-                    label: const Text('撤销'),
                   ),
-                  TextButton.icon(
-                    onPressed: _redo.isEmpty
+                  _toolButton(
+                    '重做',
+                    CupertinoIcons.arrow_uturn_right,
+                    _redo.isEmpty
                         ? null
                         : () {
                             _undo.add(List.of(_pts));
                             setState(() => _pts = _redo.removeLast());
                           },
-                    icon: const Icon(Icons.redo, size: 18),
-                    label: const Text('重做'),
                   ),
-                  TextButton(
-                    onPressed: _pts.isEmpty
+                  _toolButton(
+                    '清空',
+                    CupertinoIcons.trash,
+                    _pts.isEmpty
                         ? null
                         : () async {
                             final yes = await showIosConfirm(
@@ -699,40 +656,42 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                               confirmLabel: '清空',
                               destructive: true,
                             );
-                            if (yes == true && mounted) _change([]);
+                            if (yes && mounted) _change([]);
                           },
-                    child: const Text('清空'),
                   ),
-                  TextButton(
-                    onPressed: () => _coordinate(_center),
-                    child: const Text('坐标加点'),
+                  _toolButton(
+                    '坐标加点',
+                    CupertinoIcons.pin,
+                    () => _coordinate(_center),
                   ),
-                  TextButton(
-                    onPressed: _pts.isEmpty ? null : _points,
-                    child: const Text('点位列表'),
+                  _toolButton(
+                    '点位列表',
+                    CupertinoIcons.list_bullet,
+                    _pts.isEmpty ? null : _points,
                   ),
-                  TextButton(onPressed: _ring, child: const Text('环形')),
-                  TextButton(
-                    onPressed: _terrainBusy || _pts.isEmpty
+                  _toolButton('环形', CupertinoIcons.arrow_2_circlepath, _ring),
+                  _toolButton(
+                    _terrainBusy ? '海拔查询中' : '获取海拔',
+                    CupertinoIcons.arrow_down_circle,
+                    _terrainBusy || _pts.isEmpty
                         ? null
                         : () {
                             _terrainDeclined = false;
                             _loadTerrain();
                           },
-                    child: Text(_terrainBusy ? '海拔查询中' : '获取海拔'),
                   ),
                 ],
               ),
             ),
             const Padding(
-              padding: EdgeInsets.only(bottom: 8),
+              padding: EdgeInsets.only(bottom: 6),
               child: Text(
                 '点按加点 · 长按精确选点 · 点按标记编辑 · 长按标记拖动',
                 style: TextStyle(fontSize: 11, color: Palette.muted),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
               child: Text(
                 '$_terrainStatus\n高程：Open-Meteo / Copernicus DEM · 90 米地面估算',
                 textAlign: TextAlign.center,
@@ -744,4 +703,29 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       ),
     ),
   );
+
+  Widget _toolButton(String label, IconData icon, VoidCallback? onTap) =>
+      CupertinoButton(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        minimumSize: const Size(0, 34),
+        onPressed: onTap,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: onTap == null ? Palette.gray3 : Palette.primary,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                color: onTap == null ? Palette.gray3 : Palette.primary,
+              ),
+            ),
+          ],
+        ),
+      );
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -241,8 +242,8 @@ class _AmapViewState extends State<AmapView> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(
-                Icons.map_outlined,
-                size: 32,
+                CupertinoIcons.map,
+                size: 30,
                 color: Palette.primary,
               ),
               const SizedBox(height: 8),
@@ -259,7 +260,12 @@ class _AmapViewState extends State<AmapView> {
                 style: IosText.footnote,
               ),
               const SizedBox(height: 12),
-              FilledButton(
+              CupertinoButton.filled(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 9,
+                ),
+                borderRadius: BorderRadius.circular(12),
                 onPressed: () => settings.consent
                     ? showAmapSettings(context, settings)
                     : requestMapConsent(context, settings),
@@ -293,51 +299,54 @@ class _AmapViewState extends State<AmapView> {
               Positioned(
                 top: 10,
                 right: 10,
-                child: Material(
-                  color: Colors.white.withValues(alpha: .95),
-                  borderRadius: BorderRadius.circular(22),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextButton(
-                          onPressed: () => settings.setSatellite(false),
-                          child: Text(
-                            '标准',
-                            style: TextStyle(
-                              fontWeight: settings.satellite
-                                  ? FontWeight.w400
-                                  : FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () => settings.setSatellite(true),
-                          child: Text(
-                            '卫星',
-                            style: TextStyle(
-                              fontWeight: settings.satellite
-                                  ? FontWeight.w800
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .95),
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x14000000),
+                        blurRadius: 8,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: CupertinoSlidingSegmentedControl<bool>(
+                    groupValue: settings.satellite,
+                    backgroundColor: Palette.fill,
+                    thumbColor: Colors.white,
+                    padding: const EdgeInsets.all(1),
+                    children: const {
+                      false: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6),
+                        child: Text('标准', style: TextStyle(fontSize: 12)),
+                      ),
+                      true: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6),
+                        child: Text('卫星', style: TextStyle(fontSize: 12)),
+                      ),
+                    },
+                    onValueChanged: (v) {
+                      if (v == null) return;
+                      settings.setSatellite(v);
+                    },
                   ),
                 ),
               ),
               Positioned(
                 top: 8,
                 left: 8,
-                child: Material(
+                child: CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(34, 34),
+                  borderRadius: BorderRadius.circular(17),
                   color: Colors.white.withValues(alpha: .95),
-                  shape: const CircleBorder(),
-                  child: IconButton(
-                    tooltip: '高德地图设置',
-                    onPressed: () => showAmapSettings(context, settings),
-                    icon: const Icon(Icons.tune, size: 20),
+                  onPressed: () => showAmapSettings(context, settings),
+                  child: const Icon(
+                    CupertinoIcons.gear,
+                    size: 18,
+                    color: Palette.ink,
                   ),
                 ),
               ),
@@ -346,7 +355,11 @@ class _AmapViewState extends State<AmapView> {
                   bottom: 35,
                   left: 8,
                   right: 8,
-                  child: Material(color: Colors.white, child: Text(_error!)),
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    color: Colors.white,
+                    child: Text(_error!, style: IosText.caption),
+                  ),
                 ),
             ],
           ),
@@ -377,12 +390,17 @@ Future<void> requestMapConsent(
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton(
+            child: CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(0, 32),
               onPressed: () => NativeBridge.call(
                 'openUrl',
                 'https://lbs.amap.com/pages/privacy/',
               ),
-              child: const Text('查看高德隐私政策'),
+              child: const Text(
+                '查看高德隐私政策',
+                style: TextStyle(fontSize: 14),
+              ),
             ),
           ),
         ],
@@ -448,38 +466,58 @@ Future<void> showAmapSettings(
                 ),
               ),
               const SizedBox(height: 10),
-              TextField(
+              CupertinoTextField(
                 controller: key,
                 obscureText: obscure,
                 autocorrect: false,
                 enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: '高德 Android SDK Key（32 位）',
-                  hintText: '粘贴你的 32 位 Key',
-                  errorText: error,
-                  suffixIcon: IconButton(
-                    tooltip: obscure ? '显示 Key' : '隐藏 Key',
-                    icon: Icon(
-                      obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                      size: 19,
-                    ),
-                    onPressed: () => setS(() => obscure = !obscure),
+                placeholder: '高德 Android SDK Key（32 位）',
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: error == null ? Palette.separator : Palette.error,
+                    width: 0.5,
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
+              if (error != null) ...[
+                const SizedBox(height: 5),
+                Text(
+                  error!,
+                  style: IosText.caption.copyWith(color: Palette.error),
+                ),
+              ],
+              const SizedBox(height: 2),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: CupertinoButton(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  minimumSize: const Size(0, 28),
+                  onPressed: () => setS(() => obscure = !obscure),
+                  child: Text(
+                    obscure ? '显示 Key' : '隐藏 Key',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
               Text(
                 '本应用不内置 Key，仅保存在本机。请在高德开放平台创建 Android 平台 Key 并绑定上方包名与 SHA1。',
                 style: IosText.caption,
               ),
               const SizedBox(height: 6),
               Wrap(
-                spacing: 4,
+                spacing: 2,
                 children: [
-                  TextButton(
-                    onPressed: () {
+                  _smallTextButton(
+                    context,
+                    '复制包名/SHA1',
+                    () {
                       Clipboard.setData(
                         ClipboardData(text: '包名：$pkg\nSHA1：$sha1'),
                       );
@@ -489,32 +527,32 @@ Future<void> showAmapSettings(
                           const SnackBar(content: Text('已复制包名与 SHA1')),
                         );
                     },
-                    child: const Text('复制包名/SHA1'),
                   ),
-                  TextButton(
-                    onPressed: () => NativeBridge.call(
+                  _smallTextButton(
+                    context,
+                    '申请指南',
+                    () => NativeBridge.call(
                       'openUrl',
                       'https://lbs.amap.com/api/android-sdk/guide/create-project/get-key/',
                     ),
-                    child: const Text('申请指南'),
                   ),
                   if (settings.hasKey)
-                    TextButton(
-                      onPressed: () async {
+                    _smallTextButton(
+                      context,
+                      '清除 Key',
+                      () async {
                         await settings.setKey('');
                         if (ctx.mounted) Navigator.pop(ctx);
                       },
-                      child: const Text(
-                        '清除 Key',
-                        style: TextStyle(color: Palette.error),
-                      ),
+                      color: Palette.error,
                     ),
-                  TextButton(
-                    onPressed: () async {
+                  _smallTextButton(
+                    context,
+                    settings.consent ? '撤回隐私同意' : '同意隐私说明',
+                    () async {
                       await settings.setConsent(!settings.consent);
                       if (ctx.mounted) Navigator.pop(ctx);
                     },
-                    child: Text(settings.consent ? '撤回隐私同意' : '同意隐私说明'),
                   ),
                 ],
               ),
@@ -540,3 +578,19 @@ Future<void> showAmapSettings(
   );
   WidgetsBinding.instance.addPostFrameCallback((_) => key.dispose());
 }
+
+
+CupertinoButton _smallTextButton(
+  BuildContext context,
+  String label,
+  VoidCallback onPressed, {
+  Color color = Palette.primary,
+}) => CupertinoButton(
+  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+  minimumSize: const Size(0, 28),
+  onPressed: onPressed,
+  child: Text(
+    label,
+    style: TextStyle(fontSize: 13, color: color),
+  ),
+);

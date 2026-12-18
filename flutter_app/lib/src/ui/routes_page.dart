@@ -1,12 +1,13 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../core/geo.dart';
-import '../core/models.dart';
 import '../core/gpx.dart';
+import '../core/models.dart';
 import '../platform/native_bridge.dart';
-import 'coordinate_dialog.dart';
 import '../state/app_state.dart';
 import 'amap_editor_page.dart';
+import 'coordinate_dialog.dart';
 import 'ios_dialog.dart';
 import 'theme.dart';
 
@@ -37,145 +38,202 @@ class _RoutesPageState extends State<RoutesPage> {
       favoritesOnly: _favoritesOnly,
       fixedOnly: _filter == 1 ? true : (_filter == 2 ? false : null),
     );
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 8, 0, 124),
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      children: [
-        const IosPageHeader(
-          title: '路线',
-          subtitle: '在地图上选点，保存为可重复使用的路线；单个点保存为定点位置。',
+    return CupertinoPageScaffold(
+      backgroundColor: Palette.bg,
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
         ),
-        const SizedBox(height: 6),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: row2(
-            PillButton(
-              label: '地图新建',
-              icon: Icons.map_outlined,
-              primary: true,
-              onTap: () => _newMap(context),
-            ),
-            PillButton(
-              label: '坐标新建',
-              icon: Icons.pin_drop_outlined,
-              onTap: () => _newByCoord(context),
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: row2(
-            PillButton(
-              label: '导入 GPX',
-              icon: Icons.file_open_outlined,
-              onTap: () => _importGpx(context),
-            ),
-            PillButton(
-              label: '默认环形',
-              icon: Icons.donut_large_outlined,
-              onTap: () => _useDefaultRing(context),
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        if (state.routes.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: TextField(
-              controller: _search,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                hintText: '搜索路线名称或备注',
-                prefixIcon: const Icon(
-                  Icons.search_rounded,
-                  color: Palette.secondaryLabel,
-                  size: 20,
-                ),
-                suffixIcon: _search.text.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 18,
-                          color: Palette.secondaryLabel,
-                        ),
-                        onPressed: () {
-                          _search.clear();
-                          setState(() {});
-                        },
-                      ),
-                isDense: true,
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: const Text('路线'),
+            border: null,
+            backgroundColor: Palette.bg.withValues(alpha: 0.92),
+            trailing: CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(40, 36),
+              onPressed: () => _newMap(context),
+              child: const Icon(
+                CupertinoIcons.add,
+                color: Palette.primary,
+                size: 24,
               ),
             ),
           ),
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(0, 0, 0, 140),
+            sliver: SliverList.list(
               children: [
-                Expanded(
-                  child: IosSegmentedControl<int>(
-                    values: const [0, 1, 2],
-                    labels: const ['全部', '定点', '路线'],
-                    selected: _filter,
-                    onChanged: (v) => setState(() => _filter = v),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, 3),
+                  child: Text(
+                    '在地图上选点，保存为可重复使用的路线；单个点保存为定点位置。',
+                    style: IosText.footnote,
                   ),
                 ),
-                const SizedBox(width: 8),
-                _FavoriteFilterButton(
-                  active: _favoritesOnly,
-                  onTap: () =>
-                      setState(() => _favoritesOnly = !_favoritesOnly),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: row2(
+                    CupertinoButton.tinted(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      borderRadius: BorderRadius.circular(13),
+                      onPressed: () => _newMap(context),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(CupertinoIcons.map, size: 18),
+                          SizedBox(width: 5),
+                          Text('地图新建', style: TextStyle(fontSize: 15)),
+                        ],
+                      ),
+                    ),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(13),
+                      onPressed: () => _newByCoord(context),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(CupertinoIcons.pin, size: 18),
+                          SizedBox(width: 5),
+                          Text('坐标新建', style: TextStyle(fontSize: 15)),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: row2(
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(13),
+                      onPressed: () => _importGpx(context),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(CupertinoIcons.doc, size: 18),
+                          SizedBox(width: 5),
+                          Text('导入 GPX', style: TextStyle(fontSize: 15)),
+                        ],
+                      ),
+                    ),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(13),
+                      onPressed: () => _useDefaultRing(context),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(CupertinoIcons.arrow_2_circlepath, size: 18),
+                          SizedBox(width: 5),
+                          Text('默认环形', style: TextStyle(fontSize: 15)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (state.routes.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: CupertinoSearchTextField(
+                      controller: _search,
+                      placeholder: '搜索路线名称或备注',
+                      onChanged: (_) => setState(() {}),
+                      onSuffixTap: () {
+                        _search.clear();
+                        setState(() {});
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: IosSegmentedControl<int>(
+                            values: const [0, 1, 2],
+                            labels: const ['全部', '定点', '路线'],
+                            selected: _filter,
+                            onChanged: (v) => setState(() => _filter = v),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        CupertinoButton(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(40, 40),
+                          borderRadius: BorderRadius.circular(11),
+                          color: _favoritesOnly
+                              ? Palette.orange
+                              : Colors.white,
+                          onPressed: () => setState(
+                            () => _favoritesOnly = !_favoritesOnly,
+                          ),
+                          child: Icon(
+                            _favoritesOnly
+                                ? CupertinoIcons.star_fill
+                                : CupertinoIcons.star,
+                            size: 20,
+                            color: _favoritesOnly
+                                ? Colors.white
+                                : Palette.secondaryLabel,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                if (state.routes.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 60),
+                    child: Column(
+                      children: [
+                        Icon(
+                          CupertinoIcons.map,
+                          size: 42,
+                          color: Palette.gray3,
+                        ),
+                        SizedBox(height: 10),
+                        Text('还没有路线', style: IosText.headline),
+                        SizedBox(height: 4),
+                        Text(
+                          '点「地图新建」或「坐标新建」创建第一条路线',
+                          style: IosText.footnote,
+                        ),
+                      ],
+                    ),
+                  )
+                else if (routes.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 50),
+                    child: Center(
+                      child: Text(
+                        '没有符合筛选条件的路线',
+                        style: IosText.footnote,
+                      ),
+                    ),
+                  )
+                else
+                  IosGroupedSection(
+                    children: [for (final r in routes) _routeTile(context, r)],
+                  ),
               ],
             ),
           ),
         ],
-        const SizedBox(height: 8),
-        if (state.routes.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 60),
-            child: Column(
-              children: [
-                Icon(
-                  Icons.alt_route_rounded,
-                  size: 42,
-                  color: Palette.gray3,
-                ),
-                const SizedBox(height: 10),
-                const Text('还没有路线', style: IosText.headline),
-                const SizedBox(height: 4),
-                const Text(
-                  '点「地图新建」或「坐标新建」创建第一条路线',
-                  style: IosText.footnote,
-                ),
-              ],
-            ),
-          )
-        else if (routes.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 50),
-            child: Center(
-              child: Text('没有符合筛选条件的路线', style: IosText.footnote),
-            ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                for (final r in routes) _routeCard(context, r),
-              ],
-            ),
-          ),
-      ],
+      ),
     );
   }
 
-  Widget _routeCard(BuildContext context, SavedRoute r) {
+  Widget _routeTile(BuildContext context, SavedRoute r) {
     final active = state.selectedId == r.id;
     final len = RouteGeometryHelper.length(
       r.points,
@@ -184,101 +242,102 @@ class _RoutesPageState extends State<RoutesPage> {
     final subtitle = r.isFixedPoint
         ? '定点 · ${Geo.mapToSystem(r.points.first)}'
         : '${r.points.length} 个点 · ${len.toStringAsFixed(0)} 米';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: GlassCard(
-        color: active ? const Color(0xFFE8F2FF) : null,
-        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-        child: Row(
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: active
-                    ? Palette.primary
-                    : Palette.primary.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                r.isFixedPoint
-                    ? Icons.place_rounded
-                    : Icons.route_rounded,
-                color: active ? Colors.white : Palette.primary,
-                size: 21,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          r.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: IosText.headline.copyWith(fontSize: 16),
-                        ),
-                      ),
-                      if (r.favorite)
-                        const Padding(
-                          padding: EdgeInsets.only(left: 4),
-                          child: Icon(
-                            Icons.star_rounded,
-                            color: Palette.orange,
-                            size: 16,
-                          ),
-                        ),
-                    ],
-                  ),
-                  Text(
-                    active ? '$subtitle · 当前' : subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: IosText.caption,
-                  ),
-                  if (r.note.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        r.note,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: IosText.caption.copyWith(
-                          color: Palette.secondaryLabel,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (!active)
-              TextButton(
-                onPressed: state.busy
-                    ? null
-                    : () {
-                        try {
-                          state.selectRoute(r);
-                        } catch (e) {
-                          _toast('$e');
-                        }
-                      },
-                child: const Text('选择'),
-              ),
-            IconButton(
-              tooltip: '更多',
-              icon: const Icon(
-                Icons.more_horiz_rounded,
-                color: Palette.secondaryLabel,
-              ),
-              onPressed: () => _menu(context, r),
-            ),
-          ],
+    final note = r.note.isEmpty ? null : r.note;
+    return CupertinoListTile(
+      leading: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: active ? Palette.primary : Palette.primary.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(
+          r.isFixedPoint ? CupertinoIcons.pin : CupertinoIcons.map,
+          color: active ? Colors.white : Palette.primary,
+          size: 19,
         ),
       ),
+      title: Row(
+        children: [
+          Flexible(
+            child: Text(
+              r.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: IosText.headline.copyWith(fontSize: 15.5),
+            ),
+          ),
+          if (r.favorite)
+            const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Icon(
+                CupertinoIcons.star_fill,
+                color: Palette.orange,
+                size: 14,
+              ),
+            ),
+        ],
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            active ? '$subtitle · 当前' : subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: IosText.caption,
+          ),
+          if (note != null)
+            Text(
+              note,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: IosText.caption.copyWith(color: Palette.secondaryLabel),
+            ),
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!active)
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 32),
+              onPressed: state.busy
+                  ? null
+                  : () {
+                      try {
+                        state.selectRoute(r);
+                      } catch (e) {
+                        _toast('$e');
+                      }
+                    },
+              child: const Text('选择', style: TextStyle(fontSize: 14)),
+            ),
+          Tooltip(
+            message: '更多',
+            child: CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(34, 34),
+              onPressed: () => _menu(context, r),
+              child: const Icon(
+                CupertinoIcons.ellipsis,
+                color: Palette.secondaryLabel,
+                size: 20,
+              ),
+            ),
+          ),
+        ],
+      ),
+      onTap: active
+          ? null
+          : () {
+              try {
+                state.selectRoute(r);
+              } catch (e) {
+                _toast('$e');
+              }
+            },
     );
   }
 
@@ -333,24 +392,12 @@ class _RoutesPageState extends State<RoutesPage> {
         break;
       case 'note':
         final c = TextEditingController(text: r.note);
-        final note = await showIosDialog<String>(
+        final note = await _textPrompt(
           context,
-          builder: (ctx) => StatefulBuilder(
-            builder: (ctx, setS) => IosDialog(
-              title: '编辑备注',
-              content: TextField(
-                controller: c,
-                maxLines: 3,
-                maxLength: 120,
-                decoration: const InputDecoration(hintText: '为这条路线添加备注'),
-              ),
-              actions: IosDialogButtons(
-                confirmLabel: '保存',
-                onCancel: () => Navigator.pop(ctx),
-                onConfirm: () => Navigator.pop(ctx, c.text.trim()),
-              ),
-            ),
-          ),
+          title: '编辑备注',
+          controller: c,
+          maxLines: 3,
+          confirmLabel: '保存',
         );
         WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
         if (note != null) {
@@ -393,26 +440,12 @@ class _RoutesPageState extends State<RoutesPage> {
         break;
       case 'rename':
         final c = TextEditingController(text: r.name);
-        final name = await showIosDialog<String>(
+        final name = await _textPrompt(
           context,
-          builder: (ctx) => StatefulBuilder(
-            builder: (ctx, setS) => IosDialog(
-              title: '重命名路线',
-              content: TextField(
-                controller: c,
-                autofocus: true,
-                decoration: const InputDecoration(hintText: '路线名称'),
-                onChanged: (_) => setS(() {}),
-              ),
-              actions: IosDialogButtons(
-                confirmLabel: '保存',
-                onCancel: () => Navigator.pop(ctx),
-                onConfirm: c.text.trim().isEmpty
-                    ? () {}
-                    : () => Navigator.pop(ctx, c.text.trim()),
-              ),
-            ),
-          ),
+          title: '重命名路线',
+          controller: c,
+          hint: '路线名称',
+          confirmLabel: '保存',
         );
         WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
         if (name != null && name.trim().isNotEmpty) {
@@ -440,7 +473,7 @@ class _RoutesPageState extends State<RoutesPage> {
         }
         break;
       case 'gpx':
-        final gpx = _gpx(r);
+        final gpx = GpxFiles.export(r.name, r.points);
         if (context.mounted) {
           await showIosDialog<void>(
             context,
@@ -468,6 +501,51 @@ class _RoutesPageState extends State<RoutesPage> {
         }
         break;
     }
+  }
+
+  Future<String?> _textPrompt(
+    BuildContext context, {
+    required String title,
+    required TextEditingController controller,
+    String? hint,
+    int maxLines = 1,
+    String confirmLabel = '保存',
+  }) {
+    return showCupertinoDialog<String>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CupertinoTextField(
+              controller: controller,
+              autofocus: true,
+              maxLines: maxLines,
+              maxLength: maxLines > 1 ? 120 : null,
+              placeholder: hint,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Palette.separator, width: 0.5),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
   }
 
   void _toast(String text) {
@@ -517,7 +595,6 @@ class _RoutesPageState extends State<RoutesPage> {
         _toast('$e');
       }
     }
-    return;
   }
 
   Future<void> _importGpx(BuildContext context) async {
@@ -534,7 +611,6 @@ class _RoutesPageState extends State<RoutesPage> {
     } catch (e) {
       if (context.mounted) _toast('导入失败：$e');
     }
-    return;
   }
 
   Future<void> _useDefaultRing(BuildContext context) async {
@@ -551,43 +627,6 @@ class _RoutesPageState extends State<RoutesPage> {
       _toast('$e');
     }
   }
-
-  String _gpx(SavedRoute r) {
-    return GpxFiles.export(r.name, r.points);
-  }
-}
-
-class _FavoriteFilterButton extends StatelessWidget {
-  final bool active;
-  final VoidCallback onTap;
-  const _FavoriteFilterButton({required this.active, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) => LiquidPressable(
-    onTap: onTap,
-    radius: 12,
-    pressedScale: 0.92,
-    splashes: false,
-    child: AnimatedContainer(
-      duration: IosDurations.quick,
-      curve: IosMotion.snappy,
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: active ? Palette.orange : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: active ? Palette.orange : Palette.separator,
-          width: 0.7,
-        ),
-      ),
-      child: Icon(
-        active ? Icons.star_rounded : Icons.star_border_rounded,
-        size: 21,
-        color: active ? Colors.white : Palette.secondaryLabel,
-      ),
-    ),
-  );
 }
 
 class RouteGeometryHelper {

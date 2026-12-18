@@ -2,8 +2,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'ios_motion.dart';
-import 'liquid_glass.dart';
 
 export 'ios_motion.dart';
 export 'liquid_glass.dart';
@@ -11,7 +9,6 @@ export 'ios_controls.dart';
 
 /// iOS 系统浅色语义色板（参照 Apple Human Interface Guidelines 系统色）。
 class Palette {
-  // 兼容旧命名
   static const primary = Color(0xFF007AFF); // systemBlue
   static const ink = Color(0xFF1C1C1E); // label
   static const muted = Color(0xFF7A7A80); // secondaryLabel（略提高对比度）
@@ -19,7 +16,6 @@ class Palette {
   static const error = Color(0xFFFF3B30); // systemRed
   static const ok = Color(0xFF34C759); // systemGreen
 
-  // iOS 扩充色
   static const surface = Color(0xFFFFFFFF);
   static const secondaryLabel = Color(0xFF8E8E93);
   static const tertiaryLabel = Color(0xFFAEAEB2);
@@ -128,68 +124,35 @@ class IosText {
   );
 }
 
-/// iOS 风格页面转场：右侧推入 + 轻微视差 + 系统级弹性曲线。
-class IosPageRoute<T> extends PageRouteBuilder<T> {
+/// 原生 Cupertino 页面转场路由（替代 MaterialPageRoute）。
+class IosPageRoute<T> extends CupertinoPageRoute<T> {
   IosPageRoute({
-    required WidgetBuilder builder,
+    required super.builder,
     super.settings,
-    bool fullscreenDialog = false,
-  }) : super(
-         transitionDuration: const Duration(milliseconds: 420),
-         reverseTransitionDuration: const Duration(milliseconds: 360),
-         pageBuilder: (ctx, animation, secondaryAnimation) => builder(ctx),
-         transitionsBuilder: (ctx, animation, secondaryAnimation, child) {
-           if (reduceMotionOf(ctx)) return child;
-           final primary = CurvedAnimation(
-             parent: animation,
-             curve: const SpringCurve(stiffness: 340, damping: 34),
-             reverseCurve: const SpringCurve(stiffness: 360, damping: 40),
-           );
-           final scale = Tween<double>(
-             begin: fullscreenDialog ? 0.92 : 1,
-             end: 1,
-           ).animate(primary);
-           final fade = Tween<double>(
-             begin: fullscreenDialog ? 0 : 0.6,
-             end: 1,
-           ).animate(primary);
-           final slide = Tween<Offset>(
-             begin: fullscreenDialog
-                 ? const Offset(0, 0.08)
-                 : const Offset(0.12, 0),
-             end: Offset.zero,
-           ).animate(primary);
-           final outgoing = Tween<double>(begin: 1, end: 0.94)
-               .animate(CurvedAnimation(
-                 parent: secondaryAnimation,
-                 curve: Curves.easeOutCubic,
-               ));
-           return FadeTransition(
-             opacity: fade,
-             child: SlideTransition(
-               position: slide,
-               child: ScaleTransition(
-                 scale: scale,
-                 child: AnimatedBuilder(
-                   animation: outgoing,
-                   builder: (context, _) => Transform.scale(
-                     scale: outgoing.value,
-                     alignment: Alignment.centerLeft,
-                     child: child,
-                   ),
-                 ),
-               ),
-             ),
-           );
-         },
-       );
+    super.fullscreenDialog,
+  });
 }
 
-/// 统一的 iOS 页面跳转入口（替代 MaterialPageRoute 以获得一致转场）。
 Future<T?> iosPush<T>(BuildContext context, WidgetBuilder builder) =>
     Navigator.of(context).push<T>(IosPageRoute<T>(builder: builder));
 
 ThemeData buildTheme() {
+  const cupertino = CupertinoThemeData(
+    primaryColor: Palette.primary,
+    primaryContrastingColor: Colors.white,
+    scaffoldBackgroundColor: Palette.bg,
+    barBackgroundColor: Color(0xCCF9F9F9),
+    brightness: Brightness.light,
+    textTheme: CupertinoTextThemeData(
+      primaryColor: Palette.primary,
+      textStyle: TextStyle(color: Palette.ink, fontSize: 17),
+      actionTextStyle: TextStyle(
+        color: Palette.primary,
+        fontSize: 17,
+        fontWeight: FontWeight.w400,
+      ),
+    ),
+  );
   final scheme = const ColorScheme.light(
     primary: Palette.primary,
     onPrimary: Colors.white,
@@ -203,9 +166,11 @@ ThemeData buildTheme() {
   );
   final base = ThemeData(
     useMaterial3: true,
+    brightness: Brightness.light,
     colorScheme: scheme,
     scaffoldBackgroundColor: Palette.bg,
     canvasColor: Palette.bg,
+    cupertinoOverrideTheme: cupertino,
     splashFactory: NoSplash.splashFactory,
     highlightColor: Colors.transparent,
     hoverColor: Colors.transparent,
@@ -279,28 +244,6 @@ ThemeData buildTheme() {
         borderSide: const BorderSide(color: Palette.error, width: 1.6),
       ),
     ),
-    sliderTheme: SliderThemeData(
-      trackHeight: 4,
-      activeTrackColor: Palette.primary,
-      inactiveTrackColor: Palette.gray5,
-      thumbColor: Colors.white,
-      overlayColor: Palette.primary.withValues(alpha: 0.12),
-      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 13, elevation: 3),
-      overlayShape: const RoundSliderOverlayShape(overlayRadius: 22),
-      trackShape: const RoundedRectSliderTrackShape(),
-      showValueIndicator: ShowValueIndicator.never,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-    ),
-    switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith(
-        (s) => Colors.white,
-      ),
-      trackColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? Palette.ok : Palette.gray4,
-      ),
-      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: const Color(0xE61C1C1E),
@@ -313,7 +256,7 @@ ThemeData buildTheme() {
       backgroundColor: const Color(0xFFF7F7FA),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       titleTextStyle: IosText.headline,
       contentTextStyle: IosText.bodySmall.copyWith(color: Palette.ink),
     ),
@@ -323,7 +266,7 @@ ThemeData buildTheme() {
       elevation: 0,
       showDragHandle: false,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -347,21 +290,13 @@ ThemeData buildTheme() {
       color: Colors.white,
       surfaceTintColor: Colors.transparent,
       elevation: 12,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       textStyle: IosText.bodySmall,
-    ),
-    cupertinoOverrideTheme: const CupertinoThemeData(
-      primaryColor: Palette.primary,
-      scaffoldBackgroundColor: Palette.bg,
-      barBackgroundColor: Color(0xCCF9F9F9),
-      textTheme: CupertinoTextThemeData(
-        textStyle: TextStyle(color: Palette.ink),
-      ),
     ),
   );
 }
 
-/// iOS 风格 Liquid Glass 卡片：真实模糊 + 高光描边 + 柔和投影。
+/// iOS 风格卡片：白底、圆角、细描边与轻投影（非玻璃区域使用原生分组卡片质感）。
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -374,34 +309,46 @@ class GlassCard extends StatelessWidget {
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
-    this.radius = 22,
+    this.radius = 16,
     this.color,
-    this.glass = true,
+    this.glass = false,
     this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final content = LiquidGlassSurface(
-      radius: radius,
-      tint: color,
-      blur: glass ? 22 : 0,
+    final content = Container(
       padding: padding,
+      decoration: BoxDecoration(
+        color: color ?? Palette.surface,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: Palette.separator, width: 0.5),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A000000),
+            blurRadius: 12,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
       child: child,
     );
     if (onTap == null) return content;
-    return LiquidPressable(
-      onTap: onTap,
-      radius: radius,
+    return CupertinoButton(
+      padding: EdgeInsets.zero,
+      minimumSize: Size.zero,
+      pressedOpacity: 0.75,
+      borderRadius: BorderRadius.circular(radius),
+      onPressed: onTap,
       child: content,
     );
   }
 }
 
-/// iOS 风格胶囊按钮。
+/// iOS 风格胶囊按钮（内部使用原生 CupertinoButton）。
 /// - `primary`: 系统蓝填充按钮
 /// - `danger`: 红色填充按钮
-/// - 默认：浅色玻璃/白色按钮
+/// - 默认：白色分组按钮
 class PillButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
@@ -432,6 +379,7 @@ class PillButton extends StatelessWidget {
         ? Palette.primary
         : (danger ? Palette.error : Colors.white);
     final fg = filled ? Colors.white : (danger ? Palette.error : Palette.ink);
+    final h = height ?? 50;
     final child = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -453,39 +401,23 @@ class PillButton extends StatelessWidget {
         ),
       ],
     );
-    final button = LiquidPressable(
-      onTap: onTap,
-      radius: 15,
-      splashes: filled,
-      child: AnimatedContainer(
-        duration: IosDurations.quick,
-        curve: IosMotion.standard,
-        height: height ?? 50,
+    final button = CupertinoButton(
+      padding: EdgeInsets.zero,
+      minimumSize: Size(0, h),
+      pressedOpacity: disabled ? 1 : 0.55,
+      borderRadius: BorderRadius.circular(14),
+      onPressed: onTap,
+      child: Container(
+        height: h,
         padding: padding ?? const EdgeInsets.symmetric(horizontal: 16),
         decoration: BoxDecoration(
           color: disabled
-              ? (filled ? bg.withValues(alpha: 0.35) : Colors.white.withValues(alpha: 0.55))
+              ? bg.withValues(alpha: filled ? 0.35 : 0.55)
               : bg,
-          borderRadius: BorderRadius.circular(15),
+          borderRadius: BorderRadius.circular(14),
           border: filled
               ? null
-              : Border.all(color: Colors.white.withValues(alpha: 0.9), width: 0.8),
-          boxShadow: disabled
-              ? null
-              : [
-                  if (filled)
-                    BoxShadow(
-                      color: bg.withValues(alpha: 0.28),
-                      blurRadius: 14,
-                      offset: const Offset(0, 6),
-                    )
-                  else
-                    const BoxShadow(
-                      color: Color(0x12000000),
-                      blurRadius: 10,
-                      offset: Offset(0, 3),
-                    ),
-                ],
+              : Border.all(color: Palette.separator, width: 0.5),
         ),
         child: Center(child: child),
       ),
@@ -495,7 +427,7 @@ class PillButton extends StatelessWidget {
   }
 }
 
-/// iOS 分组列表小节标题。
+/// iOS 分组列表小节标题（保留旧 API）。
 class SectionTitle extends StatelessWidget {
   final String text;
   final Widget? trailing;
@@ -503,7 +435,7 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(16, 20, 16, trailing == null ? 8 : 6),
+    padding: EdgeInsets.fromLTRB(20, 20, 20, trailing == null ? 7 : 5),
     child: Row(
       children: [
         Expanded(child: Text(text, style: IosText.sectionHeader)),

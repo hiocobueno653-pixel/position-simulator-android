@@ -7,6 +7,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.location.provider.ProviderProperties
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -63,6 +64,12 @@ class MockLocationEngine(private val ctx: Context) {
     private var bgReversing: Boolean = false
     private var bgLaps: Int = 0
     private var bgAdvancedMeters: Double = 0.0
+    private var needsLockIn: Boolean = false
+    private var lockInStage: Int = 0
+    private var lastPublishedNanos: Long = 0L
+    private var lastPublishedTimeMs: Long = 0L
+    private var lastTargetLat: Double = Double.NaN
+    private var lastTargetLng: Double = Double.NaN
 
     private val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -149,6 +156,10 @@ class MockLocationEngine(private val ctx: Context) {
             return false
         }
         active = true
+        needsLockIn = true
+        lockInStage = 0
+        lastTargetLat = Double.NaN
+        lastTargetLng = Double.NaN
         lastError = null
         return true
     }
@@ -224,9 +235,17 @@ class MockLocationEngine(private val ctx: Context) {
         lat: Double, lng: Double, altitude: Double, accuracy: Double,
         speed: Double, bearing: Double, accuracyVertical: Double,
         traveled: Double? = null, reversing: Boolean? = null, laps: Int? = null,
+        prime: Boolean = false,
     ): Boolean {
         if (!active) return false
-        sample = Sample(lat, lng, altitude, accuracy, speed, bearing, accuracyVertical)
+        val jumped = !lastTargetLat.isFinite() ||
+            !lastTargetLng.isFinite() ||
+            haversineMeters(lastTargetLat, lastTargetLng, lat, lng) > 15.0
+        val shouldPrime = (prime || needsLockIn || jumped) && speed <= 0.001
+        val currentSample = Sample(lat, lng, altitude, accuracy, speed, bearing, accuracyVertical)
+        sample = currentSample
+        lastTargetLat = lat
+        lastTargetLng = lng
         val nowMono = SystemClock.elapsedRealtime()
         lastSampleAt = nowMono
         bgLastMaintainAt = nowMono
@@ -234,6 +253,18 @@ class MockLocationEngine(private val ctx: Context) {
         if (reversing != null) bgReversing = reversing
         if (laps != null && laps >= 0) bgLaps = laps
         bgAdvancedMeters = 0.0
+        if (shouldPrime) {
+            needsLockIn = false
+            lockInStage = 4
+            return publishStartPointLockInBurst(currentSample)
+        }
+        if (speed <= 0.001 && lockInStage > 0) {
+            return publishLockInStep(currentSample)
+        }
+        if (speed > 0.001) {
+            needsLockIn = false
+            lockInStage = 0
+        }
         return publish(lat, lng, altitude, accuracy, speed, bearing, accuracyVertical)
     }
 
@@ -244,7 +275,11 @@ class MockLocationEngine(private val ctx: Context) {
         val age = (nowMono - lastSampleAt).coerceAtLeast(0L)
         if (age <= 750L || s.speed <= 0.001) {
             bgLastMaintainAt = nowMono
-            publish(s.lat, s.lng, s.altitude, s.accuracy, s.speed, s.bearing, s.vertical)
+            if (s.speed <= 0.001 && lockInStage > 0) {
+                publishLockInStep(s)
+            } else {
+                publish(s.lat, s.lng, s.altitude, s.accuracy, s.speed, s.bearing, s.vertical)
+            }
             return
         }
 
@@ -373,9 +408,53 @@ class MockLocationEngine(private val ctx: Context) {
         return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
     }
 
+    private fun offsetLatLng(lat: Double, lng: Double, northMeters: Double, eastMeters: Double): DoubleArray {
+        val nextLat = (lat + northMeters / 111_111.0).coerceIn(-90.0, 90.0)
+        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(1e-6)
+        val nextLng = (((lng + eastMeters / (111_111.0 * cosLat) + 180.0) % 360.0 + 360.0) % 360.0) - 180.0
+        return doubleArrayOf(nextLat, nextLng)
+    }
+
+    /**
+     * 模拟起点强锁定收敛脉冲：
+     * Android FusedLocationProvider 及第三方定位 SDK 常会过滤首次零位移、零速度的静止模拟点，
+     * 直到坐标发生位移后才刷新定位。这里在开启模拟起点时自动注入一组亚米级收敛序列，
+     * 使系统与第三方应用无需手动拖动摇杆即可立即切换到精确起点。
+     */
+    private fun publishStartPointLockInBurst(s: Sample): Boolean {
+        val lockAccuracy = min(s.accuracy, 1.5)
+        val p1 = offsetLatLng(s.lat, s.lng, 1.6, 0.0)
+        val p2 = offsetLatLng(s.lat, s.lng, 0.6, 0.0)
+        publish(p1[0], p1[1], s.altitude, lockAccuracy, 0.8, 180.0, s.vertical, timeAdvanceMs = 10L)
+        publish(p2[0], p2[1], s.altitude, lockAccuracy, 0.35, 180.0, s.vertical, timeAdvanceMs = 10L)
+        return publish(s.lat, s.lng, s.altitude, lockAccuracy, 0.0, 0.0, s.vertical, timeAdvanceMs = 10L)
+    }
+
+    private fun publishLockInStep(s: Sample): Boolean {
+        val stage = lockInStage
+        lockInStage = (stage - 1).coerceAtLeast(0)
+        val lockAccuracy = min(s.accuracy, 1.5)
+        return when (stage) {
+            4 -> {
+                val p = offsetLatLng(s.lat, s.lng, 0.45, 0.2)
+                publish(p[0], p[1], s.altitude, lockAccuracy, 0.25, 204.0, s.vertical)
+            }
+            3 -> {
+                val p = offsetLatLng(s.lat, s.lng, 0.20, 0.08)
+                publish(p[0], p[1], s.altitude, lockAccuracy, 0.12, 202.0, s.vertical)
+            }
+            2 -> {
+                val p = offsetLatLng(s.lat, s.lng, 0.06, 0.0)
+                publish(p[0], p[1], s.altitude, lockAccuracy, 0.04, 180.0, s.vertical)
+            }
+            else -> publish(s.lat, s.lng, s.altitude, s.accuracy, 0.0, 0.0, s.vertical)
+        }
+    }
+
     private fun publish(
         lat: Double, lng: Double, altitude: Double, accuracy: Double,
         speed: Double, bearing: Double, accuracyVertical: Double,
+        timeAdvanceMs: Long = 1L,
     ): Boolean {
         if (!active) return false
         val enabled = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else lm.isProviderEnabled("gps")
@@ -389,6 +468,13 @@ class MockLocationEngine(private val ctx: Context) {
             stop()
             return false
         }
+        val nowMs = max(System.currentTimeMillis(), lastPublishedTimeMs + timeAdvanceMs)
+        val nowNanos = max(
+            SystemClock.elapsedRealtimeNanos(),
+            lastPublishedNanos + timeAdvanceMs * 1_000_000L,
+        )
+        lastPublishedTimeMs = nowMs
+        lastPublishedNanos = nowNanos
         var delivered = 0
         for (p in installed.toList()) {
             try {
@@ -399,11 +485,12 @@ class MockLocationEngine(private val ctx: Context) {
                 l.accuracy = accuracy.toFloat()
                 l.speed = speed.coerceAtLeast(0.0).toFloat()
                 l.bearing = ((bearing % 360 + 360) % 360).toFloat()
-                l.time = System.currentTimeMillis()
-                l.elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+                l.time = nowMs
+                l.elapsedRealtimeNanos = nowNanos
                 l.verticalAccuracyMeters = accuracyVertical.coerceAtLeast(1.0).toFloat()
                 l.speedAccuracyMetersPerSecond = 0.1f
                 l.bearingAccuracyDegrees = 1f
+                l.extras = Bundle().apply { putInt("satellites", 12) }
                 if (Build.VERSION.SDK_INT >= 31) l.isMock = true
                 lm.setTestProviderLocation(p, l)
                 delivered++
@@ -439,6 +526,10 @@ class MockLocationEngine(private val ctx: Context) {
         sample = null
         routeTrack = null
         bgAdvancedMeters = 0.0
+        needsLockIn = false
+        lockInStage = 0
+        lastTargetLat = Double.NaN
+        lastTargetLng = Double.NaN
         for (p in installed.toList()) {
             runCatching { lm.setTestProviderEnabled(p, false) }
             runCatching { lm.removeTestProvider(p); installed.remove(p) }

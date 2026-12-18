@@ -2,9 +2,9 @@
 
 [![Flutter APK](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml/badge.svg)](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml)
 
-Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。Apple Liquid Glass 风格浅色界面，高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
+Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站采用 Flutter 原生 Cupertino 组件与真正的液态玻璃底部导航（`fluid_glass` 着色器折射／放大），高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
 
-**[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [5.1.2 修复和验证](docs/FIX_5.1.2.md)
+**[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [iOS 原生 UI 与流体玻璃重构](docs/UI_REFACTOR.md)
 
 ## 功能
 
@@ -17,6 +17,7 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。Apple Liqu
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
 - 选点自动查询地面海拔，路线中插值；可手动覆盖。查询失败会明确提示，保留手动值。
 - 路线库（收藏、搜索、备注、复制、翻转）、GPX 文件导入／导出（含海拔）、本地运行记录与 CSV 导出。
+- 原生 Cupertino 风格界面：系统大标题、分组列表、原生开关／滑块／分段控件／操作表／弹窗；底部导航为可拖动、可折射页面内容的液态玻璃胶囊。
 
 步频、计步和传感器预览仅供本应用统计，不修改其他应用的传感器数据。
 

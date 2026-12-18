@@ -275,6 +275,7 @@ class MainActivity : FlutterActivity() {
                         traveled = (a["traveled"] as? Number)?.toDouble(),
                         reversing = a["reversing"] as? Boolean,
                         laps = (a["laps"] as? Number)?.toInt(),
+                        prime = a["prime"] == true,
                     )
                     result.success(
                         mapOf(

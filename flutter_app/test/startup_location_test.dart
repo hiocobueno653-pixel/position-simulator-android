@@ -12,11 +12,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.positionsimulator/native');
   final calls = <String>[];
+  final pushArgs = <Map<String, dynamic>>[];
   bool active = false;
   Map<String, dynamic> bgProgress = const {'advanced': 0.0};
   Completer<dynamic>? realFix;
   setUp(() {
     calls.clear();
+    pushArgs.clear();
     active = false;
     bgProgress = const {'advanced': 0.0};
     realFix = null;
@@ -46,8 +48,13 @@ void main() {
                     }
                   : realFix!.future;
             case 'mockStart':
+              active = true;
+              return {'ok': true};
             case 'mockPush':
               active = true;
+              if (call.arguments is Map) {
+                pushArgs.add(Map<String, dynamic>.from(call.arguments as Map));
+              }
               return {'ok': true};
             case 'mockStop':
               active = false;
@@ -153,6 +160,51 @@ void main() {
       await settle();
       expect(s.engine.traveled, greaterThanOrEqualTo(85.0));
 
+      await s.stopSimulation();
+      s.dispose();
+    },
+  );
+  test(
+    'startPointSimulation immediately primes exact start point and cancels late real fix',
+    () async {
+      realFix = Completer<dynamic>();
+      final s = AppState();
+      await s.init();
+      await settle();
+      final startWgs = const Coord(31.2300, 121.4730);
+      final startMap = Geo.wgsToGcj(startWgs);
+      s.engine.replaceRoute([
+        startMap,
+        Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+      ]);
+      // 模拟刚启动时仍处于真实定位展示态，且真实定位请求尚未返回
+      s.previewSelectedRoute = false;
+      calls.clear();
+      pushArgs.clear();
+
+      final ok = await s.startPointSimulation();
+      // 模拟真实定位回调在点击模拟起点后迟到返回
+      realFix!.complete({'lat': 39.9042, 'lng': 116.4074, 'accuracy': 3});
+      await settle();
+
+      expect(ok, isTrue);
+      expect(s.running, isTrue);
+      expect(s.showingTarget, isTrue);
+      expect(s.waitingRouteStart, isTrue);
+      expect(s.realLocation, isNull);
+      expect(calls, contains('cancelRealLocation'));
+      expect(pushArgs, isNotEmpty);
+      expect(pushArgs.first['prime'], isTrue);
+      expect(
+        Geo.distance(
+          startWgs,
+          Coord(
+            (pushArgs.first['lat'] as num).toDouble(),
+            (pushArgs.first['lng'] as num).toDouble(),
+          ),
+        ),
+        lessThan(0.5),
+      );
       await s.stopSimulation();
       s.dispose();
     },

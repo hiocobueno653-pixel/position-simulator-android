@@ -1,3 +1,5 @@
+import 'package:fluid_glass/fluid_glass.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
@@ -16,9 +18,9 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int index = 0;
+  final LayerBackdrop _backdrop = LayerBackdrop(preferPictureReplay: true);
 
   @override
   void initState() {
@@ -29,6 +31,7 @@ class _AppShellState extends State<AppShell>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _backdrop.dispose();
     super.dispose();
   }
 
@@ -40,6 +43,7 @@ class _AppShellState extends State<AppShell>
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
+    final padding = MediaQuery.paddingOf(context);
     return AnimatedBuilder(
       animation: s,
       builder: (context, _) {
@@ -53,53 +57,61 @@ class _AppShellState extends State<AppShell>
           reduceTransparency: s.reduceTransparency,
           hapticFeedback: s.hapticFeedback,
           child: Scaffold(
-          backgroundColor: Palette.bg,
-          extendBody: true,
-          body: SafeArea(
-            bottom: false,
-            child: Stack(
+            backgroundColor: Palette.bg,
+            body: Stack(
+              clipBehavior: Clip.none,
               children: [
-                IndexedStack(index: index, children: pages),
+                // 被液态玻璃折射的页面内容：必须位于 BackdropLayer 内。
+                Positioned.fill(
+                  child: BackdropLayer(
+                    backdrop: _backdrop,
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: true,
+                      child: IndexedStack(index: index, children: pages),
+                    ),
+                  ),
+                ),
                 if (s.overlayVisible) InAppFloatingControls(state: s),
+                // 真正的液态玻璃悬浮标签栏（着色器折射 + 可拖动选中胶囊）。
+                Positioned(
+                  left: 18,
+                  right: 18,
+                  bottom: 10 + padding.bottom,
+                  child: LiquidTabBar(
+                    backdrop: _backdrop,
+                    index: index,
+                    onChanged: (i) {
+                      if (i == index) return;
+                      setState(() => index = i);
+                    },
+                    items: const [
+                      LiquidTabItem(
+                        icon: CupertinoIcons.house,
+                        activeIcon: CupertinoIcons.house_fill,
+                        label: '首页',
+                      ),
+                      LiquidTabItem(
+                        icon: CupertinoIcons.map,
+                        activeIcon: CupertinoIcons.map_fill,
+                        label: '路线',
+                      ),
+                      LiquidTabItem(
+                        icon: CupertinoIcons.clock,
+                        activeIcon: CupertinoIcons.clock_fill,
+                        label: '记录',
+                      ),
+                      LiquidTabItem(
+                        icon: CupertinoIcons.gear,
+                        activeIcon: CupertinoIcons.gear_solid,
+                        label: '设置',
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
-          bottomNavigationBar: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
-              child: LiquidTabBar(
-                index: index,
-                onChanged: (i) {
-                  if (i == index) return;
-                  setState(() => index = i);
-                },
-                items: const [
-                  LiquidTabItem(
-                    icon: Icons.house_outlined,
-                    activeIcon: Icons.house_rounded,
-                    label: '首页',
-                  ),
-                  LiquidTabItem(
-                    icon: Icons.alt_route_outlined,
-                    activeIcon: Icons.alt_route_rounded,
-                    label: '路线',
-                  ),
-                  LiquidTabItem(
-                    icon: Icons.schedule_outlined,
-                    activeIcon: Icons.schedule_rounded,
-                    label: '记录',
-                  ),
-                  LiquidTabItem(
-                    icon: Icons.settings_outlined,
-                    activeIcon: Icons.settings_rounded,
-                    label: '设置',
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
         );
       },
     );

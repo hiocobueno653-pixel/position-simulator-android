@@ -1,12 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
 import 'theme.dart';
 
-/// 应用内悬浮控制气泡（iOS Liquid Glass 风格，与 Android 后台系统悬浮窗一一对应）。
-/// 点按仅通过本地状态控制起点/路线/暂停/停止，绝不跳转页面。
+/// 应用内悬浮控制气泡（与 Android 后台系统悬浮窗共用状态）。
+/// 点按只在本机控制起点/路线/暂停/停止，不会跳转页面。
 class InAppFloatingControls extends StatefulWidget {
   final AppState state;
   const InAppFloatingControls({super.key, required this.state});
@@ -16,8 +17,8 @@ class InAppFloatingControls extends StatefulWidget {
 }
 
 class _InAppFloatingControlsState extends State<InAppFloatingControls> {
-  static const _bubble = 56.0;
-  static const _expandedWidth = 200.0;
+  static const _bubble = 52.0;
+  static const _expandedWidth = 196.0;
   double? _left;
   double _top = 180;
   bool _expanded = false;
@@ -51,18 +52,15 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
       final state = widget.state;
       final e = state.engine;
       final primaryIcon = state.waitingRouteStart
-          ? Icons.route_rounded
-          : e.running && !e.fixedMode
-          ? (e.userPaused ? Icons.play_arrow_rounded : Icons.pause_rounded)
+          ? CupertinoIcons.map
           : e.running
-          ? (e.userPaused ? Icons.play_arrow_rounded : Icons.pause_rounded)
-          : Icons.my_location_rounded;
+          ? (e.userPaused ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill)
+          : CupertinoIcons.location_fill;
       final primaryTip = state.waitingRouteStart
           ? '开始路线'
           : e.running
           ? (e.userPaused ? '继续模拟' : '暂停模拟')
           : '模拟起点';
-
       return Stack(
         clipBehavior: Clip.none,
         children: [
@@ -93,9 +91,9 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
               }),
               onPanEnd: (_) => _snapAndHide(constraints),
               child: LiquidGlassSurface(
-                radius: 30,
-                blur: 22,
-                padding: const EdgeInsets.all(4),
+                radius: 26,
+                blur: 8,
+                padding: const EdgeInsets.all(3),
                 child: Row(
                   children: [
                     _pinButton(constraints),
@@ -110,7 +108,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
                       ),
                       if (e.running)
                         _actionButton(
-                          Icons.stop_rounded,
+                          CupertinoIcons.stop_fill,
                           '停止模拟',
                           () {
                             iosHaptic(context);
@@ -120,7 +118,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
                           color: Palette.error,
                         ),
                       _actionButton(
-                        Icons.close_rounded,
+                        CupertinoIcons.xmark,
                         '关闭悬浮窗',
                         () {
                           iosHaptic(context);
@@ -139,27 +137,26 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
     },
   );
 
-  Widget _pinButton(BoxConstraints constraints) => Material(
+  Widget _pinButton(BoxConstraints constraints) => CupertinoButton(
+    padding: EdgeInsets.zero,
+    minimumSize: const Size(44, 44),
+    borderRadius: BorderRadius.circular(22),
     color: widget.state.engine.running ? Palette.ok : Palette.primary,
-    shape: const CircleBorder(),
-    child: InkWell(
-      customBorder: const CircleBorder(),
-      onTap: () {
-        iosHaptic(context);
-        _hideTimer?.cancel();
-        setState(() {
-          _tucked = false;
-          _expanded = !_expanded;
-          final width = _expanded ? _expandedWidth : _bubble;
-          _left = _nearLeft ? 8 : constraints.maxWidth - width - 8;
-        });
-        if (_expanded) _scheduleHide();
-      },
-      child: const SizedBox(
-        width: 44,
-        height: 44,
-        child: Icon(Icons.place_rounded, color: Colors.white, size: 23),
-      ),
+    onPressed: () {
+      iosHaptic(context);
+      _hideTimer?.cancel();
+      setState(() {
+        _tucked = false;
+        _expanded = !_expanded;
+        final width = _expanded ? _expandedWidth : _bubble;
+        _left = _nearLeft ? 8 : constraints.maxWidth - width - 8;
+      });
+      if (_expanded) _scheduleHide();
+    },
+    child: Icon(
+      CupertinoIcons.location_fill,
+      color: Colors.white,
+      size: 22,
     ),
   );
 
@@ -171,10 +168,11 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
   }) => Expanded(
     child: Tooltip(
       message: tooltip,
-      child: IconButton(
-        visualDensity: VisualDensity.compact,
+      child: CupertinoButton(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(34, 44),
         onPressed: onTap,
-        icon: Icon(icon, size: 21, color: color),
+        child: Icon(icon, size: 19, color: color),
       ),
     ),
   );

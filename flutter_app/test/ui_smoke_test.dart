@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,7 +80,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Home tab renders Liquid Glass Hero, two-stage start & no checkpoint toggle
-      expect(find.text('位置模拟'), findsOneWidget);
+      expect(find.text('位置模拟'), findsWidgets);
       expect(find.text('模拟起点'), findsOneWidget);
       expect(find.text('打卡点停顿'), findsNothing);
       expect(find.byType(LiquidTabBar), findsOneWidget);
@@ -100,7 +101,7 @@ void main() {
       expect(state.running, isFalse);
 
       // Switch to Routes tab
-      await tester.tap(find.text('路线'));
+      await tester.tap(find.text('路线').first);
       await tester.pumpAndSettle();
       expect(find.text('测试路线'), findsOneWidget);
       expect(find.text('公园晨跑'), findsOneWidget);
@@ -113,13 +114,13 @@ void main() {
       await tester.pumpAndSettle();
 
       // Switch to History tab (long reason tag must wrap without overflow)
-      await tester.tap(find.text('记录'));
+      await tester.tap(find.text('记录').first);
       await tester.pumpAndSettle();
       expect(find.text('总里程 · 公里'), findsOneWidget);
       expect(find.text('已完成往返设定趟数 · 正常结束'), findsOneWidget);
 
       // Switch to Settings tab: no NFC tool, reduceTransparency & hapticFeedback present
-      await tester.tap(find.text('设置'));
+      await tester.tap(find.text('设置').first);
       await tester.pumpAndSettle();
       expect(find.text('NFC 工具'), findsNothing);
       expect(find.text('减少透明效果'), findsOneWidget);
@@ -254,7 +255,7 @@ void main() {
       expect(find.text('复制包名/SHA1'), findsOneWidget);
 
       // Invalid key is rejected
-      await tester.enterText(find.byType(TextField), 'bad-key');
+      await tester.enterText(find.byType(CupertinoTextField), 'bad-key');
       await tester.tap(find.text('保存 Key'));
       await tester.pumpAndSettle();
       expect(find.text('请输入有效的 32 位高德 Android SDK Key'), findsOneWidget);
@@ -262,7 +263,7 @@ void main() {
 
       // Valid 32-hex user key is saved
       const validKey = '0123456789abcdef0123456789abcdef';
-      await tester.enterText(find.byType(TextField), validKey);
+      await tester.enterText(find.byType(CupertinoTextField), validKey);
       await tester.tap(find.text('保存 Key'));
       await tester.pumpAndSettle();
       expect(savedKey, validKey);
