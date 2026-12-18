@@ -9,14 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.tinghai.campusrun/native');
+  const channel = MethodChannel('com.positionsimulator/native');
   final calls = <String>[];
-  bool active = false, overlayStart = false;
+  bool active = false;
   Completer<dynamic>? realFix;
   setUp(() {
     calls.clear();
     active = false;
-    overlayStart = false;
     realFix = null;
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -30,10 +29,6 @@ void main() {
                 'mockAllowed': true,
                 'mockActive': active,
               };
-            case 'takeOverlayStart':
-              final pending = overlayStart;
-              overlayStart = false;
-              return pending;
             case 'getRealLocation':
               return realFix == null
                   ? {
@@ -110,21 +105,24 @@ void main() {
       s.dispose();
     },
   );
-  test('floating start consumes its launch request only once', () async {
-    final s = AppState(autoLocate: false);
-    await s.init();
-    await settle();
-    s.selectRoute(s.saveRoute('floating', [const Coord(31.23, 121.47)]));
-    calls.clear();
-    overlayStart = true;
-    NativeBridge.onEvent?.call('onResume', null);
-    await settle();
-    expect(s.running, isTrue);
-    expect(calls.where((c) => c == 'mockStart').length, 1);
-    NativeBridge.onEvent?.call('onResume', null);
-    await settle();
-    expect(calls.where((c) => c == 'mockStart').length, 1);
-    await s.stopSimulation();
-    s.dispose();
-  });
+  test(
+    'floating start runs through the in-app event without a launch intent',
+    () async {
+      final s = AppState(autoLocate: false);
+      await s.init();
+      await settle();
+      s.selectRoute(s.saveRoute('floating', [const Coord(31.23, 121.47)]));
+      calls.clear();
+      NativeBridge.onEvent?.call('startSimulation', null);
+      await settle();
+      expect(s.running, isTrue);
+      expect(calls.where((c) => c == 'mockStart').length, 1);
+      NativeBridge.onEvent?.call('onResume', null);
+      await settle();
+      expect(calls.where((c) => c == 'mockStart').length, 1);
+      expect(calls, isNot(contains('takeOverlayStart')));
+      await s.stopSimulation();
+      s.dispose();
+    },
+  );
 }

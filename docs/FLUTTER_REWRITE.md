@@ -1,4 +1,6 @@
-# 位置模拟 5.0 · Flutter 重写版
+# 位置模拟 5.0 · Flutter 重写版（历史实现）
+
+> 本文记录 5.0 的实现，NFC 相关页面和代码已在 5.1.4 中删除。
 
 > 最终发布：GitHub Release `v5.0.2`（APK versionName 5.0.1/50001，`position-simulator-flutter-release.apk`）。
 
@@ -48,7 +50,7 @@ TestProvider 定位、前台保活、NFC ReaderMode/HCE。
 
 ```
 flutter_app/
-  pubspec.yaml                       Flutter 项目，version 5.0.1+50001，package com.tinghai.campusrun
+  pubspec.yaml                       Flutter 项目，version 5.0.1+50001，package com.positionsimulator
   lib/main.dart
   lib/src/core/                     纯 Dart：可独立单测，无 Flutter/Android 依赖
     geo.dart                        Haversine、WGS-84/GCJ-02/BD-09 互转
@@ -58,7 +60,7 @@ flutter_app/
     type4_tag.dart                  Type-4 NDEF Tag APDU 状态机 + Type4Reader
     motion_sim.dart                 传感器/计步预览
   lib/src/state/app_state.dart      AppState(ChangeNotifier) + shared_preferences 持久化
-  lib/src/platform/native_bridge.dart  MethodChannel com.tinghai.campusrun/native
+  lib/src/platform/native_bridge.dart  MethodChannel com.positionsimulator/native
   lib/src/ui/                       Flutter UI 全套页面
     app_shell.dart                  4 Tab 玻璃底栏（首页 / 路线 / 记录 / 设置）
     home_page.dart                  状态、指标、权限、速度/步频/圈数/参数、开始/暂停/停止

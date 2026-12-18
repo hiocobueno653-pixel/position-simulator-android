@@ -42,7 +42,6 @@ class CampusRunEngine {
   int get loopCount => _loopCount;
   set loopCount(int v) => _loopCount = v.clamp(0, 9999);
 
-  bool hideNfc = false;
   bool fusionEnabled = true;
   bool fixedMode = false;
   bool terrainAltitude = true;
@@ -488,7 +487,6 @@ class CampusRunEngine {
     speed = c.speed;
     cadence = c.cadence;
     loopCount = c.loopCount;
-    hideNfc = c.hideNfc;
     fusionEnabled = c.fusionEnabled;
     fixedMode = c.fixedMode;
     _closedRoute = c.closedRoute;
@@ -502,7 +500,6 @@ class CampusRunEngine {
     speed: _speed,
     cadence: _cadence,
     loopCount: _loopCount,
-    hideNfc: hideNfc,
     fusionEnabled: fusionEnabled,
     fixedMode: fixedMode,
     closedRoute: _closedRoute,

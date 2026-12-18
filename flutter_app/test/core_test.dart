@@ -1,12 +1,8 @@
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:position_simulator/src/core/engine.dart';
 import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/models.dart';
-import 'package:position_simulator/src/core/ndef_codec.dart';
 import 'package:position_simulator/src/core/route_geometry.dart';
-import 'package:position_simulator/src/core/type4_tag.dart';
 
 void main() {
   test('Haversine one degree latitude', () {
@@ -73,22 +69,5 @@ void main() {
     }
     expect(e.running, isFalse);
     expect(e.lastStopReason, '已跑满设定圈数');
-  });
-
-  test('NDEF text record structure', () {
-    final b = NdefCodec.text('CAMPUS-RUN');
-    expect(b[0], 0xD1);
-    expect(b[3], 0x54);
-    expect(NdefCodec.decode(b).first.value, 'CAMPUS-RUN');
-  });
-
-  test('Type 4 tag APDU round trip', () {
-    final msg = NdefCodec.text('position simulator 位置模拟');
-    final tag = Type4Tag(() => msg);
-    final back = Type4Reader.read(
-      (command) => tag.process(Uint8List.fromList(command)),
-    );
-    expect(back, msg);
-    expect(tag.completedReads, 1);
   });
 }

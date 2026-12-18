@@ -18,7 +18,7 @@
 
 ## Key 与构建
 
-高德 Android SDK Key 绑定包名和 APK 签名，[官方申请指引](https://lbs.amap.com/api/android-sdk/guide/create-project/get-key/)。选择“Android 平台 SDK”，包名填写 `com.tinghai.campusrun`。
+高德 Android SDK Key 绑定包名和 APK 签名，[官方申请指引](https://lbs.amap.com/api/android-sdk/guide/create-project/get-key/)。选择“Android 平台 SDK”，包名填写 `com.positionsimulator`。
 
 当前正式包证书 SHA1：
 

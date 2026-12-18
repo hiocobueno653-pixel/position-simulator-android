@@ -8,7 +8,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/engine.dart';
 import '../core/models.dart';
 import '../core/motion_sim.dart';
-import '../core/ndef_codec.dart';
 import '../core/route_geometry.dart';
 import '../platform/native_bridge.dart';
 import '../platform/amap.dart';
@@ -19,7 +18,7 @@ import '../platform/elevation.dart';
 class AppState extends ChangeNotifier {
   AppState({this.autoLocate = true});
   final bool autoLocate;
-  bool _disposed = false, _resuming = false, _overlayStartRequested = false;
+  bool _disposed = false, _resuming = false;
   int _realEpoch = 0;
   Coord? realLocation;
   double? realAccuracy;
@@ -35,7 +34,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.1.2';
+  String appVersion = '5.1.4';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -59,16 +58,6 @@ class AppState extends ChangeNotifier {
   static const _kRecords = 'position_simulator.records.v1';
   static const _kConfig = 'position_simulator.config.v1';
   static const _kRoute = 'position_simulator.route.v1';
-  static const _kNfcText = 'position_simulator.nfc.text';
-  static const _kNfcUri = 'position_simulator.nfc.uriMode';
-  static const _kNfcEnabled = 'position_simulator.nfc.enabled';
-
-  String nfcText = '位置模拟 NFC';
-  bool nfcUriMode = false;
-  bool nfcEnabled = false;
-  String nfcReadResult = '';
-  String nfcWriteResult = '';
-
   void touch() => notifyListeners();
 
   bool get running => engine.running;
@@ -77,9 +66,6 @@ class AppState extends ChangeNotifier {
   bool get fineLocation => native['fineLocation'] == true;
   bool get overlayAllowed => native['overlayAllowed'] == true;
   bool get overlayVisible => native['overlayVisible'] == true;
-  bool get hasNfc => native['hasNfc'] == true;
-  bool get nfcOn => native['nfcEnabled'] == true;
-  bool get hceSupported => native['hceSupported'] == true;
   String get lastReadback => '${native['lastReadback'] ?? ''}';
   int get lastDelivered => (native['lastDelivered'] as num?)?.toInt() ?? 0;
 
@@ -110,27 +96,6 @@ class AppState extends ChangeNotifier {
         if (initialized) unawaited(_resumeNative());
       }
       if (method == 'overlayChanged') unawaited(refreshStatus());
-      if (method == 'nfcTag' && args is Map) {
-        try {
-          final list = (args['bytes'] as List).cast<int>();
-          final bytes = Uint8List.fromList(list);
-          final entries = NdefCodec.decode(bytes);
-          nfcReadResult =
-              'UID：${args['uid'] ?? ''}\n技术：${args['tech'] ?? ''}\nNDEF：${bytes.length} 字节\n\n'
-              '${entries.map((e) => '${e.kind}\n${e.value}').join('\n\n')}';
-        } catch (e) {
-          nfcReadResult = '已读到标签，但 NDEF 解码失败：$e';
-        }
-        notifyListeners();
-      }
-      if (method == 'nfcError') {
-        nfcReadResult = '${args ?? 'NFC 读取失败'}';
-        notifyListeners();
-      }
-      if (method == 'nfcWriteResult' && args is Map) {
-        nfcWriteResult = '${args['message'] ?? ''}';
-        notifyListeners();
-      }
     };
     await refreshStatus();
     initialized = true;
@@ -149,13 +114,7 @@ class AppState extends ChangeNotifier {
     try {
       await refreshStatus();
       if (_disposed) return;
-      final pending = await NativeBridge.call('takeOverlayStart');
-      if (_disposed) return;
-      _overlayStartRequested = _overlayStartRequested || pending == true;
-      if (_overlayStartRequested) {
-        final ok = await startSimulation();
-        _overlayStartRequested = !ok && !fineLocation;
-      } else if (autoLocate &&
+      if (autoLocate &&
           !previewSelectedRoute &&
           !running &&
           native['mockActive'] != true &&
@@ -249,9 +208,6 @@ class AppState extends ChangeNotifier {
         }).toList();
         if (pts.isNotEmpty) engine.replaceRoute(pts);
       }
-      nfcText = p.getString(_kNfcText) ?? '位置模拟 NFC';
-      nfcUriMode = p.getBool(_kNfcUri) ?? false;
-      nfcEnabled = p.getBool(_kNfcEnabled) ?? false;
       motion.enabled = p.getBool('position_simulator.motion.enabled') ?? false;
       motion.profile = p.getInt('position_simulator.motion.profile') ?? 0;
     } catch (_) {
@@ -295,12 +251,6 @@ class AppState extends ChangeNotifier {
           },
       ]),
     );
-  }
-
-  void saveNfc() {
-    _prefs?.setString(_kNfcText, nfcText);
-    _prefs?.setBool(_kNfcUri, nfcUriMode);
-    _prefs?.setBool(_kNfcEnabled, nfcEnabled);
   }
 
   Future<void> allowElevation() async {
@@ -598,29 +548,6 @@ class AppState extends ChangeNotifier {
   void clearRecords() {
     records.clear();
     _saveRecords();
-    notifyListeners();
-  }
-
-  // ===================== NFC =====================
-
-  Future<Map<String, dynamic>> nfcSetEnabled(bool on) async {
-    if (on) await nfcConfigure(nfcText, nfcUriMode);
-    final r = await NativeBridge.call('nfcSetEnabled', on);
-    if (r is Map && r['ok'] == true) {
-      nfcEnabled = on;
-      saveNfc();
-      await refreshStatus();
-    }
-    return r is Map ? Map<String, dynamic>.from(r) : {'ok': false};
-  }
-
-  Future<void> nfcConfigure(String text, bool uriMode) async {
-    final bytes = uriMode ? NdefCodec.uri(text) : NdefCodec.text(text);
-    if (bytes.length > 4096) throw ArgumentError('模拟标签最多支持 4096 个 NDEF 字节');
-    nfcText = text;
-    nfcUriMode = uriMode;
-    saveNfc();
-    await NativeBridge.call('nfcConfigure', {'text': text, 'uri': uriMode});
     notifyListeners();
   }
 

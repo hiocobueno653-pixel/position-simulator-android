@@ -88,7 +88,6 @@ class EngineConfig {
   double speed;
   double cadence;
   int loopCount;
-  bool hideNfc;
   bool fusionEnabled;
   bool fixedMode;
   bool closedRoute;
@@ -100,7 +99,6 @@ class EngineConfig {
     this.speed = 2.49,
     this.cadence = 170.0,
     this.loopCount = 1,
-    this.hideNfc = false,
     this.fusionEnabled = true,
     this.fixedMode = false,
     this.closedRoute = true,
@@ -113,7 +111,6 @@ class EngineConfig {
     speed: (j['speed'] as num?)?.toDouble() ?? 2.49,
     cadence: (j['cadence'] as num?)?.toDouble() ?? 170.0,
     loopCount: (j['loop'] as num?)?.toInt() ?? 1,
-    hideNfc: j['nfc'] as bool? ?? false,
     fusionEnabled: j['fusion'] as bool? ?? true,
     fixedMode: j['fixedMode'] as bool? ?? false,
     closedRoute: j['closedRoute'] as bool? ?? true,
@@ -126,7 +123,6 @@ class EngineConfig {
     'speed': speed,
     'cadence': cadence,
     'loop': loopCount,
-    'nfc': hideNfc,
     'fusion': fusionEnabled,
     'fixedMode': fixedMode,
     'closedRoute': closedRoute,

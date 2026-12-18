@@ -16,10 +16,9 @@ val amapKey = (System.getenv("AMAP_ANDROID_KEY") ?: amapProps.getProperty("andro
 require(amapKey.isEmpty() || amapKey.matches(Regex("[a-fA-F0-9]{32}"))) { "AMAP_ANDROID_KEY must be an Android SDK key" }
 
 android {
-    namespace = "com.tinghai.campusrun"
+    namespace = "com.positionsimulator"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
-    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -27,13 +26,12 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.tinghai.campusrun"
+        applicationId = "com.positionsimulator"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["amapAndroidKey"] = amapKey
-        buildConfigField("String", "AMAP_ANDROID_KEY", "\"$amapKey\"")
     }
 
     signingConfigs {

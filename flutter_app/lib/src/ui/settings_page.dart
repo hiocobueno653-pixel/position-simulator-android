@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../platform/amap.dart';
 import 'diagnostics_page.dart';
-import 'nfc_page.dart';
 import 'sensors_page.dart';
 import 'theme.dart';
 
@@ -70,17 +69,6 @@ class SettingsPage extends StatelessWidget {
                       ),
                     ],
                   ),
-                ),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.nfc_rounded, color: Palette.primary),
-                title: const Text('NFC 工具'),
-                subtitle: const Text('读取 · 写入 · 手机模拟标签'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => NfcPage(state: state)),
                 ),
               ),
               const Divider(height: 1),
@@ -155,7 +143,7 @@ class SettingsPage extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text(
-                '高德真实标准／卫星地图，支持定点与路线模拟、普通 NFC 标签读写及手机标签模拟。路线和记录保存在本机；地图与搜索需要联网。卫星影像不是实时画面。',
+                '高德真实标准／卫星地图，支持定点与路线模拟。路线和记录保存在本机；地图与搜索需要联网。卫星影像不是实时画面。',
                 style: TextStyle(fontSize: 12, color: Palette.muted),
               ),
               const SizedBox(height: 4),

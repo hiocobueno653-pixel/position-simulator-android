@@ -12,16 +12,15 @@ val amapAndroidKey = (System.getenv("AMAP_ANDROID_KEY") ?: amapProperties.getPro
 require(amapAndroidKey.isEmpty() || amapAndroidKey.matches(Regex("[0-9a-fA-F]{32}"))) { "AMAP_ANDROID_KEY must be a 32-character Android SDK key" }
 
 android {
-    namespace = "com.tinghai.campusrun"
+    namespace = "com.positionsimulator"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.tinghai.campusrun"
+        applicationId = "com.positionsimulator"
         minSdk = 26
         targetSdk = 36
         versionCode = 40300
         versionName = "4.3.0"
-        buildConfigField("String", "AMAP_ANDROID_KEY", "\"$amapAndroidKey\"")
         manifestPlaceholders["amapAndroidKey"] = amapAndroidKey
     }
 

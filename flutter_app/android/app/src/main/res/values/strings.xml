@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">位置模拟</string>
-    <string name="hce_description">位置模拟 · NDEF 手机标签</string>
-    <string name="hce_aid">位置模拟 NDEF 标签</string>
 </resources>

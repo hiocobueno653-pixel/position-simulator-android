@@ -34,13 +34,6 @@ class AmapSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setKey(String key) async {
-    final result = await NativeBridge.call('amapSetKey', key);
-    config = Map<String, dynamic>.from(result as Map);
-    revision++;
-    notifyListeners();
-  }
-
   void setSatellite(bool value) {
     satellite = value;
     SharedPreferences.getInstance().then(
@@ -343,75 +336,45 @@ Future<void> showAmapSettings(
 ) async {
   await settings.refresh();
   if (!context.mounted) return;
-  final key = TextEditingController();
-  String? error;
   await showDialog<void>(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: const Text('高德地图设置'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '内置／本机 Key：${settings.hasKey ? '已配置' : '未配置'}\n包名：${settings.config['package'] ?? ''}\n签名 SHA1：${settings.config['sha1'] ?? ''}',
+    builder: (ctx) => AlertDialog(
+      title: const Text('高德地图设置'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '高德 SDK Key：${settings.hasKey ? '已配置' : '未配置'}\n应用包名：${settings.config['package'] ?? ''}\n签名 SHA1：${settings.config['sha1'] ?? ''}',
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Android SDK Key 随应用分发，无法在客户端隐藏。请在高德控制台限制包名和签名 SHA1，仅启用所需服务。',
+            ),
+            TextButton(
+              onPressed: () => NativeBridge.call(
+                'openUrl',
+                'https://lbs.amap.com/api/android-sdk/guide/create-project/get-key/',
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: key,
-                obscureText: true,
-                decoration: InputDecoration(
-                  labelText: '本机 Android SDK Key（可选）',
-                  errorText: error,
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text('Key 需绑定上述包名和签名。正式包与调试包签名不同。已有内置 Key 时无需填写。'),
-              TextButton(
-                onPressed: () => NativeBridge.call(
-                  'openUrl',
-                  'https://lbs.amap.com/api/android-sdk/guide/create-project/get-key/',
-                ),
-                child: const Text('查看 Key 创建说明'),
-              ),
-              TextButton(
-                onPressed: () async {
-                  await settings.setConsent(!settings.consent);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
-                child: Text(settings.consent ? '撤回地图隐私同意' : '同意地图隐私说明'),
-              ),
-            ],
-          ),
+              child: const Text('查看 Key 创建说明'),
+            ),
+            TextButton(
+              onPressed: () async {
+                await settings.setConsent(!settings.consent);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: Text(settings.consent ? '撤回地图隐私同意' : '同意地图隐私说明'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('关闭'),
-          ),
-          TextButton(
-            onPressed: () async {
-              await settings.setKey('');
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('恢复内置 Key'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (!RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(key.text.trim())) {
-                setS(() => error = '请输入有效的 32 位 Android SDK Key');
-                return;
-              }
-              await settings.setKey(key.text.trim());
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('保存'),
-          ),
-        ],
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('关闭'),
+        ),
+      ],
     ),
   );
-  key.dispose();
 }

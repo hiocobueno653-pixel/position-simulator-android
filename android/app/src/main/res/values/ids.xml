@@ -1,4 +1,0 @@
-<resources>
-    <item type="id" name="nfc_type_text" />
-    <item type="id" name="nfc_type_uri" />
-</resources>

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TinghaiCampusRun"
+rootProject.name = "PositionSimulator"
 include(":app")

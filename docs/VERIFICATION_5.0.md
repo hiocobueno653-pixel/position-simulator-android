@@ -1,4 +1,6 @@
-# 位置模拟 5.0（Flutter 重写）验证记录
+# 位置模拟 5.0（Flutter 重写）验证记录（历史）
+
+> 本文中的 NFC 验证只适用于 5.0；当前版本已移除 NFC 功能。
 
 日期：2026-12-17　环境：Windows / Flutter 3.47.6 / Dart 3.13.5 / Android SDK 36 / JDK 17
 
@@ -23,7 +25,7 @@
 `cd flutter_app && flutter build apk --debug --no-pub` → **√ Built build\app\outputs\flutter-apk\app-debug.apk**
 
 - 大小约 154.7 MB（debug 含全部 ABI + Flutter engine）。
-- `aapt2 dump badging`：`package: name='com.tinghai.campusrun' versionCode='50001' versionName='5.0.1'`，
+- `aapt2 dump badging`：`package: name='com.positionsimulator' versionCode='50001' versionName='5.0.1'`，
   minSdk 26, target/compile 36，权限含 ACCESS_FINE_LOCATION / ACCESS_MOCK_LOCATION /
   SYSTEM_ALERT_WINDOW / FOREGROUND_SERVICE_LOCATION / NFC 等。
 - 本机第一次 build 遇到 Windows 跨盘符 Kotlin 增量缓存
@@ -55,6 +57,6 @@
     SHA-256 `e9d827373ece0bd138249b954c5d1c3ad39a2058ce795f77b653e9cc71e1021d`
   - `position-simulator-flutter-debug.apk` 154,711,852 B
   - SHA256SUMS.txt 208 B
-  - aapt2: `package: name='com.tinghai.campusrun' versionCode='50001' versionName='5.0.1'`
+  - aapt2: `package: name='com.positionsimulator' versionCode='50001' versionName='5.0.1'`
   - `v5.0.1` 标签误打在版本增量提交前（APK versionName 还是 5.0.0），已标 pre-release；
     请以 v5.0.2 为准。

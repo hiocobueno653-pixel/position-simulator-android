@@ -1,10 +1,7 @@
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/gpx.dart';
 import 'package:position_simulator/src/core/models.dart';
-import 'package:position_simulator/src/core/ndef_codec.dart';
 import 'package:position_simulator/src/core/engine.dart';
 
 void main() {
@@ -87,41 +84,6 @@ void main() {
       throwsFormatException,
     );
   });
-  test('ordinary UTF16 NDEF text tags decode correctly', () {
-    final bytes = Uint8List.fromList([
-      0xd1,
-      1,
-      9,
-      0x54,
-      0x82,
-      0x7a,
-      0x68,
-      0xfe,
-      0xff,
-      0x4f,
-      0x60,
-      0x59,
-      0x7d,
-    ]);
-    expect(NdefCodec.decode(bytes).single.value, '你好');
-  });
-  test(
-    'standard URI identifier codes decode without substituting wrong schemes',
-    () {
-      expect(
-        NdefCodec.decode(Uint8List.fromList([0xd1, 1, 2, 0x55, 0x0d, 0x78]))
-            .single
-            .value,
-        'ftp://x',
-      );
-      expect(
-        NdefCodec.decode(Uint8List.fromList([0xd1, 1, 2, 0x55, 0x23, 0x78]))
-            .single
-            .value,
-        'urn:nfc:x',
-      );
-    },
-  );
   test('moving mode does not silently replace a single point with an invented route', () {
     final e = CampusRunEngine();
     e.replaceRoute([Geo.wgsToGcj(gps)]);

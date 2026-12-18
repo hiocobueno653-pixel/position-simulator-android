@@ -31,15 +31,6 @@ class DiagnosticsPage extends StatelessWidget {
           ['海拔来源', state.engine.terrainAltitude ? '地形高程／缺失时手动值' : '手动设定'],
           ['lastError', '${n['lastError'] ?? ''}'],
           ['lastWarning', '${n['lastWarning'] ?? ''}'],
-          [
-            'NFC',
-            '${n['hasNfc'] == true ? '有' : '无'} · ${n['nfcEnabled'] == true ? '开' : '关'}',
-          ],
-          [
-            'HCE 支持',
-            '${n['hceSupported'] == true ? '是' : '否'} · ${n['hceEnabled'] == true ? '已启用' : '未启用'}',
-          ],
-          ['Reader', (n['readerOn'] == true ? '运行' : '停止')],
           ['悬浮窗权限', (n['overlayAllowed'] == true ? '已允许' : '未允许')],
         ];
         return Scaffold(
