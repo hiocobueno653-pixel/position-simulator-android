@@ -11,7 +11,7 @@ val signingPropsFile = rootProject.file("signing.properties")
 if (signingPropsFile.exists()) signingPropsFile.inputStream().use { signingProps.load(it) }
 
 android {
-    namespace = "com.tinghai.campusrun"
+    namespace = "com.positionsimulator"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -21,7 +21,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.tinghai.campusrun"
+        applicationId = "com.positionsimulator"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode

@@ -1,4 +1,4 @@
-package com.tinghai.campusrun.maps
+package com.positionsimulator.maps
 
 import android.app.Activity
 import android.content.Context
@@ -54,7 +54,7 @@ class AmapAccess(private val activity: Activity) {
     }
     @Suppress("DEPRECATION")
     private fun sha1(): String = runCatching {
-        val certificate = if(android.os.Build.VERSION.SDK_INT>=28) activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo!!.apkContentsSigners.first()
+        val certificate = if (android.os.Build.VERSION.SDK_INT >= 28) activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo!!.apkContentsSigners.first()
             else activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures!!.first()
         MessageDigest.getInstance("SHA-1").digest(certificate.toByteArray()).joinToString(":") { "%02X".format(it) }
     }.getOrDefault("无法读取签名")

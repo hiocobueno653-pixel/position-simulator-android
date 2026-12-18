@@ -79,12 +79,14 @@ class SpeedPreset {
   final String label;
   final double speedMps;
   final double recommendedCadence;
+  final String activityMode;
 
   const SpeedPreset({
     required this.id,
     required this.label,
     required this.speedMps,
     required this.recommendedCadence,
+    required this.activityMode,
   });
 
   double get speedKmh => speedMps * 3.6;
@@ -94,30 +96,35 @@ class SpeedPreset {
     label: '步行',
     speedMps: 1.4,
     recommendedCadence: 115.0,
+    activityMode: 'walk',
   );
   static const jog = SpeedPreset(
     id: 'jog',
     label: '慢跑',
     speedMps: 2.5,
     recommendedCadence: 170.0,
+    activityMode: 'run',
   );
   static const run = SpeedPreset(
     id: 'run',
     label: '快跑',
     speedMps: 4.2,
     recommendedCadence: 188.0,
+    activityMode: 'run',
   );
   static const bike = SpeedPreset(
     id: 'bike',
     label: '骑行',
     speedMps: 6.5,
-    recommendedCadence: 160.0,
+    recommendedCadence: 90.0,
+    activityMode: 'cycle',
   );
   static const drive = SpeedPreset(
     id: 'drive',
     label: '驾车',
     speedMps: 15.0,
-    recommendedCadence: 160.0,
+    recommendedCadence: 90.0,
+    activityMode: 'cycle',
   );
 
   static const List<SpeedPreset> all = [walk, jog, run, bike, drive];
@@ -178,63 +185,55 @@ class EngineConfig {
   double speed;
   double cadence;
   int loopCount;
-  bool hideNfc;
   bool fusionEnabled;
-  bool checkpointEnabled;
   bool fixedMode;
   bool closedRoute;
   bool roundTrip;
-  double jitterMeters;
   double altitudeMeters;
   bool terrainAltitude;
   double accuracyMeters;
+  String activityMode;
 
   EngineConfig({
     this.speed = 2.49,
     this.cadence = 170.0,
     this.loopCount = 1,
-    this.hideNfc = false,
     this.fusionEnabled = true,
-    this.checkpointEnabled = true,
     this.fixedMode = false,
     this.closedRoute = true,
     this.roundTrip = false,
-    this.jitterMeters = 0.0,
     this.altitudeMeters = 8.0,
     this.terrainAltitude = true,
     this.accuracyMeters = 5.0,
+    this.activityMode = 'run',
   });
 
   factory EngineConfig.fromJson(Map<String, dynamic> j) => EngineConfig(
     speed: (j['speed'] as num?)?.toDouble() ?? 2.49,
     cadence: (j['cadence'] as num?)?.toDouble() ?? 170.0,
     loopCount: (j['loop'] as num?)?.toInt() ?? 1,
-    hideNfc: j['nfc'] as bool? ?? false,
     fusionEnabled: j['fusion'] as bool? ?? true,
-    checkpointEnabled: j['checkpoint'] as bool? ?? true,
     fixedMode: j['fixedMode'] as bool? ?? false,
     closedRoute: j['closedRoute'] as bool? ?? true,
     roundTrip: j['roundTrip'] as bool? ?? false,
-    jitterMeters: (j['jitterMeters'] as num?)?.toDouble() ?? 0.0,
     altitudeMeters: (j['altitudeMeters'] as num?)?.toDouble() ?? 8.0,
     terrainAltitude: j['terrainAltitude'] as bool? ?? true,
     accuracyMeters: (j['accuracyMeters'] as num?)?.toDouble() ?? 5.0,
+    activityMode: j['activityMode'] as String? ?? 'run',
   );
 
   Map<String, dynamic> toJson() => {
     'speed': speed,
     'cadence': cadence,
     'loop': loopCount,
-    'nfc': hideNfc,
     'fusion': fusionEnabled,
-    'checkpoint': checkpointEnabled,
     'fixedMode': fixedMode,
     'closedRoute': closedRoute,
     'roundTrip': roundTrip,
-    'jitterMeters': jitterMeters,
     'altitudeMeters': altitudeMeters,
     'terrainAltitude': terrainAltitude,
     'accuracyMeters': accuracyMeters,
+    'activityMode': activityMode,
   };
 }
 
@@ -315,6 +314,7 @@ class RunRecord {
   final int laps;
   final int duration;
   final String reason;
+  final String activityMode;
 
   const RunRecord({
     required this.id,
@@ -325,6 +325,7 @@ class RunRecord {
     required this.laps,
     required this.duration,
     required this.reason,
+    this.activityMode = 'run',
   });
 
   Map<String, dynamic> toJson() => {
@@ -336,6 +337,7 @@ class RunRecord {
     'laps': laps,
     'duration': duration,
     'reason': reason,
+    'activityMode': activityMode,
   };
 
   factory RunRecord.fromJson(Map<String, dynamic> j) {
@@ -349,6 +351,7 @@ class RunRecord {
       laps: ((j['laps'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
       duration: ((j['duration'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
       reason: j['reason'] as String? ?? '',
+      activityMode: j['activityMode'] as String? ?? 'run',
     );
   }
 }

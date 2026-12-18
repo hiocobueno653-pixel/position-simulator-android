@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import 'floating_controls.dart';
 import 'history_page.dart';
 import 'home_page.dart';
 import 'routes_page.dart';
@@ -56,7 +57,12 @@ class _AppShellState extends State<AppShell>
           extendBody: true,
           body: SafeArea(
             bottom: false,
-            child: IndexedStack(index: index, children: pages),
+            child: Stack(
+              children: [
+                IndexedStack(index: index, children: pages),
+                if (s.overlayVisible) InAppFloatingControls(state: s),
+              ],
+            ),
           ),
           bottomNavigationBar: SafeArea(
             top: false,

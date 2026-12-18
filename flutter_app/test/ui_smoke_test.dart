@@ -12,7 +12,7 @@ import 'package:position_simulator/src/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  const channel = MethodChannel('com.tinghai.campusrun/native');
+  const channel = MethodChannel('com.positionsimulator/native');
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -24,17 +24,19 @@ void main() {
                 'fineLocation': true,
                 'mockAllowed': true,
                 'locationEnabled': true,
-                'hasNfc': true,
-                'nfcEnabled': true,
-                'hceSupported': true,
+                'overlayAllowed': true,
+                'overlayVisible': true,
               };
             case 'amapConfig':
               return {
                 'consent': false,
                 'hasKey': false,
-                'package': 'com.tinghai.campusrun',
+                'package': 'com.positionsimulator',
                 'sha1': 'AA:BB',
               };
+            case 'mockStart':
+            case 'mockPush':
+              return {'ok': true, 'delivered': 2, 'hasSpeed': true, 'speed': 0.0};
             default:
               return true;
           }
@@ -76,10 +78,26 @@ void main() {
       await tester.pumpWidget(PositionSimulatorApp(state: state));
       await tester.pumpAndSettle();
 
-      // Home tab renders Liquid Glass Hero & speed presets
+      // Home tab renders Liquid Glass Hero, two-stage start & no checkpoint toggle
       expect(find.text('位置模拟'), findsOneWidget);
-      expect(find.text('开始模拟'), findsOneWidget);
+      expect(find.text('模拟起点'), findsOneWidget);
+      expect(find.text('打卡点停顿'), findsNothing);
       expect(find.byType(LiquidTabBar), findsOneWidget);
+
+      // Two-stage start: first click mocks start point, second click starts route
+      await tester.tap(find.text('模拟起点'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(state.running, isTrue);
+      expect(state.waitingRouteStart, isTrue);
+      expect(find.text('开始路线'), findsOneWidget);
+      await tester.tap(find.text('开始路线'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(state.running, isTrue);
+      expect(state.engine.fixedMode, isFalse);
+      expect(find.text('停止模拟'), findsOneWidget);
+      await tester.tap(find.text('停止模拟'));
+      await tester.pumpAndSettle();
+      expect(state.running, isFalse);
 
       // Switch to Routes tab
       await tester.tap(find.text('路线'));
@@ -100,9 +118,10 @@ void main() {
       expect(find.text('总里程 · 公里'), findsOneWidget);
       expect(find.text('已完成往返设定趟数 · 正常结束'), findsOneWidget);
 
-      // Switch to Settings tab and toggle reduceTransparency & hapticFeedback
+      // Switch to Settings tab: no NFC tool, reduceTransparency & hapticFeedback present
       await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
+      expect(find.text('NFC 工具'), findsNothing);
       expect(find.text('减少透明效果'), findsOneWidget);
       expect(find.text('触感反馈'), findsOneWidget);
       state.setReduceTransparency(true);
@@ -191,7 +210,7 @@ void main() {
                 'keyHint': savedKey.length == 32
                     ? '${savedKey.substring(0, 4)}••••${savedKey.substring(28)}'
                     : '',
-                'package': 'com.tinghai.campusrun',
+                'package': 'com.positionsimulator',
                 'sha1': 'AA:BB:CC',
               };
             }
@@ -203,7 +222,7 @@ void main() {
                 'keyHint': savedKey.length == 32
                     ? '${savedKey.substring(0, 4)}••••${savedKey.substring(28)}'
                     : '',
-                'package': 'com.tinghai.campusrun',
+                'package': 'com.positionsimulator',
                 'sha1': 'AA:BB:CC',
               };
             }

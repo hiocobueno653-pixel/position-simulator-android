@@ -12,21 +12,19 @@ class _Hist {
   _Hist(this.t, this.steps, this.dist, this.cadence);
 }
 
-/// 「位置模拟」5.0 的 Dart 引擎——由 Kotlin 4.2 CampusRunEngine 逐方法移植。
+/// 「位置模拟」核心 Dart 定位引擎（支持跑步自然变速、二段启动、往返/单程/闭合与定点摇杆）。
 class CampusRunEngine {
-  CampusRunEngine({int Function()? nowProvider})
+  CampusRunEngine({int Function()? nowProvider, math.Random? random})
     : _nowProvider =
-          nowProvider ?? (() => DateTime.now().millisecondsSinceEpoch) {
+          nowProvider ?? (() => DateTime.now().millisecondsSinceEpoch),
+      _random = random ?? math.Random() {
     for (var i = 0; i < 3; i++) {
       _jitterPh[i] = _random.nextDouble() * 6.283185;
-    }
-    for (var i = 0; i < 2; i++) {
-      _gpsJitPh[i] = _random.nextDouble() * 6.283185;
     }
   }
 
   final int Function() _nowProvider;
-  final math.Random _random = math.Random(20241217);
+  final math.Random _random;
 
   // ---- config ----
   double _speed = 2.49;
@@ -41,13 +39,43 @@ class CampusRunEngine {
     cadenceTarget = _cadence;
   }
 
+  String _activityMode = 'run';
+  String get activityMode => _activityMode;
+  set activityMode(String value) {
+    final normalized = value == 'walk' || value == 'cycle' ? value : 'run';
+    if (_activityMode == normalized) return;
+    _activityMode = normalized;
+    if (_running && !fixedMode) {
+      _createPaceProfile();
+    }
+  }
+
+  String get activityTitle => switch (_activityMode) {
+    'walk' => '步行',
+    'cycle' => '骑行',
+    _ => '跑步',
+  };
+
+  void applyActivityPreset(String value) {
+    activityMode = value;
+    switch (_activityMode) {
+      case 'walk':
+        speed = 1.39;
+        cadence = 112;
+      case 'cycle':
+        speed = 5.56;
+        cadence = 90;
+      default:
+        speed = 2.49;
+        cadence = 170;
+    }
+  }
+
   int _loopCount = 1;
   int get loopCount => _loopCount;
   set loopCount(int v) => _loopCount = v.clamp(0, 9999);
 
-  bool hideNfc = false;
   bool fusionEnabled = true;
-  bool checkpointEnabled = true;
   bool fixedMode = false;
   bool terrainAltitude = true;
 
@@ -89,11 +117,6 @@ class CampusRunEngine {
     rebuildCache();
   }
 
-  double _jitterMeters = 0.0;
-  double get jitterMeters => _jitterMeters;
-  set jitterMeters(double v) =>
-      _jitterMeters = v.isFinite ? v.clamp(0.0, 10.0) : 0.0;
-
   double _altitudeMeters = 8.0;
   double get altitudeMeters => _altitudeMeters;
   set altitudeMeters(double v) =>
@@ -125,13 +148,7 @@ class CampusRunEngine {
   int _userPausedMillis = 0;
   double? _joystickCourse;
   double _joystickSpeed = 0.0;
-  bool paused = false;
   bool userPaused = false;
-  double pauseElapsed = 0.0;
-  double pauseDuration = 0.0;
-  int pauseCount = 0;
-  int checkpointCount = 0;
-  final Set<int> _visitedCheckpoints = {};
 
   int get elapsedMillis =>
       !_hasStarted ? 0 : math.max(0, _lastTick - startDate - _userPausedMillis);
@@ -186,7 +203,7 @@ class CampusRunEngine {
   double _phaseBase = 0.0;
   double _resumeRamp = 0.0;
   final List<double> _jitterPh = List.generate(3, (_) => 0.0);
-  final List<double> _gpsJitPh = List.generate(2, (_) => 0.0);
+  List<double> _paceProfile = const [1.0, 1.0];
   int _lastTick = 0;
   double _curvSmooth = 0.0;
 
@@ -195,6 +212,16 @@ class CampusRunEngine {
   String? lastStopReason;
   void Function()? stepHandler;
   void Function()? onChange;
+
+  /// 当前是否启用跑步自然变速曲线。
+  bool get paceVariationActive =>
+      _activityMode == 'run' && _closedRoute && !fixedMode && routeLength > 0;
+
+  /// 当前圈的节奏倍率（约 0.88～1.12，单圈平均速度校正为接近设定速度）。
+  double get currentPaceMultiplier => _paceMultiplierAt(traveled);
+
+  /// 暴露当前圈的节奏曲线采样点（只读），便于测试校验每圈重新生成。
+  List<double> get currentPaceProfile => List.unmodifiable(_paceProfile);
 
   // ===================== route =====================
 
@@ -229,7 +256,6 @@ class CampusRunEngine {
     if (running) throw StateError('请先停止模拟再编辑路线');
     _routePoints.clear();
     geometry = null;
-    checkpointCount = 0;
     _routeIsCustom = true;
     resetProgress();
     postChange();
@@ -278,13 +304,7 @@ class CampusRunEngine {
     geometry = _routePoints.length >= 2
         ? RouteGeometry.build(_routePoints, closed: _closedRoute)
         : null;
-    rebuildCheckpoints();
     postChange();
-  }
-
-  void rebuildCheckpoints() {
-    checkpointCount = (_routePoints.length >= 4 && routeLength >= 60.0) ? 4 : 0;
-    _visitedCheckpoints.clear();
   }
 
   // ===================== start / stop =====================
@@ -302,14 +322,84 @@ class CampusRunEngine {
     resetProgress();
     _running = true;
     _hasStarted = true;
-    paused = false;
     userPaused = false;
     startDate = now ?? _nowProvider();
     _lastTick = startDate;
+    _createPaceProfile();
     lastStopReason = null;
     stepHandler?.call();
     postChange();
     return true;
+  }
+
+  /// 二段启动：从「起点定点模拟」平滑切换到沿路线移动。
+  bool beginRouteFromFixed([int? now]) {
+    if (!_running || !fixedMode) return false;
+    if (_routePoints.length < 2 || routeLength < 30.0) {
+      lastStopReason = '移动路线至少需要两个点且长度不小于 30 米';
+      postChange();
+      return false;
+    }
+    fixedMode = false;
+    _reversing = false;
+    traveled = 0;
+    laps = 0;
+    totalDistance = 0;
+    _userPausedMillis = 0;
+    _joystickCourse = null;
+    _joystickSpeed = 0.0;
+    _stepAcc = 0;
+    _totalSteps = 0;
+    _totalStepsInt = 0;
+    _resumeRamp = 0;
+    _curvSmooth = 0;
+    _hist.clear();
+    userPaused = false;
+    startDate = now ?? _nowProvider();
+    _lastTick = startDate;
+    _createPaceProfile();
+    lastStopReason = null;
+    stepHandler?.call();
+    postChange();
+    return true;
+  }
+
+  /// 从后台前台定位服务同步推进进度，避免切回前台时位置回跳。
+  void syncFromBackground({
+    required double traveledMeters,
+    required bool reversingState,
+    required int completedLaps,
+    required double addedDistance,
+    int? now,
+  }) {
+    if (!_running || fixedMode || userPaused || routeLength <= 0) return;
+    if (!traveledMeters.isFinite || !addedDistance.isFinite || addedDistance <= 0) {
+      return;
+    }
+    final oldLaps = laps;
+    traveled = traveledMeters.clamp(0.0, routeLength);
+    _reversing = !_closedRoute && _roundTrip && reversingState;
+    if (completedLaps > laps) {
+      laps = completedLaps;
+    }
+    totalDistance += addedDistance;
+    final dtApprox = _speed > 0 ? addedDistance / _speed : 0.0;
+    advanceGaitBy(dtApprox);
+    _lastTick = now ?? _nowProvider();
+    if (_closedRoute && laps > oldLaps) {
+      _createPaceProfile();
+    }
+    if (!_closedRoute && !_roundTrip && traveled >= routeLength - 0.000001) {
+      traveled = routeLength;
+      laps = 1;
+      stopWithReason('已到达路线终点');
+      return;
+    }
+    if (_loopCount > 0 && laps >= _loopCount) {
+      stopWithReason(_roundTrip ? '已完成往返设定趟数' : '已跑满设定圈数');
+      return;
+    }
+    postChange();
   }
 
   void stop() => stopWithReason('手动停止');
@@ -318,7 +408,6 @@ class CampusRunEngine {
     if (!_running) return;
     _running = false;
     userPaused = false;
-    paused = false;
     _joystickSpeed = 0.0;
     lastStopReason = reason;
     postChange();
@@ -334,11 +423,7 @@ class CampusRunEngine {
     _joystickSpeed = 0.0;
     traveled = 0;
     laps = 0;
-    paused = false;
     userPaused = false;
-    pauseElapsed = 0;
-    pauseDuration = 0;
-    pauseCount = 0;
     _totalSteps = 0;
     _totalStepsInt = 0;
     totalDistance = 0;
@@ -346,7 +431,7 @@ class CampusRunEngine {
     _phaseBase = 0;
     _resumeRamp = 0;
     _curvSmooth = 0;
-    _visitedCheckpoints.clear();
+    _paceProfile = const [1.0, 1.0];
     _hist.clear();
     lastStopReason = null;
   }
@@ -453,20 +538,6 @@ class CampusRunEngine {
     _lastTick = now;
     if (fixedMode) return;
 
-    if (paused) {
-      pauseElapsed += dt;
-      _curvSmooth *= 0.8;
-      if (pauseElapsed >= pauseDuration) {
-        paused = false;
-        pauseElapsed = 0;
-        pauseDuration = 0;
-      }
-      recordSampleAt(now, _totalSteps, totalDistance);
-      stepHandler?.call();
-      postChange();
-      return;
-    }
-
     updateCadenceForTick(dt, elapsedMillis / 1000.0);
     final v = currentEffectiveSpeed();
     var distance = v * dt;
@@ -484,38 +555,6 @@ class CampusRunEngine {
       );
     }
 
-    if (checkpointEnabled && checkpointCount > 0) {
-      int? next;
-      double ahead = 0.0;
-      if (!_reversing) {
-        for (var i = 0; i < checkpointCount; i++) {
-          final pos = routeLength / checkpointCount * (i + 0.5);
-          if (!_visitedCheckpoints.contains(i) && pos >= traveled - 0.001) {
-            next = i;
-            ahead = pos - traveled;
-            break;
-          }
-        }
-      } else {
-        for (var i = checkpointCount - 1; i >= 0; i--) {
-          final pos = routeLength / checkpointCount * (i + 0.5);
-          if (!_visitedCheckpoints.contains(i) && pos <= traveled + 0.001) {
-            next = i;
-            ahead = traveled - pos;
-            break;
-          }
-        }
-      }
-      if (next != null && ahead <= distance) {
-        distance = math.max(0.0, ahead);
-        _visitedCheckpoints.add(next);
-        paused = true;
-        pauseElapsed = 0;
-        pauseDuration = 4.2 + _random.nextDouble() * 3.2;
-        pauseCount++;
-      }
-    }
-
     advanceGaitBy(v > 0 ? distance / v : 0.0);
     totalDistance += distance;
 
@@ -528,7 +567,6 @@ class CampusRunEngine {
             rem = math.max(0.0, rem - toEnd);
             traveled = routeLength;
             _reversing = true;
-            _visitedCheckpoints.clear();
           } else {
             traveled += rem;
             rem = 0;
@@ -540,7 +578,6 @@ class CampusRunEngine {
             traveled = 0.0;
             _reversing = false;
             laps++;
-            _visitedCheckpoints.clear();
             if (_loopCount > 0 && laps >= _loopCount) {
               break;
             }
@@ -567,7 +604,7 @@ class CampusRunEngine {
         traveled >= routeLength - 0.000001) {
       traveled = math.max(0.0, traveled - routeLength);
       laps++;
-      _visitedCheckpoints.clear();
+      _createPaceProfile();
     }
     _updateCurvature();
     recordSampleAt(now, _totalSteps, totalDistance);
@@ -595,22 +632,13 @@ class CampusRunEngine {
       currentCurvature() * currentEffectiveSpeed() * 180 / math.pi;
   double currentLateralAccel() =>
       currentEffectiveSpeed() * currentEffectiveSpeed() * currentCurvature();
-  double pauseProgress() =>
-      pauseDuration <= 0 ? 0 : (pauseElapsed / pauseDuration).clamp(0.0, 1.0);
-  double pauseRemaining() => math.max(0.0, pauseDuration - pauseElapsed);
-  void forceResume() {
-    if (paused) {
-      paused = false;
-      pauseElapsed = 0;
-      pauseDuration = 0;
-    }
-  }
 
   Coord coordinateAtDistance(double d) =>
       geometry?.coordinateAt(d) ?? Coord.zero;
   Coord currentCoordinate() => fixedMode
       ? (_routePoints.isEmpty ? Coord.zero : _routePoints.first)
       : coordinateAtDistance(traveled);
+
   double currentCourse() {
     if (fixedMode) return _joystickCourse ?? 0.0;
     final h = headingAtDistance(traveled);
@@ -645,20 +673,97 @@ class CampusRunEngine {
       : _altitudeMeters;
   double headingAtDistance(double d) => geometry?.headingAt(d) ?? 0.0;
 
-  Coord jitteredMapCoordinate() {
-    if (_jitterMeters == 0.0) return currentCoordinate();
-    final t = _nowProvider() / 1000.0;
-    final n =
-        math.sin(t * 1.37 + _gpsJitPh[0]) * 0.6 +
-        math.sin(t * 0.61 + _gpsJitPh[1]) * 0.3;
-    final e =
-        math.cos(t * 1.11 + _gpsJitPh[1]) * 0.5 +
-        math.sin(t * 0.73 + _gpsJitPh[0]) * 0.3;
-    final scale = _jitterMeters / math.max(1.0, math.sqrt(n * n + e * e));
-    return Geo.offset(currentCoordinate(), n * scale, e * scale);
+  // ===================== natural pace variation =====================
+
+  void _createPaceProfile() {
+    if (_activityMode != 'run' || !_closedRoute || fixedMode || routeLength <= 0) {
+      _paceProfile = const [1.0, 1.0];
+      return;
+    }
+    const controlCount = 9;
+    final shape = List<double>.generate(controlCount, (index) {
+      if (index == 0 || index == controlCount - 1) return 0.0;
+      return _random.nextDouble() * 2.0 - 1.0;
+    });
+    // 保证每圈都有平缓的加速段与减速段，同时起终点衔接平滑连续。
+    var maxVal = -2.0;
+    var minVal = 2.0;
+    var maxIdx = 1;
+    var minIdx = 2;
+    for (var i = 1; i < controlCount - 1; i++) {
+      if (shape[i] > maxVal) {
+        maxVal = shape[i];
+        maxIdx = i;
+      }
+      if (shape[i] < minVal) {
+        minVal = shape[i];
+        minIdx = i;
+      }
+    }
+    if (maxIdx == minIdx) {
+      minIdx = maxIdx == 1 ? 2 : 1;
+    }
+    if (maxVal < 0.55) {
+      shape[maxIdx] = 0.55 + _random.nextDouble() * 0.45;
+    }
+    if (minVal > -0.55) {
+      shape[minIdx] = -(0.55 + _random.nextDouble() * 0.45);
+    }
+
+    double shapeAt(double progress) {
+      final position = progress.clamp(0.0, 1.0) * (controlCount - 1);
+      final index = position.floor().clamp(0, controlCount - 2);
+      final rawT = position - index;
+      final t = (1.0 - math.cos(math.pi * rawT)) / 2.0;
+      return shape[index] * (1.0 - t) + shape[index + 1] * t;
+    }
+
+    // 通过二分求解校正项，使 integral(ds / speed) 等于按设定速度跑完一圈的时间。
+    double averageInverseSpeed(double correction) {
+      var total = 0.0;
+      const samples = 256;
+      for (var i = 0; i <= samples; i++) {
+        final progress = i / samples;
+        final sinVal = math.sin(math.pi * progress);
+        final raw = (1.0 + 0.12 * shapeAt(progress) + correction * sinVal * sinVal)
+            .clamp(0.4, 2.0);
+        total += 1.0 / raw;
+      }
+      return total / (samples + 1);
+    }
+
+    var low = -0.6;
+    var high = 0.6;
+    for (var i = 0; i < 40; i++) {
+      final middle = (low + high) / 2.0;
+      if (averageInverseSpeed(middle) > 1.0) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    final correction = (low + high) / 2.0;
+    const outputCount = 65;
+    _paceProfile = List<double>.generate(outputCount, (index) {
+      final progress = index / (outputCount - 1);
+      final sinVal = math.sin(math.pi * progress);
+      return (1.0 + 0.12 * shapeAt(progress) + correction * sinVal * sinVal)
+          .clamp(0.4, 2.0);
+    });
   }
 
-  double sampleSpeed() => _speed;
+  double _paceMultiplierAt(double distance) {
+    if (_paceProfile.length < 2 || routeLength <= 0) return 1.0;
+    var progress = (distance % routeLength) / routeLength;
+    if (progress < 0) progress += 1.0;
+    final position = progress * (_paceProfile.length - 1);
+    final index = position.floor().clamp(0, _paceProfile.length - 2);
+    final rawT = position - index;
+    final t = (1.0 - math.cos(math.pi * rawT)) / 2.0;
+    return _paceProfile[index] * (1.0 - t) + _paceProfile[index + 1] * t;
+  }
+
+  double sampleSpeed() => _speed * _paceMultiplierAt(traveled);
 
   SimLocation locationFromMapCoordinate(Coord c, double spd, int at) {
     final w = Geo.mapToSystem(c);
@@ -675,8 +780,7 @@ class CampusRunEngine {
   }
 
   SimLocation makeLocation() => locationFromMapCoordinate(
-    // All samples use the same canonical cursor as the map. Old saved jitter
-    // settings must not push a sample sideways, then snap it back at a pause.
+    // 所有定位样本严格沿地图路线输出，不附加任何横向偏移或打卡绕行。
     currentCoordinate(),
     currentEffectiveSpeed(),
     _nowProvider(),
@@ -704,15 +808,22 @@ class CampusRunEngine {
   double updateCadenceForTick(double dt, double t) {
     final target = _cadence;
     cadenceAdjusted = false;
-    final stride = _cadence <= 0.0 ? 0.0 : _speed * 60.0 / _cadence;
-    final bounds = _strideBoundsForSpeed(_speed);
+    if (_activityMode == 'cycle') {
+      _resumeRamp = (t / 2.5).clamp(0.0, 1.0);
+      cadenceEff = (target * (_resumeRamp * 0.45 + 0.55) * cadenceJitterAt(t))
+          .clamp(30.0, 150.0);
+      return cadenceEff;
+    }
+    final movingSpeed = fixedMode ? _joystickSpeed : sampleSpeed();
+    final stride = _cadence <= 0.0 ? 0.0 : movingSpeed * 60.0 / _cadence;
+    final bounds = _strideBoundsForSpeed(movingSpeed);
     var v = target;
     if (stride > bounds.maxStride && bounds.maxStride > 0) {
-      v = _speed * 60.0 / bounds.maxStride;
+      v = movingSpeed * 60.0 / bounds.maxStride;
       cadenceAdjusted = true;
     }
     if (stride < bounds.minStride && bounds.minStride > 0) {
-      v = _speed * 60.0 / bounds.minStride;
+      v = movingSpeed * 60.0 / bounds.minStride;
       cadenceAdjusted = true;
     }
     v = v.clamp(35.0, 265.0);
@@ -725,7 +836,7 @@ class CampusRunEngine {
   }
 
   double currentEffectiveSpeed() {
-    if (paused || userPaused || !_running) return 0.0;
+    if (userPaused || !_running) return 0.0;
     if (fixedMode) return _joystickSpeed;
     return sampleSpeed();
   }
@@ -751,20 +862,27 @@ class CampusRunEngine {
   }
 
   String cadenceAdvice() {
+    if (_activityMode == 'cycle') {
+      if (!_running || userPaused || (fixedMode && _joystickSpeed <= 0)) {
+        return '设定踏频 ${_cadence.toStringAsFixed(0)} 转/分';
+      }
+      return '当前踏频 ${cadenceEff.toStringAsFixed(0)} 转/分';
+    }
     if (!_running || userPaused || (fixedMode && _joystickSpeed <= 0)) {
       return '设定步频 ${_cadence.toStringAsFixed(0)} 步/分 · 仅在本应用统计';
     }
-    if (_speed >= 6.5) {
-      return '高速移动（${(_speed * 3.6).toStringAsFixed(1)} km/h）· 计步仅供参考';
+    final liveSpeed = currentEffectiveSpeed();
+    if (liveSpeed >= 6.5) {
+      return '高速移动（${(liveSpeed * 3.6).toStringAsFixed(1)} km/h）· 计步仅供参考';
     }
     final stride = strideLength();
-    if (cadenceEff <= 0.0 || _speed <= 0.0) return '速度是 0，没有步';
-    final bounds = _strideBoundsForSpeed(_speed);
+    if (cadenceEff <= 0.0 || liveSpeed <= 0.0) return '速度是 0，没有步';
+    final bounds = _strideBoundsForSpeed(liveSpeed);
     if (stride > bounds.maxStride) {
-      return '步长 ${stride.toStringAsFixed(2)} 米偏大 → 建议 ${(_speed * 60 / bounds.maxStride).toStringAsFixed(0)} 步/分';
+      return '步长 ${stride.toStringAsFixed(2)} 米偏大 → 建议 ${(liveSpeed * 60 / bounds.maxStride).toStringAsFixed(0)} 步/分';
     }
     if (stride < bounds.minStride) {
-      return '步长 ${stride.toStringAsFixed(2)} 米偏小 → 建议 ${(_speed * 60 / bounds.minStride).toStringAsFixed(0)} 步/分';
+      return '步长 ${stride.toStringAsFixed(2)} 米偏小 → 建议 ${(liveSpeed * 60 / bounds.minStride).toStringAsFixed(0)} 步/分';
     }
     return '步长 ${stride.toStringAsFixed(2)} 米 · 正常 · 已跑 $_totalStepsInt 步';
   }
@@ -806,13 +924,11 @@ class CampusRunEngine {
     speed = c.speed;
     cadence = c.cadence;
     loopCount = c.loopCount;
-    hideNfc = c.hideNfc;
+    activityMode = c.activityMode;
     fusionEnabled = c.fusionEnabled;
-    checkpointEnabled = c.checkpointEnabled;
     fixedMode = c.fixedMode;
     _closedRoute = c.closedRoute;
     _roundTrip = !c.closedRoute && c.roundTrip;
-    jitterMeters = c.jitterMeters;
     altitudeMeters = c.altitudeMeters;
     terrainAltitude = c.terrainAltitude;
     accuracyMeters = c.accuracyMeters;
@@ -823,13 +939,11 @@ class CampusRunEngine {
     speed: _speed,
     cadence: _cadence,
     loopCount: _loopCount,
-    hideNfc: hideNfc,
+    activityMode: _activityMode,
     fusionEnabled: fusionEnabled,
-    checkpointEnabled: checkpointEnabled,
     fixedMode: fixedMode,
     closedRoute: _closedRoute,
     roundTrip: _roundTrip,
-    jitterMeters: _jitterMeters,
     altitudeMeters: _altitudeMeters,
     terrainAltitude: terrainAltitude,
     accuracyMeters: _accuracyMeters,

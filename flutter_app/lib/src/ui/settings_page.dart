@@ -4,7 +4,6 @@ import '../state/app_state.dart';
 import '../platform/amap.dart';
 import 'diagnostics_page.dart';
 import 'ios_dialog.dart';
-import 'nfc_page.dart';
 import 'sensors_page.dart';
 import 'theme.dart';
 
@@ -107,19 +106,6 @@ class SettingsPage extends StatelessWidget {
             ),
             IosListRow(
               leading: const IosIconBadge(
-                icon: Icons.nfc_rounded,
-                color: Palette.teal,
-              ),
-              title: 'NFC 工具',
-              subtitle: '读取 · 写入 · 手机模拟标签',
-              showChevron: true,
-              onTap: () => Navigator.push(
-                context,
-                IosPageRoute(builder: (_) => NfcPage(state: state)),
-              ),
-            ),
-            IosListRow(
-              leading: const IosIconBadge(
                 icon: Icons.sensors_rounded,
                 color: Palette.purple,
               ),
@@ -190,7 +176,7 @@ class SettingsPage extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text(
-                '高德真实标准／卫星地图，支持定点与路线模拟、普通 NFC 标签读写及手机标签模拟。路线和记录保存在本机；地图与搜索需要联网。卫星影像不是实时画面。',
+                '高德真实标准／卫星地图，支持二段式起点与路线模拟、跑步自然变速及后台持续定位。路线和记录保存在本机；地图与搜索需要联网。卫星影像不是实时画面。',
                 style: IosText.footnote,
               ),
               const SizedBox(height: 4),

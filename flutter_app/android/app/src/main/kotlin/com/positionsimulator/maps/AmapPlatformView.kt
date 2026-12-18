@@ -1,4 +1,4 @@
-package com.tinghai.campusrun.maps
+package com.positionsimulator.maps
 
 import android.app.Activity
 import android.graphics.*

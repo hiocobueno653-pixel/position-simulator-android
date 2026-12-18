@@ -18,7 +18,6 @@ void main() {
   group('Ping-pong route mode & pause elapsed time', () {
     CampusRunEngine makeLinearEngine(int Function() now) =>
         CampusRunEngine(nowProvider: now)
-          ..checkpointEnabled = false
           ..speed = 5.0
           ..routeMode = RouteMode.pingPong
           ..loopCount = 1
@@ -66,7 +65,6 @@ void main() {
     test('user pause freezes elapsedMillis and resumes cleanly', () {
       var now = 100000;
       final e = CampusRunEngine(nowProvider: () => now)
-        ..checkpointEnabled = false
         ..speed = 2.5
         ..replaceRoute([
           const Coord(31.2304, 121.4737),
@@ -280,7 +278,7 @@ void main() {
   });
 
   group('AppState robustness, route library & analytics', () {
-    const channel = MethodChannel('com.tinghai.campusrun/native');
+    const channel = MethodChannel('com.positionsimulator/native');
     Completer<Map<String, dynamic>>? mockPushGate;
     final calls = <String>[];
 

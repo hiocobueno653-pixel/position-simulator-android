@@ -1,12 +1,10 @@
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:position_simulator/src/core/engine.dart';
 import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/models.dart';
-import 'package:position_simulator/src/core/ndef_codec.dart';
 import 'package:position_simulator/src/core/route_geometry.dart';
-import 'package:position_simulator/src/core/type4_tag.dart';
 
 void main() {
   test('Haversine one degree latitude', () {
@@ -35,22 +33,33 @@ void main() {
     expect(g.coordinateAt(0).lat, closeTo(0, 1e-8));
   });
 
-  test('engine defaults and default ring', () {
+  test('engine defaults, activity presets and default ring', () {
     final e = CampusRunEngine();
     expect(e.speed, 2.49);
     expect(e.cadence, 170.0);
     expect(e.loopCount, 1);
     expect(e.fusionEnabled, isTrue);
-    expect(e.checkpointEnabled, isTrue);
+    expect(e.activityMode, 'run');
+    e.applyActivityPreset('walk');
+    expect(e.activityMode, 'walk');
+    expect(e.speed, closeTo(1.39, .001));
+    expect(e.cadence, 112);
+    e.applyActivityPreset('cycle');
+    expect(e.activityMode, 'cycle');
+    expect(e.speed, closeTo(5.56, .001));
+    expect(e.cadence, 90);
+    e.applyActivityPreset('run');
+    expect(e.activityMode, 'run');
+    expect(e.speed, closeTo(2.49, .001));
+    expect(e.cadence, 170);
     e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 40.0);
     expect(e.routeSize, 36);
     expect(e.routeLength, greaterThan(200));
   });
 
-  test('engine ticks and counts steps', () {
+  test('engine ticks and counts steps without checkpoint pauses', () {
     var now = 0;
     final e = CampusRunEngine(nowProvider: () => now);
-    e.checkpointEnabled = false;
     e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 40.0);
     expect(e.start(0), isTrue);
     now = 1000;
@@ -63,10 +72,31 @@ void main() {
     expect(e.lastStopReason, '手动停止');
   });
 
+  test('route can start after a fixed mock start point', () {
+    var now = 0;
+    final e = CampusRunEngine(nowProvider: () => now)
+      ..fixedMode = true
+      ..loopCount = 2;
+    e.replaceRoute([
+      const Coord(31.2300, 121.4730),
+      const Coord(31.2300, 121.4740),
+      const Coord(31.2310, 121.4740),
+    ]);
+    expect(e.start(0), isTrue);
+    now = 1000;
+    e.tick(now);
+    expect(e.traveled, 0);
+    expect(e.beginRouteFromFixed(5000), isTrue);
+    expect(e.fixedMode, isFalse);
+    expect(e.elapsedMillis, 0);
+    now = 6000;
+    e.tick(now);
+    expect(e.traveled, greaterThan(0));
+  });
+
   test('engine stops after configured laps', () {
     var now = 0;
     final e = CampusRunEngine(nowProvider: () => now);
-    e.checkpointEnabled = false;
     e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 40.0);
     e.loopCount = 1;
     e.start(0);
@@ -78,20 +108,85 @@ void main() {
     expect(e.lastStopReason, '已跑满设定圈数');
   });
 
-  test('NDEF text record structure', () {
-    final b = NdefCodec.text('CAMPUS-RUN');
-    expect(b[0], 0xD1);
-    expect(b[3], 0x54);
-    expect(NdefCodec.decode(b).first.value, 'CAMPUS-RUN');
-  });
+  test(
+    'running pace varies smoothly, regenerates each lap, and keeps configured lap average',
+    () {
+      var now = 0;
+      const configuredSpeed = 2.49;
+      final e = CampusRunEngine(nowProvider: () => now, random: math.Random(42))
+        ..speed = configuredSpeed
+        ..loopCount = 2;
+      e.replaceRoute([
+        const Coord(31.2300, 121.4730),
+        const Coord(31.2300, 121.4740),
+        const Coord(31.2310, 121.4740),
+        const Coord(31.2310, 121.4730),
+      ]);
+      expect(e.start(0), isTrue);
+      final lap1Profile = List<double>.of(e.currentPaceProfile);
+      List<double>? lap2Profile;
 
-  test('Type 4 tag APDU round trip', () {
-    final msg = NdefCodec.text('position simulator 位置模拟');
-    final tag = Type4Tag(() => msg);
-    final back = Type4Reader.read(
-      (command) => tag.process(Uint8List.fromList(command)),
+      var minSpeed = double.infinity;
+      var maxSpeed = 0.0;
+      var maxChangePerSample = 0.0;
+      var previousSpeed = e.sampleSpeed();
+      for (var i = 0; i < 8000 && e.running; i++) {
+        now += 250;
+        e.tick(now);
+        if (e.laps == 1 && lap2Profile == null) {
+          lap2Profile = List<double>.of(e.currentPaceProfile);
+        }
+        final speed = e.sampleSpeed();
+        minSpeed = math.min(minSpeed, speed);
+        maxSpeed = math.max(maxSpeed, speed);
+        maxChangePerSample = math.max(
+          maxChangePerSample,
+          (speed - previousSpeed).abs(),
+        );
+        previousSpeed = speed;
+      }
+
+      final averageSpeed = e.totalDistance / (e.elapsedMillis / 1000);
+      expect(e.lastStopReason, '已跑满设定圈数');
+      expect(lap2Profile, isNotNull);
+      expect(lap2Profile, isNot(equals(lap1Profile)));
+      expect(maxSpeed - minSpeed, greaterThan(configuredSpeed * 0.08));
+      expect(maxChangePerSample, lessThan(0.12));
+      expect(averageSpeed, closeTo(configuredSpeed, 0.05));
+    },
+  );
+
+  test('syncFromBackground advances progress and stops when laps finish', () {
+    var now = 0;
+    final e = CampusRunEngine(nowProvider: () => now)
+      ..speed = 3.0
+      ..loopCount = 1;
+    e.replaceRoute([
+      const Coord(31.2300, 121.4730),
+      const Coord(31.2300, 121.4740),
+      const Coord(31.2310, 121.4740),
+      const Coord(31.2310, 121.4730),
+    ]);
+    expect(e.start(0), isTrue);
+    e.syncFromBackground(
+      traveledMeters: 120.0,
+      reversingState: false,
+      completedLaps: 0,
+      addedDistance: 120.0,
+      now: 40000,
     );
-    expect(back, msg);
-    expect(tag.completedReads, 1);
+    expect(e.traveled, closeTo(120.0, 1e-6));
+    expect(e.totalDistance, closeTo(120.0, 1e-6));
+    expect(e.running, isTrue);
+
+    e.syncFromBackground(
+      traveledMeters: 5.0,
+      reversingState: false,
+      completedLaps: 1,
+      addedDistance: e.routeLength - 115.0,
+      now: 150000,
+    );
+    expect(e.running, isFalse);
+    expect(e.lastStopReason, '已跑满设定圈数');
   });
 }

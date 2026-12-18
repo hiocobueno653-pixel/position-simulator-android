@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/models.dart';
 import 'package:position_simulator/src/platform/native_bridge.dart';
 import 'package:position_simulator/src/state/app_state.dart';
@@ -9,14 +10,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.tinghai.campusrun/native');
+  const channel = MethodChannel('com.positionsimulator/native');
   final calls = <String>[];
-  bool active = false, overlayStart = false;
+  bool active = false;
+  Map<String, dynamic> bgProgress = const {'advanced': 0.0};
   Completer<dynamic>? realFix;
   setUp(() {
     calls.clear();
     active = false;
-    overlayStart = false;
+    bgProgress = const {'advanced': 0.0};
     realFix = null;
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -30,10 +32,10 @@ void main() {
                 'mockAllowed': true,
                 'mockActive': active,
               };
-            case 'takeOverlayStart':
-              final pending = overlayStart;
-              overlayStart = false;
-              return pending;
+            case 'mockRouteProgress':
+              final out = bgProgress;
+              bgProgress = const {'advanced': 0.0};
+              return out;
             case 'getRealLocation':
               return realFix == null
                   ? {
@@ -110,21 +112,49 @@ void main() {
       s.dispose();
     },
   );
-  test('floating start consumes its launch request only once', () async {
-    final s = AppState(autoLocate: false);
-    await s.init();
-    await settle();
-    s.selectRoute(s.saveRoute('floating', [const Coord(31.23, 121.47)]));
-    calls.clear();
-    overlayStart = true;
-    NativeBridge.onEvent?.call('onResume', null);
-    await settle();
-    expect(s.running, isTrue);
-    expect(calls.where((c) => c == 'mockStart').length, 1);
-    NativeBridge.onEvent?.call('onResume', null);
-    await settle();
-    expect(calls.where((c) => c == 'mockStart').length, 1);
-    await s.stopSimulation();
-    s.dispose();
-  });
+  test(
+    'overlay startSimulation triggers two-stage start in place without relaunching app',
+    () async {
+      final s = AppState(autoLocate: false);
+      await s.init();
+      await settle();
+      s.selectRoute(
+        s.saveRoute('two-stage', [
+          Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+          Geo.wgsToGcj(const Coord(31.2300, 121.4740)),
+          Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+        ]),
+      );
+      calls.clear();
+      // 首次点按悬浮窗：仅在起点开启定点模拟
+      NativeBridge.onEvent?.call('startSimulation', null);
+      await settle();
+      expect(s.running, isTrue);
+      expect(s.engine.fixedMode, isTrue);
+      expect(s.waitingRouteStart, isTrue);
+      expect(calls, isNot(contains('takeOverlayStart')));
+
+      // 再次点按悬浮窗：开始沿路线移动并同步路线到后台原生引擎
+      NativeBridge.onEvent?.call('startSimulation', null);
+      await settle();
+      expect(s.running, isTrue);
+      expect(s.engine.fixedMode, isFalse);
+      expect(s.waitingRouteStart, isFalse);
+      expect(calls, contains('mockSetRoute'));
+
+      // 切回前台时吸收后台服务推进的里程
+      bgProgress = {
+        'advanced': 85.0,
+        'traveled': 85.0,
+        'reversing': false,
+        'laps': 0,
+      };
+      NativeBridge.onEvent?.call('onResume', null);
+      await settle();
+      expect(s.engine.traveled, greaterThanOrEqualTo(85.0));
+
+      await s.stopSimulation();
+      s.dispose();
+    },
+  );
 }

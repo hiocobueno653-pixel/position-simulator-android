@@ -8,14 +8,14 @@ import android.widget.Toast
 import com.amap.api.maps.MapsInitializer
 import com.amap.api.services.core.ServiceSettings
 import com.amap.apis.utils.core.api.AMapUtilCoreApi
-import com.tinghai.campusrun.BuildConfig
 import com.tinghai.campusrun.Graph
 import com.tinghai.campusrun.core.AmapConfig
 import java.security.MessageDigest
 
 /** No vendor API is called until explicit acceptance of the linked policy. */
 object AmapAccess {
-    val key: String get() = Graph.store.getString("amapAndroidKey")?.takeIf { AmapConfig.validKey(it) } ?: BuildConfig.AMAP_ANDROID_KEY
+    // 不内置任何高德 Key，仅使用用户在应用内「高德地图设置」中自行填写并保存于本机的 Key。
+    val key: String get() = Graph.store.getString("amapAndroidKey")?.takeIf { AmapConfig.validKey(it) } ?: ""
     val consent: Boolean get() = Graph.store.getString("amapPrivacyAgreed", "false").toBoolean()
     val ready: Boolean get() = consent && AmapConfig.validKey(key)
     fun initialize() {
@@ -68,7 +68,7 @@ object AmapAccess {
                 onChanged(); Toast.makeText(activity, "已撤回，地图已停止使用", Toast.LENGTH_SHORT).show()
             } else showConsent(activity, onChanged)
         })
-        dialog = AlertDialog.Builder(activity).setTitle("高德地图设置").setView(android.widget.ScrollView(activity).apply { addView(body) }).setNegativeButton("取消", null).setNeutralButton("使用内置 Key") { _, _ -> Graph.store.remove("amapAndroidKey"); onChanged() }.setPositiveButton("保存", null).create()
+        dialog = AlertDialog.Builder(activity).setTitle("高德地图设置").setView(android.widget.ScrollView(activity).apply { addView(body) }).setNegativeButton("取消", null).setPositiveButton("保存", null).create()
         dialog.setOnShowListener { dialog.getButton(-1).setOnClickListener {
             val value = keyInput.text.toString().trim()
             if (!AmapConfig.validKey(value)) { keyInput.error = "请输入有效的 32 位 Android SDK Key"; return@setOnClickListener }

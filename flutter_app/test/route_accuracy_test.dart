@@ -6,7 +6,6 @@ import 'package:position_simulator/src/core/models.dart';
 void main() {
   CampusRunEngine route(int Function() now) => CampusRunEngine(nowProvider: now)
     ..closedRoute = false
-    ..checkpointEnabled = false
     ..speed = 3
     ..replaceRoute([
       Geo.wgsToGcj(const Coord(31.2304, 121.4737)),
@@ -15,10 +14,10 @@ void main() {
     ]);
 
   test(
-    'system output stays on the selected map path even with legacy jitter',
+    'system output stays strictly on the selected map path without pauses or detour',
     () {
       var now = 1000000;
-      final e = route(() => now)..jitterMeters = 10;
+      final e = route(() => now);
       e.start(now);
       for (var i = 0; i < 500; i++) {
         now += 250;

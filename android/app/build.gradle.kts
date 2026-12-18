@@ -5,12 +5,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val amapProperties = Properties()
-val amapFile = rootProject.file("amap.properties")
-if (amapFile.exists()) amapFile.inputStream().use { amapProperties.load(it) }
-val amapAndroidKey = (System.getenv("AMAP_ANDROID_KEY") ?: amapProperties.getProperty("androidKey", "")).trim()
-require(amapAndroidKey.isEmpty() || amapAndroidKey.matches(Regex("[0-9a-fA-F]{32}"))) { "AMAP_ANDROID_KEY must be a 32-character Android SDK key" }
-
 android {
     namespace = "com.tinghai.campusrun"
     compileSdk = 36
@@ -21,8 +15,6 @@ android {
         targetSdk = 36
         versionCode = 40300
         versionName = "4.3.0"
-        buildConfigField("String", "AMAP_ANDROID_KEY", "\"$amapAndroidKey\"")
-        manifestPlaceholders["amapAndroidKey"] = amapAndroidKey
     }
 
     val localSigning = Properties()

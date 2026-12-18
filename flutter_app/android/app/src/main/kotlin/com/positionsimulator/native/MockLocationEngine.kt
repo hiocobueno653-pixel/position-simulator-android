@@ -1,0 +1,447 @@
+package com.positionsimulator.native
+
+import android.app.AppOpsManager
+import android.content.Context
+import android.location.Criteria
+import android.location.Location
+import android.location.LocationManager
+import android.location.provider.ProviderProperties
+import android.os.Build
+import android.os.SystemClock
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Android 标准 TestProvider 定位注入（Flutter 平台侧）。
+ *
+ * 要点：
+ *  - 同时安装 gps / network / fused 以及厂商 getAllProviders() 中可写的同类通道；
+ *  - addTestProvider 后补 setTestProviderStatus(AVAILABLE)，让监听者立即收到首个点；
+ *  - 每次 push 后回读 getLastKnownLocation，记录坐标/海拔/速度供 UI 诊断；
+ *  - 当应用退到后台、Flutter UI 定时器被系统节流时，由前台定位服务的 HandlerThread
+ *    通过 maintain() 沿已加载的 WGS-84 路线继续推进并持续投递，切回前台后再同步进度。
+ */
+class MockLocationEngine(private val ctx: Context) {
+    companion object {
+        @Volatile private var shared: MockLocationEngine? = null
+        fun get(ctx: Context): MockLocationEngine = shared ?: synchronized(this) {
+            shared ?: MockLocationEngine(ctx.applicationContext).also { shared = it }
+        }
+    }
+
+    private data class Sample(
+        val lat: Double,
+        val lng: Double,
+        val altitude: Double,
+        val accuracy: Double,
+        val speed: Double,
+        val bearing: Double,
+        val vertical: Double,
+    )
+
+    private data class RouteTrack(
+        val lats: DoubleArray,
+        val lngs: DoubleArray,
+        val alts: DoubleArray,
+        val hasAlts: BooleanArray,
+        val cumDist: DoubleArray,
+        val totalLength: Double,
+        val closed: Boolean,
+        val pingPong: Boolean,
+    )
+
+    @Volatile private var sample: Sample? = null
+    @Volatile var lastSampleAt: Long = 0
+        private set
+    private var routeTrack: RouteTrack? = null
+    private var bgLastMaintainAt: Long = 0
+    private var bgTraveled: Double = 0.0
+    private var bgReversing: Boolean = false
+    private var bgLaps: Int = 0
+    private var bgAdvancedMeters: Double = 0.0
+
+    private val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    private val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+
+    @Volatile var active: Boolean = false
+        private set
+    var lastError: String? = null
+    var lastWarning: String? = null
+    @Volatile var lastPushedAt: Long = 0
+    var lastReadback: String = ""
+    @Volatile var lastReadbackSpeed: Double? = null
+        private set
+    @Volatile var lastReadbackHasSpeed: Boolean = false
+        private set
+    var lastDelivered: Int = 0
+    var lastReadbackAltitude: Double? = null
+        private set
+    val installed = linkedSetOf<String>()
+
+    private fun providerCandidates(): List<String> {
+        val out = linkedSetOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        if (Build.VERSION.SDK_INT >= 31) out.add(LocationManager.FUSED_PROVIDER)
+        try {
+            val all = if (Build.VERSION.SDK_INT >= 31) lm.allProviders else lm.getProviders(true)
+            for (p in all ?: emptyList()) {
+                if (p.contains("gps", true) || p.contains("network", true) || p.contains("fused", true)) out.add(p)
+            }
+        } catch (_: Exception) {}
+        return out.toList()
+    }
+
+    fun isMockLocationApp(): Boolean = try {
+        appOps.checkOpNoThrow("android:mock_location", android.os.Process.myUid(), ctx.packageName) == AppOpsManager.MODE_ALLOWED
+    } catch (_: Exception) { false }
+
+    @Synchronized fun clearStaleProviders() {
+        if (active || !isMockLocationApp()) return
+        for (p in providerCandidates()) runCatching { lm.removeTestProvider(p) }
+        installed.clear()
+    }
+
+    @Synchronized fun start(): Boolean {
+        if (active) return true
+        if (!isMockLocationApp()) {
+            lastError = "请在开发者选项中将位置模拟设为模拟位置信息应用"
+            return false
+        }
+        clearStaleProviders()
+        lastWarning = null
+        for (p in providerCandidates()) {
+            try {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    lm.addTestProvider(
+                        p,
+                        ProviderProperties.Builder()
+                            .setHasAltitudeSupport(true).setHasSpeedSupport(true).setHasBearingSupport(true)
+                            .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
+                            .setAccuracy(ProviderProperties.ACCURACY_FINE).build()
+                    )
+                } else {
+                    @Suppress("DEPRECATION", "WrongConstant")
+                    lm.addTestProvider(p, false, false, false, false, true, true, true, Criteria.POWER_LOW, Criteria.ACCURACY_FINE)
+                }
+                installed.add(p)
+                lm.setTestProviderEnabled(p, true)
+                if (Build.VERSION.SDK_INT >= 31) {
+                    runCatching { lm.setTestProviderStatus(p, android.location.LocationProvider.AVAILABLE, null, SystemClock.elapsedRealtime()) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    runCatching { lm.setTestProviderStatus(p, android.location.LocationProvider.AVAILABLE, null, SystemClock.elapsedRealtime()) }
+                }
+            } catch (e: SecurityException) {
+                lastError = "未将本应用设为模拟位置信息应用：${e.message}"
+                stop()
+                return false
+            } catch (e: Exception) {
+                installed.remove(p)
+                runCatching { lm.removeTestProvider(p) }
+                lastWarning = "$p 通道不可用：${e.message}"
+            }
+        }
+        if (installed.isEmpty()) {
+            lastError = "当前系统没有可用的模拟定位通道"
+            return false
+        }
+        active = true
+        lastError = null
+        return true
+    }
+
+    @Synchronized fun setRoute(
+        rawPoints: List<Map<*, *>>,
+        closed: Boolean,
+        pingPong: Boolean,
+        traveled: Double,
+        reversing: Boolean,
+        laps: Int,
+    ) {
+        if (rawPoints.size < 2) {
+            routeTrack = null
+            bgAdvancedMeters = 0.0
+            return
+        }
+        val extra = if (closed) 1 else 0
+        val count = rawPoints.size + extra
+        val lats = DoubleArray(count)
+        val lngs = DoubleArray(count)
+        val alts = DoubleArray(count)
+        val hasAlts = BooleanArray(count)
+        for (i in rawPoints.indices) {
+            val pt = rawPoints[i]
+            lats[i] = (pt["lat"] as? Number)?.toDouble() ?: return
+            lngs[i] = (pt["lng"] as? Number)?.toDouble() ?: return
+            val alt = (pt["altitude"] as? Number)?.toDouble()
+            hasAlts[i] = alt != null && alt.isFinite()
+            alts[i] = alt ?: 0.0
+        }
+        if (closed) {
+            lats[count - 1] = lats[0]
+            lngs[count - 1] = lngs[0]
+            alts[count - 1] = alts[0]
+            hasAlts[count - 1] = hasAlts[0]
+        }
+        val cum = DoubleArray(count)
+        var acc = 0.0
+        for (i in 1 until count) {
+            acc += haversineMeters(lats[i - 1], lngs[i - 1], lats[i], lngs[i])
+            cum[i] = acc
+        }
+        if (acc <= 0.5) {
+            routeTrack = null
+            return
+        }
+        routeTrack = RouteTrack(lats, lngs, alts, hasAlts, cum, acc, closed, !closed && pingPong)
+        bgTraveled = traveled.coerceIn(0.0, acc)
+        bgReversing = !closed && pingPong && reversing
+        bgLaps = laps.coerceAtLeast(0)
+        bgAdvancedMeters = 0.0
+        bgLastMaintainAt = SystemClock.elapsedRealtime()
+    }
+
+    @Synchronized fun clearRoute() {
+        routeTrack = null
+        bgAdvancedMeters = 0.0
+    }
+
+    @Synchronized fun consumeRouteProgress(): Map<String, Any> {
+        val out = mapOf<String, Any>(
+            "advanced" to bgAdvancedMeters,
+            "traveled" to bgTraveled,
+            "reversing" to bgReversing,
+            "laps" to bgLaps,
+        )
+        bgAdvancedMeters = 0.0
+        return out
+    }
+
+    @Synchronized fun push(
+        lat: Double, lng: Double, altitude: Double, accuracy: Double,
+        speed: Double, bearing: Double, accuracyVertical: Double,
+        traveled: Double? = null, reversing: Boolean? = null, laps: Int? = null,
+    ): Boolean {
+        if (!active) return false
+        sample = Sample(lat, lng, altitude, accuracy, speed, bearing, accuracyVertical)
+        val nowMono = SystemClock.elapsedRealtime()
+        lastSampleAt = nowMono
+        bgLastMaintainAt = nowMono
+        if (traveled != null && traveled.isFinite()) bgTraveled = traveled.coerceAtLeast(0.0)
+        if (reversing != null) bgReversing = reversing
+        if (laps != null && laps >= 0) bgLaps = laps
+        bgAdvancedMeters = 0.0
+        return publish(lat, lng, altitude, accuracy, speed, bearing, accuracyVertical)
+    }
+
+    @Synchronized fun maintain() {
+        if (!active || System.currentTimeMillis() - lastPushedAt < 200) return
+        val s = sample ?: return
+        val nowMono = SystemClock.elapsedRealtime()
+        val age = (nowMono - lastSampleAt).coerceAtLeast(0L)
+        if (age <= 750L || s.speed <= 0.001) {
+            bgLastMaintainAt = nowMono
+            publish(s.lat, s.lng, s.altitude, s.accuracy, s.speed, s.bearing, s.vertical)
+            return
+        }
+
+        // Flutter UI isolate 在后台可能被系统节流。优先沿 WGS-84 路线推进以保证不偏离轨迹，
+        // 若未加载路线则按最后速度与航向平滑外推。
+        val track = routeTrack
+        if (track != null && track.totalLength > 0.5) {
+            val dt = ((nowMono - bgLastMaintainAt).coerceIn(0L, 2000L)) / 1000.0
+            bgLastMaintainAt = nowMono
+            val step = s.speed.coerceAtLeast(0.0) * dt
+            var effectiveSpeed = s.speed
+            if (step > 0.0) {
+                if (track.closed) {
+                    bgTraveled += step
+                    bgAdvancedMeters += step
+                    while (bgTraveled >= track.totalLength) {
+                        bgTraveled -= track.totalLength
+                        bgLaps++
+                    }
+                } else if (track.pingPong) {
+                    var rem = step
+                    bgAdvancedMeters += step
+                    while (rem > 0.0) {
+                        if (!bgReversing) {
+                            val toEnd = track.totalLength - bgTraveled
+                            if (rem >= toEnd) {
+                                rem -= toEnd
+                                bgTraveled = track.totalLength
+                                bgReversing = true
+                            } else {
+                                bgTraveled += rem
+                                rem = 0.0
+                            }
+                        } else {
+                            val toStart = bgTraveled
+                            if (rem >= toStart) {
+                                rem -= toStart
+                                bgTraveled = 0.0
+                                bgReversing = false
+                                bgLaps++
+                            } else {
+                                bgTraveled -= rem
+                                rem = 0.0
+                            }
+                        }
+                    }
+                } else {
+                    val remaining = max(0.0, track.totalLength - bgTraveled)
+                    val move = min(step, remaining)
+                    bgTraveled += move
+                    bgAdvancedMeters += move
+                    if (bgTraveled >= track.totalLength - 1e-4) {
+                        bgTraveled = track.totalLength
+                        effectiveSpeed = 0.0
+                    }
+                }
+            }
+            val pos = sampleTrack(track, bgTraveled, bgReversing, s.altitude, s.bearing)
+            publish(pos[0], pos[1], pos[2], s.accuracy, effectiveSpeed, pos[3], s.vertical)
+            return
+        }
+
+        val seconds = age / 1000.0
+        val distance = s.speed.coerceAtLeast(0.0) * seconds
+        val radians = Math.toRadians(s.bearing)
+        val north = distance * cos(radians)
+        val east = distance * sin(radians)
+        val lat = s.lat + north / 111_111.0
+        val cosLat = cos(Math.toRadians(s.lat)).coerceAtLeast(1e-6)
+        val lng = s.lng + east / (111_111.0 * cosLat)
+        publish(
+            lat.coerceIn(-90.0, 90.0),
+            (((lng + 180.0) % 360.0 + 360.0) % 360.0) - 180.0,
+            s.altitude, s.accuracy, s.speed, s.bearing, s.vertical,
+        )
+    }
+
+    private fun sampleTrack(
+        track: RouteTrack,
+        distance: Double,
+        reversing: Boolean,
+        fallbackAlt: Double,
+        fallbackBearing: Double,
+    ): DoubleArray {
+        val d = distance.coerceIn(0.0, track.totalLength)
+        var lo = 0
+        var hi = track.cumDist.size - 2
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (track.cumDist[mid + 1] < d) lo = mid + 1 else hi = mid
+        }
+        val segStart = track.cumDist[lo]
+        val segLen = (track.cumDist[lo + 1] - segStart).coerceAtLeast(1e-6)
+        val t = ((d - segStart) / segLen).coerceIn(0.0, 1.0)
+        val lat = track.lats[lo] + (track.lats[lo + 1] - track.lats[lo]) * t
+        val lng = track.lngs[lo] + (track.lngs[lo + 1] - track.lngs[lo]) * t
+        val alt = if (track.hasAlts[lo] && track.hasAlts[lo + 1]) {
+            track.alts[lo] + (track.alts[lo + 1] - track.alts[lo]) * t
+        } else {
+            fallbackAlt
+        }
+        val rawBearing = if (segLen > 1e-4) {
+            bearingDegrees(track.lats[lo], track.lngs[lo], track.lats[lo + 1], track.lngs[lo + 1])
+        } else {
+            fallbackBearing
+        }
+        val bearing = if (reversing) (rawBearing + 180.0) % 360.0 else rawBearing
+        return doubleArrayOf(lat, lng, alt, bearing)
+    }
+
+    private fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
+        return 2 * r * atan2(sqrt(a), sqrt(max(0.0, 1.0 - a)))
+    }
+
+    private fun bearingDegrees(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val p1 = Math.toRadians(lat1)
+        val p2 = Math.toRadians(lat2)
+        val dL = Math.toRadians(lng2 - lng1)
+        val y = sin(dL) * cos(p2)
+        val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dL)
+        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
+    }
+
+    private fun publish(
+        lat: Double, lng: Double, altitude: Double, accuracy: Double,
+        speed: Double, bearing: Double, accuracyVertical: Double,
+    ): Boolean {
+        if (!active) return false
+        val enabled = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else lm.isProviderEnabled("gps")
+        if (!enabled) {
+            lastError = "系统定位已关闭"
+            stop()
+            return false
+        }
+        if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+            lastError = "拒绝输出无效位置数据"
+            stop()
+            return false
+        }
+        var delivered = 0
+        for (p in installed.toList()) {
+            try {
+                val l = Location(p)
+                l.latitude = lat
+                l.longitude = lng
+                l.altitude = altitude
+                l.accuracy = accuracy.toFloat()
+                l.speed = speed.coerceAtLeast(0.0).toFloat()
+                l.bearing = ((bearing % 360 + 360) % 360).toFloat()
+                l.time = System.currentTimeMillis()
+                l.elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+                l.verticalAccuracyMeters = accuracyVertical.coerceAtLeast(1.0).toFloat()
+                l.speedAccuracyMetersPerSecond = 0.1f
+                l.bearingAccuracyDegrees = 1f
+                if (Build.VERSION.SDK_INT >= 31) l.isMock = true
+                lm.setTestProviderLocation(p, l)
+                delivered++
+            } catch (e: SecurityException) {
+                lastError = "模拟位置权限已撤销；重新授权后将自动清理残留定位通道"
+                stop()
+                return false
+            } catch (e: Exception) {
+                lastError = e.message
+            }
+        }
+        lastDelivered = delivered
+        if (delivered < installed.size) lastWarning = "仅成功投递 $delivered/${installed.size} 个模拟通道，请检查定位诊断"
+        lastPushedAt = System.currentTimeMillis()
+        if (delivered == 0) {
+            active = false
+            return false
+        }
+        lastError = null
+        try {
+            val first = installed.firstOrNull()
+            val got = if (first != null) lm.getLastKnownLocation(first) else null
+            lastReadback = if (got == null) "无回读" else "%.7f,%.7f".format(java.util.Locale.US, got.latitude, got.longitude)
+            lastReadbackAltitude = got?.takeIf { it.hasAltitude() }?.altitude
+            lastReadbackHasSpeed = got?.hasSpeed() == true
+            lastReadbackSpeed = got?.takeIf { it.hasSpeed() }?.speed?.toDouble()
+        } catch (_: Exception) {}
+        return true
+    }
+
+    @Synchronized fun stop() {
+        active = false
+        sample = null
+        routeTrack = null
+        bgAdvancedMeters = 0.0
+        for (p in installed.toList()) {
+            runCatching { lm.setTestProviderEnabled(p, false) }
+            runCatching { lm.removeTestProvider(p); installed.remove(p) }
+        }
+    }
+}

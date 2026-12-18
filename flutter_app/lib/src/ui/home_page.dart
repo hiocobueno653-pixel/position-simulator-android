@@ -172,7 +172,9 @@ class _HomePageState extends State<HomePage> {
           children: [
             _switchRow(
               title: '定点模式',
-              subtitle: e.fixedMode ? '位置保持不动 · 速度/步数为 0' : '按路线模拟',
+              subtitle: e.fixedMode
+                  ? '仅保持起点定位 · 速度/步数为 0'
+                  : '先模拟起点，确认后再次点击开始路线',
               value: e.fixedMode,
               onChanged: e.running
                   ? null
@@ -181,16 +183,6 @@ class _HomePageState extends State<HomePage> {
                       state.saveSettings();
                       state.touch();
                     },
-            ),
-            _switchRow(
-              title: '打卡点停顿',
-              subtitle: '每圈 ${e.checkpointCount} 处 · 已停 ${e.pauseCount} 次',
-              value: e.checkpointEnabled,
-              onChanged: (v) {
-                e.checkpointEnabled = v;
-                state.saveSettings();
-                state.touch();
-              },
             ),
           ],
         ),
@@ -409,16 +401,35 @@ class _HomePageState extends State<HomePage> {
               Expanded(
                 flex: 3,
                 child: _StartSimulationButton(
-                  running: running,
+                  label: !running
+                      ? (state.hasMovableRoute ? '模拟起点' : '开始模拟')
+                      : state.waitingRouteStart
+                      ? '开始路线'
+                      : '停止模拟',
+                  icon: !running
+                      ? Icons.my_location_rounded
+                      : state.waitingRouteStart
+                      ? Icons.route_rounded
+                      : Icons.stop_rounded,
+                  color: !running
+                      ? Palette.primary
+                      : state.waitingRouteStart
+                      ? Palette.ok
+                      : Palette.error,
                   busy: state.starting,
                   onTap: () async {
-                    if (e.running) {
-                      await state.stopSimulation();
-                    } else {
-                      final ok = await state.startSimulation();
+                    if (!e.running) {
+                      final ok = await state.startPointSimulation();
                       if (!ok && state.message != null && mounted) {
                         _toast(state.message!);
                       }
+                    } else if (state.waitingRouteStart) {
+                      final ok = await state.startRouteAfterPointSimulation();
+                      if (!ok && state.message != null && mounted) {
+                        _toast(state.message!);
+                      }
+                    } else {
+                      await state.stopSimulation();
                     }
                   },
                 ),
@@ -427,23 +438,32 @@ class _HomePageState extends State<HomePage> {
               Expanded(
                 flex: 2,
                 child: PillButton(
-                  label: running
-                      ? (e.userPaused ? '继续' : '暂停')
-                      : '刷新状态',
-                  icon: running
-                      ? (e.userPaused
+                  label: !running
+                      ? '刷新状态'
+                      : state.waitingRouteStart
+                      ? '停止'
+                      : (e.userPaused ? '继续' : '暂停'),
+                  icon: !running
+                      ? Icons.refresh_rounded
+                      : state.waitingRouteStart
+                      ? Icons.stop_rounded
+                      : (e.userPaused
                             ? Icons.play_arrow_rounded
-                            : Icons.pause_rounded)
-                      : Icons.refresh_rounded,
-                  onTap: running ? state.pauseOrResume : state.refreshStatus,
+                            : Icons.pause_rounded),
+                  danger: state.waitingRouteStart,
+                  onTap: !running
+                      ? state.refreshStatus
+                      : state.waitingRouteStart
+                      ? state.stopSimulation
+                      : state.pauseOrResume,
                 ),
               ),
             ],
           ),
-          if (running) ...[
+          if (running && e.paceVariationActive) ...[
             const SizedBox(height: 10),
             Text(
-              '${e.pauseCount} 次暂停 · ${e.pauseCount > 0 ? '最近 ${e.pauseRemaining().toStringAsFixed(1)}s' : '无停留'}',
+              '自然变速中 · 实时 ${e.sampleSpeed().toStringAsFixed(2)} m/s（设定 ${e.speed.toStringAsFixed(2)} m/s）',
               style: IosText.caption,
             ),
           ],
@@ -617,6 +637,13 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
+          if (e.activityMode == 'run' && e.closedRoute) ...[
+            const SizedBox(height: 6),
+            Text(
+              '跑步闭合路线自动启用自然变速：每圈平缓加减速，单圈均速校正接近设定值',
+              style: IosText.caption.copyWith(color: Palette.primary),
+            ),
+          ],
         ],
       ),
     );
@@ -820,9 +847,10 @@ class _HomePageState extends State<HomePage> {
                     '1. 允许精确定位权限，并开启系统定位。\n'
                     '2. 在开发者选项 → 选择模拟位置信息应用 → 选「位置模拟」。\n'
                     '3. 路线 → 新建路线，添加至少 2 个点（≥30 米）；单点保存为定点位置。\n'
-                    '4. 首页设置速度、步数与路线模式后开始，可在通知栏暂停／继续或停止。\n'
-                    '5. 地图选点可自动获取地面海拔，来源为 Open-Meteo / Copernicus DEM；支持手动海拔覆盖。\n'
-                    '6. NFC 工具支持普通文字／网址标签读写和手机标签模拟。\n\n'
+                    '4. 首页点击「模拟起点」先在起点生效，确认位置无误后再点击「开始路线」开始移动。\n'
+                    '5. 跑步闭合路线默认开启自然变速：每圈随机平缓加减速，单圈平均速度自动校正至接近设定值。\n'
+                    '6. 退到后台或锁屏时由前台定位服务持续推进；悬浮控制窗可在后台直接操作且不会跳回应用。\n'
+                    '7. 地图选点可自动获取地面海拔，来源为 Open-Meteo / Copernicus DEM；支持手动海拔覆盖。\n\n'
                     '第三方应用可识别 Mock 标记并拒绝，本应用不绕过系统风控。',
                     style: TextStyle(
                       fontSize: 15,
@@ -1003,11 +1031,15 @@ class _ProgressDroplet extends StatelessWidget {
 
 /// 主操作按钮：带水滴涟漪和弹簧缩放。
 class _StartSimulationButton extends StatefulWidget {
-  final bool running;
+  final String label;
+  final IconData icon;
+  final Color color;
   final bool busy;
   final VoidCallback onTap;
   const _StartSimulationButton({
-    required this.running,
+    required this.label,
+    required this.icon,
+    required this.color,
     required this.busy,
     required this.onTap,
   });
@@ -1022,10 +1054,9 @@ class _StartSimulationButtonState extends State<_StartSimulationButton> {
 
   @override
   Widget build(BuildContext context) {
-    final running = widget.running;
-    final bg = running ? Palette.error : Palette.primary;
-    final label = running ? '停止模拟' : '开始模拟';
-    final icon = running ? Icons.stop_rounded : Icons.play_arrow_rounded;
+    final bg = widget.color;
+    final label = widget.label;
+    final icon = widget.icon;
     return LayoutBuilder(
       builder: (context, constraints) {
         return ClipRRect(
@@ -1295,7 +1326,9 @@ class _FixedJoystickState extends State<_FixedJoystick> {
   @override
   void dispose() {
     _holdTimer?.cancel();
-    state.releaseJoystick();
+    if (_dragging) {
+      state.engine.releaseJoystick();
+    }
     super.dispose();
   }
 

@@ -1,4 +1,4 @@
-package com.tinghai.campusrun.native
+package com.positionsimulator.native
 
 import android.app.Activity
 import android.Manifest

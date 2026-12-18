@@ -28,18 +28,16 @@ class DiagnosticsPage extends StatelessWidget {
           ['最后投递', '${n['lastDelivered'] ?? 0} 通道 · ${n['lastPushedAt'] ?? 0}'],
           ['系统回读', '${n['lastReadback'] ?? ''}'],
           ['系统回读海拔', '${n['lastReadbackAltitude'] ?? '—'} 米'],
+          [
+            '系统回读速度',
+            n['lastReadbackHasSpeed'] == true &&
+                    n['lastReadbackSpeed'] is num
+                ? '${(n['lastReadbackSpeed'] as num).toStringAsFixed(2)} m/s'
+                : '—',
+          ],
           ['海拔来源', state.engine.terrainAltitude ? '地形高程／缺失时手动值' : '手动设定'],
           ['lastError', '${n['lastError'] ?? ''}'],
           ['lastWarning', '${n['lastWarning'] ?? ''}'],
-          [
-            'NFC',
-            '${n['hasNfc'] == true ? '有' : '无'} · ${n['nfcEnabled'] == true ? '开' : '关'}',
-          ],
-          [
-            'HCE 支持',
-            '${n['hceSupported'] == true ? '是' : '否'} · ${n['hceEnabled'] == true ? '已启用' : '未启用'}',
-          ],
-          ['Reader', (n['readerOn'] == true ? '运行' : '停止')],
           ['悬浮窗权限', (n['overlayAllowed'] == true ? '已允许' : '未允许')],
         ];
         return Scaffold(

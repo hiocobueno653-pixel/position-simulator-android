@@ -6,20 +6,19 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/engine.dart';
+import '../core/geo.dart';
 import '../core/models.dart';
 import '../core/motion_sim.dart';
-import '../core/ndef_codec.dart';
 import '../core/route_geometry.dart';
-import '../platform/native_bridge.dart';
 import '../platform/amap.dart';
-import '../core/geo.dart';
 import '../platform/elevation.dart';
+import '../platform/native_bridge.dart';
 
 /// 全局应用状态：Dart 引擎 + 路线库 + 记录 + 与 Android 平台桥的状态。
 class AppState extends ChangeNotifier {
   AppState({this.autoLocate = true});
   final bool autoLocate;
-  bool _disposed = false, _resuming = false, _overlayStartRequested = false;
+  bool _disposed = false, _resuming = false;
   int _realEpoch = 0;
   Coord? realLocation;
   double? realAccuracy;
@@ -35,7 +34,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.2.0';
+  String appVersion = '5.2.1';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -69,19 +68,10 @@ class AppState extends ChangeNotifier {
   static const _kRecords = 'position_simulator.records.v1';
   static const _kConfig = 'position_simulator.config.v1';
   static const _kRoute = 'position_simulator.route.v1';
-  static const _kNfcText = 'position_simulator.nfc.text';
-  static const _kNfcUri = 'position_simulator.nfc.uriMode';
-  static const _kNfcEnabled = 'position_simulator.nfc.enabled';
   static const _kMotionEnabled = 'position_simulator.motion.enabled';
   static const _kMotionProfile = 'position_simulator.motion.profile';
   static const _kReduceTransparency = 'position_simulator.ui.reduceTransparency';
   static const _kHapticFeedback = 'position_simulator.ui.hapticFeedback';
-
-  String nfcText = '位置模拟 NFC';
-  bool nfcUriMode = false;
-  bool nfcEnabled = false;
-  String nfcReadResult = '';
-  String nfcWriteResult = '';
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -98,17 +88,27 @@ class AppState extends ChangeNotifier {
   bool get running => engine.running;
   bool get starting => _startTask != null;
   bool get busy => running || starting;
+
+  /// 已在起点开启模拟且当前加载了有效路线，再次点击即可沿路线移动。
+  bool get waitingRouteStart =>
+      running &&
+      engine.fixedMode &&
+      engine.routeSize >= 2 &&
+      engine.routeLength >= 30.0;
+
+  /// 当前是否加载了可沿途移动的有效路线。
+  bool get hasMovableRoute =>
+      engine.routeSize >= 2 && engine.routeLength >= 30.0;
+
   int get recommendedCooldownSeconds => lastJumpDistanceMeters == null
       ? 0
       : Geo.recommendedCooldownSeconds(lastJumpDistanceMeters!);
+
   bool get mockAllowed => native['mockAllowed'] == true;
   bool get locationEnabled => native['locationEnabled'] == true;
   bool get fineLocation => native['fineLocation'] == true;
   bool get overlayAllowed => native['overlayAllowed'] == true;
   bool get overlayVisible => native['overlayVisible'] == true;
-  bool get hasNfc => native['hasNfc'] == true;
-  bool get nfcOn => native['nfcEnabled'] == true;
-  bool get hceSupported => native['hceSupported'] == true;
   String get lastReadback => '${native['lastReadback'] ?? ''}';
   int get lastDelivered => (native['lastDelivered'] as num?)?.toInt() ?? 0;
 
@@ -132,33 +132,19 @@ class AppState extends ChangeNotifier {
     elevationConsent = _prefs?.getBool('terrain.consent') ?? false;
     NativeBridge.attach();
     NativeBridge.onEvent = (method, args) {
-      if (method == 'stopSimulation') stopSimulation();
-      if (method == 'togglePause' && running) pauseOrResume();
+      if (method == 'stopSimulation') unawaited(stopSimulation());
+      if (method == 'startSimulation') unawaited(handleOverlayPrimaryAction());
+      if (method == 'togglePause' && running) {
+        if (waitingRouteStart) {
+          unawaited(startRouteAfterPointSimulation());
+        } else {
+          pauseOrResume();
+        }
+      }
       if (method == 'onResume' || method == 'onPermissionResult') {
         if (initialized) unawaited(_resumeNative());
       }
       if (method == 'overlayChanged') unawaited(refreshStatus());
-      if (method == 'nfcTag' && args is Map) {
-        try {
-          final list = (args['bytes'] as List).cast<int>();
-          final bytes = Uint8List.fromList(list);
-          final entries = NdefCodec.decode(bytes);
-          nfcReadResult =
-              'UID：${args['uid'] ?? ''}\n技术：${args['tech'] ?? ''}\nNDEF：${bytes.length} 字节\n\n'
-              '${entries.map((e) => '${e.kind}\n${e.value}').join('\n\n')}';
-        } catch (e) {
-          nfcReadResult = '已读到标签，但 NDEF 解码失败：$e';
-        }
-        _notify();
-      }
-      if (method == 'nfcError') {
-        nfcReadResult = '${args ?? 'NFC 读取失败'}';
-        _notify();
-      }
-      if (method == 'nfcWriteResult' && args is Map) {
-        nfcWriteResult = '${args['message'] ?? ''}';
-        _notify();
-      }
     };
     await refreshStatus();
     if (_disposed) return;
@@ -177,15 +163,28 @@ class AppState extends ChangeNotifier {
     if (_resuming || _disposed) return;
     _resuming = true;
     try {
+      if (running && !engine.fixedMode && !engine.userPaused) {
+        final prog = await NativeBridge.tryCall('mockRouteProgress');
+        if (!_disposed && prog is Map) {
+          final advanced = (prog['advanced'] as num?)?.toDouble() ?? 0.0;
+          if (advanced > 0.5) {
+            engine.syncFromBackground(
+              traveledMeters:
+                  (prog['traveled'] as num?)?.toDouble() ?? engine.traveled,
+              reversingState: prog['reversing'] == true,
+              completedLaps: (prog['laps'] as num?)?.toInt() ?? engine.laps,
+              addedDistance: advanced,
+              now: _now(),
+            );
+            if (!engine.running) {
+              await _finishRun();
+            }
+          }
+        }
+      }
       await refreshStatus();
       if (_disposed) return;
-      final pending = await NativeBridge.call('takeOverlayStart');
-      if (_disposed) return;
-      _overlayStartRequested = _overlayStartRequested || pending == true;
-      if (_overlayStartRequested) {
-        final ok = await startSimulation();
-        _overlayStartRequested = !ok && !fineLocation;
-      } else if (autoLocate &&
+      if (autoLocate &&
           !previewSelectedRoute &&
           !busy &&
           native['mockActive'] != true &&
@@ -325,9 +324,6 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
 
     try {
-      nfcText = p.getString(_kNfcText) ?? '位置模拟 NFC';
-      nfcUriMode = p.getBool(_kNfcUri) ?? false;
-      nfcEnabled = p.getBool(_kNfcEnabled) ?? false;
       motion.enabled = p.getBool(_kMotionEnabled) ?? false;
       motion.profile = (p.getInt(_kMotionProfile) ?? 0).clamp(0, 3);
       _savedMotionEnabled = motion.enabled;
@@ -395,12 +391,6 @@ class AppState extends ChangeNotifier {
     hapticFeedback = value;
     _prefs?.setBool(_kHapticFeedback, value);
     _notify();
-  }
-
-  void saveNfc() {
-    _prefs?.setString(_kNfcText, nfcText);
-    _prefs?.setBool(_kNfcUri, nfcUriMode);
-    _prefs?.setBool(_kNfcEnabled, nfcEnabled);
   }
 
   Future<void> allowElevation() async {
@@ -590,6 +580,7 @@ class AppState extends ChangeNotifier {
   }
 
   void applySpeedPreset(SpeedPreset preset) {
+    engine.activityMode = preset.activityMode;
     engine.speed = preset.speedMps;
     engine.cadence = preset.recommendedCadence;
     saveSettings();
@@ -631,6 +622,41 @@ class AppState extends ChangeNotifier {
 
   // ===================== simulation =====================
 
+  Map<String, Object> _mockPushPayload(SimLocation loc) => {
+    ...loc.toMap(),
+    'traveled': engine.traveled,
+    'reversing': engine.reversing,
+    'laps': engine.laps,
+  };
+
+  Map<String, Object> _nativeRoutePayload() {
+    if (engine.fixedMode || engine.routeSize < 2) {
+      return const {'points': <Map<String, Object>>[]};
+    }
+    final pts = <Map<String, Object>>[];
+    for (final c in engine.snapshotRoute()) {
+      final w = Geo.mapToSystem(c);
+      pts.add({
+        'lat': w.lat,
+        'lng': w.lng,
+        if (c.altitude != null) 'altitude': c.altitude!,
+      });
+    }
+    return {
+      'points': pts,
+      'closed': engine.closedRoute,
+      'pingPong': engine.roundTrip,
+      'traveled': engine.traveled,
+      'reversing': engine.reversing,
+      'laps': engine.laps,
+    };
+  }
+
+  Future<void> _syncOverlayState() => NativeBridge.tryCall('overlayState', {
+    'paused': engine.userPaused,
+    'waitingRoute': waitingRouteStart,
+  });
+
   Future<bool> startSimulation() async {
     if (running) return true;
     if (_startTask != null) return _startTask!;
@@ -644,6 +670,71 @@ class AppState extends ChangeNotifier {
       _startTask = null;
       _notify();
     }
+  }
+
+  /// 二段启动第一步：点击模拟时仅在起点开启定点模拟，不立即沿路线移动。
+  Future<bool> startPointSimulation() async {
+    if (running) return true;
+    if (engine.routeSize == 0) {
+      if (realMapCoordinate == null) await locateReal(requestPermission: true);
+      final origin = realMapCoordinate;
+      if (origin != null) engine.replaceRoute([origin]);
+    }
+    if (engine.routeSize == 0) {
+      message = '请先获取真实位置，或在路线中选择一个起点';
+      _notify();
+      return false;
+    }
+    engine.fixedMode = true;
+    previewSelectedRoute = true;
+    saveSettings();
+    _notify();
+    return startSimulation();
+  }
+
+  /// 二段启动第二步：确认起点定位生效后，再次点击开始沿路线移动。
+  Future<bool> startRouteAfterPointSimulation() async {
+    if (!running) {
+      engine.fixedMode = false;
+      saveSettings();
+      return startSimulation();
+    }
+    if (!engine.fixedMode) return true;
+    if (!engine.beginRouteFromFixed(_now())) {
+      message = engine.lastStopReason ?? '请选择有效路线';
+      _notify();
+      return false;
+    }
+    previewSelectedRoute = true;
+    message = null;
+    _tickCount = 0;
+    saveSettings();
+    await NativeBridge.tryCall('mockSetRoute', _nativeRoutePayload());
+    final first = await NativeBridge.mockPush(
+      _mockPushPayload(engine.makeLocation()),
+    );
+    _readPush(first);
+    if (first['ok'] != true) {
+      message = '${first['error'] ?? '位置输出失败'}';
+      engine.stopWithReason(message ?? '位置输出失败');
+      await _finishRun();
+      return false;
+    }
+    await _syncOverlayState();
+    _notify();
+    return true;
+  }
+
+  /// 悬浮窗/快捷入口主按钮动作：待机→模拟起点；已模拟起点且有路线→开始路线；移动中→暂停/继续。
+  Future<bool> handleOverlayPrimaryAction() async {
+    if (!running) {
+      return startPointSimulation();
+    }
+    if (waitingRouteStart) {
+      return startRouteAfterPointSimulation();
+    }
+    pauseOrResume();
+    return true;
   }
 
   Future<bool> _startSafely(int generation) async {
@@ -749,8 +840,11 @@ class AppState extends ChangeNotifier {
     _lastRunNotified = false;
     _tickCount = 0;
     _pendingImmediatePush = false;
+    await NativeBridge.tryCall('mockSetRoute', _nativeRoutePayload());
     // 首次定位点必须在 startSimulation 返回成功之前送进系统：否则到下一 tick 前有 1 秒空窗。
-    final first = await NativeBridge.mockPush(engine.makeLocation().toMap());
+    final first = await NativeBridge.mockPush(
+      _mockPushPayload(engine.makeLocation()),
+    );
     if (generation != _generation || _disposed) {
       throw StateError('模拟启动已取消');
     }
@@ -763,7 +857,7 @@ class AppState extends ChangeNotifier {
     }
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(milliseconds: 250), (_) => _tick());
-    await NativeBridge.tryCall('overlayState', false);
+    await _syncOverlayState();
     message = null;
     _notify();
     return true;
@@ -785,7 +879,7 @@ class AppState extends ChangeNotifier {
     try {
       engine.tick(_now());
       final loc = engine.makeLocation();
-      final res = await NativeBridge.mockPush(loc.toMap());
+      final res = await NativeBridge.mockPush(_mockPushPayload(loc));
       if (generation != _generation || _disposed) return;
       _readPush(res);
       if (res['ok'] != true) {
@@ -818,7 +912,7 @@ class AppState extends ChangeNotifier {
   void pauseOrResume() {
     if (!running) return;
     engine.togglePause(_now());
-    unawaited(NativeBridge.tryCall('overlayState', engine.userPaused));
+    unawaited(_syncOverlayState());
     // Publish speed=0 immediately instead of waiting for the next timer tick.
     _requestImmediatePush();
     _notify();
@@ -829,6 +923,8 @@ class AppState extends ChangeNotifier {
       ...native,
       'mockActive': data['ok'] == true,
       'lastReadback': data['readback'],
+      'lastReadbackSpeed': data['speed'],
+      'lastReadbackHasSpeed': data['hasSpeed'],
       'lastDelivered': data['delivered'],
       'lastReadbackAltitude': data['altitude'],
     };
@@ -874,13 +970,17 @@ class AppState extends ChangeNotifier {
           laps: engine.laps,
           duration: engine.elapsedMillis ~/ 1000,
           reason: engine.lastStopReason ?? '停止',
+          activityMode: engine.activityMode,
         ),
       );
       if (records.length > 200) records = records.sublist(0, 200);
       _saveRecords();
     }
     await refreshStatus();
-    await NativeBridge.tryCall('overlayState', false);
+    await NativeBridge.tryCall('overlayState', {
+      'paused': false,
+      'waitingRoute': false,
+    });
     if (autoLocate && !_disposed) unawaited(locateReal());
     _notify();
   }
@@ -932,30 +1032,6 @@ class AppState extends ChangeNotifier {
     return b.toString();
   }
 
-  // ===================== NFC =====================
-
-  Future<Map<String, dynamic>> nfcSetEnabled(bool on) async {
-    if (on) await nfcConfigure(nfcText, nfcUriMode);
-    final r = await NativeBridge.call('nfcSetEnabled', on);
-    if (_disposed) return {'ok': false};
-    if (r is Map && r['ok'] == true) {
-      nfcEnabled = on;
-      saveNfc();
-      await refreshStatus();
-    }
-    return r is Map ? Map<String, dynamic>.from(r) : {'ok': false};
-  }
-
-  Future<void> nfcConfigure(String text, bool uriMode) async {
-    final bytes = uriMode ? NdefCodec.uri(text) : NdefCodec.text(text);
-    if (bytes.length > 4096) throw ArgumentError('模拟标签最多支持 4096 个 NDEF 字节');
-    nfcText = text;
-    nfcUriMode = uriMode;
-    saveNfc();
-    await NativeBridge.call('nfcConfigure', {'text': text, 'uri': uriMode});
-    _notify();
-  }
-
   // ===================== summaries =====================
 
   String get statusLabel {
@@ -964,16 +1040,16 @@ class AppState extends ChangeNotifier {
     }
     if (starting) return '正在启动模拟定位…';
     if (engine.running && engine.userPaused) return '已暂停 · 位置保持不动';
-    if (engine.running && engine.paused) {
-      return '打卡点停留中 · 剩 ${engine.pauseRemaining().toStringAsFixed(1)}s';
-    }
+    if (waitingRouteStart) return '已在起点模拟定位 · 再次点击开始路线';
     if (engine.running && engine.fixedMode) return '定点模拟运行中 · 位置保持不动';
     if (engine.running) {
-      if (engine.closedRoute) return '模拟定位运行中 · ${engine.laps} 圈';
+      if (engine.closedRoute) {
+        return '${engine.activityTitle}定位运行中 · ${engine.laps} 圈';
+      }
       if (engine.roundTrip) {
         return '往返模拟运行中 · ${engine.reversing ? '返程' : '去程'} · ${engine.laps} 趟';
       }
-      return '单程模拟运行中';
+      return '${engine.activityTitle}单程模拟运行中';
     }
     if (!fineLocation || !mockAllowed) return '完成权限设置，即可开始';
     if (engine.routeSize < 1) return '准备就绪 · 请先创建路线';
