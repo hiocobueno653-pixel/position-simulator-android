@@ -66,8 +66,6 @@ class MockLocationEngine(private val ctx: Context) {
     private var bgAdvancedMeters: Double = 0.0
     private var needsLockIn: Boolean = false
     private var lockInStage: Int = 0
-    private var lastPublishedNanos: Long = 0L
-    private var lastPublishedTimeMs: Long = 0L
     private var lastTargetLat: Double = Double.NaN
     private var lastTargetLng: Double = Double.NaN
 
@@ -419,15 +417,16 @@ class MockLocationEngine(private val ctx: Context) {
      * 模拟起点强锁定收敛脉冲：
      * Android FusedLocationProvider 及第三方定位 SDK 常会过滤首次零位移、零速度的静止模拟点，
      * 直到坐标发生位移后才刷新定位。这里在开启模拟起点时自动注入一组亚米级收敛序列，
-     * 使系统与第三方应用无需手动拖动摇杆即可立即切换到精确起点。
+     * 前两帧使用严格过去时间戳（-20ms、-10ms）、末帧使用当前时间戳，严格满足 Android 12+
+     * elapsedRealtimeNanos <= SystemClock.elapsedRealtimeNanos() 约束。
      */
     private fun publishStartPointLockInBurst(s: Sample): Boolean {
         val lockAccuracy = min(s.accuracy, 1.5)
         val p1 = offsetLatLng(s.lat, s.lng, 1.6, 0.0)
         val p2 = offsetLatLng(s.lat, s.lng, 0.6, 0.0)
-        publish(p1[0], p1[1], s.altitude, lockAccuracy, 0.8, 180.0, s.vertical, timeAdvanceMs = 10L)
-        publish(p2[0], p2[1], s.altitude, lockAccuracy, 0.35, 180.0, s.vertical, timeAdvanceMs = 10L)
-        return publish(s.lat, s.lng, s.altitude, lockAccuracy, 0.0, 0.0, s.vertical, timeAdvanceMs = 10L)
+        publish(p1[0], p1[1], s.altitude, lockAccuracy, 0.8, 180.0, s.vertical, pastOffsetMs = 20L)
+        publish(p2[0], p2[1], s.altitude, lockAccuracy, 0.35, 180.0, s.vertical, pastOffsetMs = 10L)
+        return publish(s.lat, s.lng, s.altitude, lockAccuracy, 0.0, 0.0, s.vertical, pastOffsetMs = 0L)
     }
 
     private fun publishLockInStep(s: Sample): Boolean {
@@ -454,7 +453,7 @@ class MockLocationEngine(private val ctx: Context) {
     private fun publish(
         lat: Double, lng: Double, altitude: Double, accuracy: Double,
         speed: Double, bearing: Double, accuracyVertical: Double,
-        timeAdvanceMs: Long = 1L,
+        pastOffsetMs: Long = 0L,
     ): Boolean {
         if (!active) return false
         val enabled = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else lm.isProviderEnabled("gps")
@@ -468,13 +467,11 @@ class MockLocationEngine(private val ctx: Context) {
             stop()
             return false
         }
-        val nowMs = max(System.currentTimeMillis(), lastPublishedTimeMs + timeAdvanceMs)
-        val nowNanos = max(
-            SystemClock.elapsedRealtimeNanos(),
-            lastPublishedNanos + timeAdvanceMs * 1_000_000L,
-        )
-        lastPublishedTimeMs = nowMs
-        lastPublishedNanos = nowNanos
+        // 严格保证 time 与 elapsedRealtimeNanos 绝不超过当前系统时钟，避免 Android 12+ 抛出
+        // LocationResult$BadLocationException: location must not have realtime in the future。
+        val offsetMs = pastOffsetMs.coerceAtLeast(0L)
+        val nowMs = (System.currentTimeMillis() - offsetMs).coerceAtLeast(0L)
+        val nowNanos = (SystemClock.elapsedRealtimeNanos() - offsetMs * 1_000_000L).coerceAtLeast(0L)
         var delivered = 0
         for (p in installed.toList()) {
             try {

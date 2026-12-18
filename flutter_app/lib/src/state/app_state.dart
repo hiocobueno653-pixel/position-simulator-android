@@ -34,7 +34,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.2.1';
+  String appVersion = '5.2.3';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
