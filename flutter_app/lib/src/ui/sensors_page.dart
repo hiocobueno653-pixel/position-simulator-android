@@ -1,140 +1,170 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 import '../state/app_state.dart';
-import 'theme.dart';
+import 'prism_kit.dart';
 
+/// 传感器与计步预览页（纯 `prism_ui`）。
 class SensorsPage extends StatelessWidget {
   final AppState state;
   const SensorsPage({super.key, required this.state});
 
   @override
   Widget build(BuildContext context) {
-    final m = state.motion;
-    final a = m.acceleration;
-    final r = m.rotationRate;
-    return Scaffold(
-      backgroundColor: Palette.bg,
-      body: CupertinoPageScaffold(
-        backgroundColor: Palette.bg,
-        navigationBar: const CupertinoNavigationBar(
-          previousPageTitle: '设置',
-          middle: Text('传感器与计步预览'),
-        ),
-        child: AnimatedBuilder(
-          animation: state,
-          builder: (context, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(0, 0, 0, 40),
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            children: [
-              IosGroupedSection(
-                header: '预览设置',
-                footer: '传感器与计步是应用内预览，不会修改系统或其它应用的 SensorManager 数据。',
-                children: [
-                  IosListRow(
-                    title: '启用传感器模拟预览',
-                    trailing: IosSwitch(
-                      value: m.enabled,
-                      onChanged: (v) {
-                        m.enabled = v;
-                        state.touch();
-                      },
-                    ),
-                  ),
-                  IosListRow(
-                    title: '幅度档位',
-                    value: m.profileTitle,
-                    showChevron: true,
-                    onTap: () {
-                      m.profile = (m.profile + 1) % 4;
-                      state.touch();
-                    },
-                  ),
-                  IosListRow(
-                    title: '已派发',
-                    value: '${m.pulseCount} 组',
-                  ),
-                ],
-              ),
-              IosGroupedSection(
-                header: 'DeviceMotion / 陀螺仪 / 加速度计',
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                    child: Column(
-                      children: [
-                        _axisRow('加速度', a),
-                        const Divider(height: 20),
-                        _axisRow('旋转率', r),
-                        const Divider(height: 20),
-                        _vectorRow('重力', m.gravity),
-                        const Divider(height: 20),
-                        _vectorRow('磁场', m.magneticField),
-                        const Divider(height: 20),
-                        _vectorRow('姿态', m.attitude),
+    final cs = context.colorScheme;
+    return PrismScaffold(
+      bar: buildPrismBar(
+        title: '传感器与计步预览',
+        leading: prismBackButton(context),
+      ),
+      body: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          final m = state.motion;
+          final a = m.acceleration;
+          final r = m.rotationRate;
+          return CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  (FloatingBarScope.of(context) ?? 0) + 6,
+                  16,
+                  MediaQuery.paddingOf(context).bottom + 24,
+                ),
+                sliver: SliverList.list(
+                  children: [
+                    generateSection(
+                      title: '预览设置',
+                      footer:
+                          '传感器与计步是应用内预览，不会修改系统或其它应用的 SensorManager 数据。',
+                      items: [
+                        Card(
+                          inert: true,
+                          child: ListRow(
+                            title: const Text('启用传感器模拟预览'),
+                            trailing: Switch(
+                              value: m.enabled,
+                              onChanged: (v) {
+                                triggerPrismHaptic(state);
+                                m.enabled = v;
+                                state.touch();
+                              },
+                            ),
+                          ),
+                        ),
+                        PrismRowCard(
+                          title: '幅度档位',
+                          valueText: m.profileTitle,
+                          showChevron: true,
+                          onPressed: () {
+                            triggerPrismHaptic(state);
+                            m.profile = (m.profile + 1) % 4;
+                            state.touch();
+                          },
+                        ),
+                        PrismRowCard(
+                          title: '已派发',
+                          valueText: '${m.pulseCount} 组',
+                        ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
-                child: Text(
-                  '步频设定 ${state.engine.cadence.toStringAsFixed(0)} 步/分 · 实际 ${state.engine.effectiveCadence().toStringAsFixed(0)} 步/分 · 步长 ${state.engine.strideLength().toStringAsFixed(2)} 米',
-                  style: IosText.footnote,
+                    generateSection(
+                      title: 'DeviceMotion / 陀螺仪 / 加速度计',
+                      footer:
+                          '步频设定 ${state.engine.cadence.toStringAsFixed(0)} 步/分 · 实际 ${state.engine.effectiveCadence().toStringAsFixed(0)} 步/分 · 步长 ${state.engine.strideLength().toStringAsFixed(2)} 米',
+                      items: [
+                        Card(
+                          inert: true,
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            children: [
+                              _axisRow(context, '加速度', a),
+                              const SizedBox(height: 12),
+                              _axisRow(context, '旋转率', r),
+                              const SizedBox(height: 12),
+                              _vectorRow(context, '重力', m.gravity, cs),
+                              const SizedBox(height: 10),
+                              _vectorRow(context, '磁场', m.magneticField, cs),
+                              const SizedBox(height: 10),
+                              _vectorRow(context, '姿态', m.attitude, cs),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
-          ),
-        ),
+          );
+        },
       ),
     );
   }
 
-  Widget _axisRow(String label, List<double> v) => Row(
+  Widget _axisRow(BuildContext context, String label, List<double> v) {
+    final cs = context.colorScheme;
+    return Row(
+      children: [
+        SizedBox(
+          width: 58,
+          child: Text(
+            label,
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(color: cs.onSurfaceVariant),
+          ),
+        ),
+        Expanded(child: _axis(context, 'X', v[0], cs.destructive)),
+        Expanded(child: _axis(context, 'Y', v[1], cs.success)),
+        Expanded(child: _axis(context, 'Z', v[2], cs.primary)),
+      ],
+    );
+  }
+
+  Widget _axis(BuildContext context, String name, double value, Color color) {
+    final cs = context.colorScheme;
+    return Column(
+      children: [
+        Text(
+          name,
+          style: AppTextStyle.caption2
+              .of(context, emphasized: true)
+              .copyWith(color: color),
+        ),
+        Text(
+          value.toStringAsFixed(3),
+          maxLines: 1,
+          overflow: TextOverflow.fade,
+          softWrap: false,
+          style: AppTextStyle.caption1
+              .of(context)
+              .copyWith(
+                color: cs.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+        ),
+      ],
+    );
+  }
+
+  Widget _vectorRow(
+    BuildContext context,
+    String label,
+    List<double> v,
+    ColorScheme cs,
+  ) => Row(
     children: [
       SizedBox(
-        width: 62,
-        child: Text(label, style: IosText.footnote),
-      ),
-      Expanded(child: _axis('X', v[0], Palette.error)),
-      Expanded(child: _axis('Y', v[1], Palette.ok)),
-      Expanded(child: _axis('Z', v[2], Palette.primary)),
-    ],
-  );
-
-  Widget _axis(String name, double value, Color color) => Column(
-    children: [
-      Text(
-        name,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: color,
+        width: 58,
+        child: Text(
+          label,
+          style: AppTextStyle.footnote
+              .of(context)
+              .copyWith(color: cs.onSurfaceVariant),
         ),
-      ),
-      Text(
-        value.toStringAsFixed(3),
-        maxLines: 1,
-        overflow: TextOverflow.fade,
-        softWrap: false,
-        style: const TextStyle(
-          fontSize: 12,
-          fontFamily: 'monospace',
-          color: Palette.ink,
-          fontFeatures: [FontFeature.tabularFigures()],
-        ),
-      ),
-    ],
-  );
-
-  Widget _vectorRow(String label, List<double> v) => Row(
-    children: [
-      SizedBox(
-        width: 62,
-        child: Text(label, style: IosText.footnote),
       ),
       Expanded(
         child: Text(
@@ -143,12 +173,12 @@ class SensorsPage extends StatelessWidget {
           overflow: TextOverflow.fade,
           softWrap: false,
           textAlign: TextAlign.end,
-          style: const TextStyle(
-            fontSize: 12,
-            fontFamily: 'monospace',
-            color: Palette.ink,
-            fontFeatures: [FontFeature.tabularFigures()],
-          ),
+          style: AppTextStyle.caption1
+              .of(context)
+              .copyWith(
+                color: cs.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
         ),
       ),
     ],

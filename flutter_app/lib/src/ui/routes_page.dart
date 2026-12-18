@@ -1,16 +1,19 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 import '../core/geo.dart';
 import '../core/gpx.dart';
 import '../core/models.dart';
+import '../core/route_geometry.dart';
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
 import 'amap_editor_page.dart';
 import 'coordinate_dialog.dart';
-import 'ios_dialog.dart';
-import 'theme.dart';
+import 'prism_glyphs.dart';
+import 'prism_kit.dart';
 
+/// 路线库页面：纯 `prism_ui` `PrismScaffold` + `SearchField` + `SegmentedControl` + `PopupAnchor` 液态玻璃菜单。
 class RoutesPage extends StatefulWidget {
   final AppState state;
   const RoutesPage({super.key, required this.state});
@@ -22,8 +25,7 @@ class RoutesPage extends StatefulWidget {
 class _RoutesPageState extends State<RoutesPage> {
   AppState get state => widget.state;
   final _search = TextEditingController();
-  bool _favoritesOnly = false;
-  int _filter = 0; // 0 all, 1 fixed, 2 route
+  int _filter = 0; // 0: 全部, 1: 收藏, 2: 路线, 3: 定点
 
   @override
   void dispose() {
@@ -33,197 +35,127 @@ class _RoutesPageState extends State<RoutesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final bottomInset = BottomInsetScope.of(context);
     final routes = state.filterRoutes(
       _search.text,
-      favoritesOnly: _favoritesOnly,
-      fixedOnly: _filter == 1 ? true : (_filter == 2 ? false : null),
+      favoritesOnly: _filter == 1,
+      fixedOnly: _filter == 3 ? true : (_filter == 2 ? false : null),
     );
-    return CupertinoPageScaffold(
-      backgroundColor: Palette.bg,
-      child: CustomScrollView(
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
-        ),
-        slivers: [
-          CupertinoSliverNavigationBar(
-            largeTitle: const Text('路线'),
-            border: null,
-            backgroundColor: Palette.bg.withValues(alpha: 0.92),
-            trailing: CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(40, 36),
+    return PrismScaffold(
+      bar: buildPrismBar(
+        title: '路线',
+        actions: [
+          AppBarActionButton(
+            data: IconButtonData(
+              glyph: AppGlyphs.add,
+              tooltip: '新建路线',
               onPressed: () => _newMap(context),
-              child: const Icon(
-                CupertinoIcons.add,
-                color: Palette.primary,
-                size: 24,
-              ),
             ),
           ),
+        ],
+      ),
+      body: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(0, 0, 0, 140),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              (FloatingBarScope.of(context) ?? 0) + 6,
+              16,
+              bottomInset + 20,
+            ),
             sliver: SliverList.list(
               children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(24, 0, 24, 3),
-                  child: Text(
-                    '在地图上选点，保存为可重复使用的路线；单个点保存为定点位置。',
-                    style: IosText.footnote,
-                  ),
+                Text(
+                  '在地图上选点保存为可复用的路线；单个点保存为定点位置。',
+                  style: AppTextStyle.footnote
+                      .of(context)
+                      .copyWith(color: cs.onSurfaceVariant),
                 ),
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: row2(
-                    CupertinoButton.tinted(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      borderRadius: BorderRadius.circular(13),
-                      onPressed: () => _newMap(context),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(CupertinoIcons.map, size: 18),
-                          SizedBox(width: 5),
-                          Text('地图新建', style: TextStyle(fontSize: 15)),
-                        ],
-                      ),
-                    ),
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(13),
-                      onPressed: () => _newByCoord(context),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(CupertinoIcons.pin, size: 18),
-                          SizedBox(width: 5),
-                          Text('坐标新建', style: TextStyle(fontSize: 15)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: row2(
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(13),
-                      onPressed: () => _importGpx(context),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(CupertinoIcons.doc, size: 18),
-                          SizedBox(width: 5),
-                          Text('导入 GPX', style: TextStyle(fontSize: 15)),
-                        ],
-                      ),
-                    ),
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(13),
-                      onPressed: () => _useDefaultRing(context),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(CupertinoIcons.arrow_2_circlepath, size: 18),
-                          SizedBox(width: 5),
-                          Text('默认环形', style: TextStyle(fontSize: 15)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (state.routes.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: CupertinoSearchTextField(
-                      controller: _search,
-                      placeholder: '搜索路线名称或备注',
-                      onChanged: (_) => setState(() {}),
-                      onSuffixTap: () {
-                        _search.clear();
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: IosSegmentedControl<int>(
-                            values: const [0, 1, 2],
-                            labels: const ['全部', '定点', '路线'],
-                            selected: _filter,
-                            onChanged: (v) => setState(() => _filter = v),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        CupertinoButton(
-                          padding: EdgeInsets.zero,
-                          minimumSize: const Size(40, 40),
-                          borderRadius: BorderRadius.circular(11),
-                          color: _favoritesOnly
-                              ? Palette.orange
-                              : Colors.white,
-                          onPressed: () => setState(
-                            () => _favoritesOnly = !_favoritesOnly,
-                          ),
-                          child: Icon(
-                            _favoritesOnly
-                                ? CupertinoIcons.star_fill
-                                : CupertinoIcons.star,
-                            size: 20,
-                            color: _favoritesOnly
-                                ? Colors.white
-                                : Palette.secondaryLabel,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 12),
-                if (state.routes.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 60),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TonalButton(
+                      glyph: AppGlyphs.map,
+                      label: '地图新建',
+                      onPressed: () => _newMap(context),
+                    ),
+                    TonalButton(
+                      glyph: AppGlyphs.compass,
+                      label: '坐标新建',
+                      onPressed: () => _newByCoord(context),
+                    ),
+                    TonalButton(
+                      glyph: AppGlyphs.importDoc,
+                      label: '导入 GPX',
+                      onPressed: () => _importGpx(context),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SearchField(
+                  controller: _search,
+                  hintText: '搜索路线名称或备注',
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: kSegmentedOverhang / 2,
+                  ),
+                  child: SegmentedControl<int>(
+                    segments: const [
+                      (0, '全部'),
+                      (1, '收藏'),
+                      (2, '路线'),
+                      (3, '定点'),
+                    ],
+                    value: _filter,
+                    onChanged: (v) {
+                      triggerPrismHaptic(state);
+                      setState(() => _filter = v);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (routes.isEmpty)
+                  Card(
+                    inert: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 28,
+                    ),
                     child: Column(
                       children: [
-                        Icon(
-                          CupertinoIcons.map,
-                          size: 42,
-                          color: Palette.gray3,
+                        const PrismGlyphBadge(
+                          glyph: AppGlyphs.routePath,
+                          tone: PrismGlyphTone.data,
                         ),
-                        SizedBox(height: 10),
-                        Text('还没有路线', style: IosText.headline),
-                        SizedBox(height: 4),
+                        const SizedBox(height: 10),
                         Text(
-                          '点「地图新建」或「坐标新建」创建第一条路线',
-                          style: IosText.footnote,
+                          state.routes.isEmpty ? '还没有保存的路线' : '没有匹配的路线',
+                          style: AppTextStyle.headline.of(context),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          state.routes.isEmpty
+                              ? '点击上方「地图新建」或「导入 GPX」添加首条路线。'
+                              : '尝试更换关键词或切换筛选条件。',
+                          textAlign: TextAlign.center,
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(color: cs.onSurfaceVariant),
                         ),
                       ],
-                    ),
-                  )
-                else if (routes.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 50),
-                    child: Center(
-                      child: Text(
-                        '没有符合筛选条件的路线',
-                        style: IosText.footnote,
-                      ),
                     ),
                   )
                 else
-                  IosGroupedSection(
-                    children: [for (final r in routes) _routeTile(context, r)],
+                  generateSection(
+                    title: '已保存（${routes.length}）',
+                    items: [for (final r in routes) _routeRow(context, r)],
                   ),
               ],
             ),
@@ -233,409 +165,345 @@ class _RoutesPageState extends State<RoutesPage> {
     );
   }
 
-  Widget _routeTile(BuildContext context, SavedRoute r) {
-    final active = state.selectedId == r.id;
-    final len = RouteGeometryHelper.length(
-      r.points,
-      closed: state.engine.closedRoute,
-    );
-    final subtitle = r.isFixedPoint
-        ? '定点 · ${Geo.mapToSystem(r.points.first)}'
-        : '${r.points.length} 个点 · ${len.toStringAsFixed(0)} 米';
-    final note = r.note.isEmpty ? null : r.note;
-    return CupertinoListTile(
-      leading: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: active ? Palette.primary : Palette.primary.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(
-          r.isFixedPoint ? CupertinoIcons.pin : CupertinoIcons.map,
-          color: active ? Colors.white : Palette.primary,
-          size: 19,
-        ),
-      ),
-      title: Row(
-        children: [
-          Flexible(
-            child: Text(
-              r.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: IosText.headline.copyWith(fontSize: 15.5),
-            ),
-          ),
-          if (r.favorite)
-            const Padding(
-              padding: EdgeInsets.only(left: 4),
-              child: Icon(
-                CupertinoIcons.star_fill,
-                color: Palette.orange,
-                size: 14,
-              ),
-            ),
-        ],
-      ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            active ? '$subtitle · 当前' : subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: IosText.caption,
-          ),
-          if (note != null)
-            Text(
-              note,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: IosText.caption.copyWith(color: Palette.secondaryLabel),
-            ),
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!active)
-            CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 32),
-              onPressed: state.busy
-                  ? null
-                  : () {
-                      try {
-                        state.selectRoute(r);
-                      } catch (e) {
-                        _toast('$e');
-                      }
-                    },
-              child: const Text('选择', style: TextStyle(fontSize: 14)),
-            ),
-          Tooltip(
-            message: '更多',
-            child: CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(34, 34),
-              onPressed: () => _menu(context, r),
-              child: const Icon(
-                CupertinoIcons.ellipsis,
-                color: Palette.secondaryLabel,
-                size: 20,
-              ),
-            ),
-          ),
-        ],
-      ),
-      onTap: active
-          ? null
-          : () {
-              try {
-                state.selectRoute(r);
-              } catch (e) {
-                _toast('$e');
-              }
-            },
-    );
-  }
-
-  Future<void> _menu(BuildContext context, SavedRoute r) async {
-    final action = await showIosSheet<String>(
-      context,
-      title: r.name,
-      items: const [
-        IosSheetOption('编辑', value: 'edit'),
-        IosSheetOption('重命名', value: 'rename'),
-        IosSheetOption('编辑备注', value: 'note'),
-        IosSheetOption('收藏 / 取消收藏', value: 'favorite'),
-        IosSheetOption('复制路线', value: 'duplicate'),
-        IosSheetOption('翻转路线顺序', value: 'reverse'),
-        IosSheetOption('查看 GPX', value: 'gpx'),
-        IosSheetOption('导出 GPX 文件', value: 'export'),
-        IosSheetOption('删除路线', value: 'delete', destructive: true),
-      ],
-    );
-    if (action == null || !context.mounted) return;
-    if (state.busy && !['gpx', 'export', 'favorite'].contains(action)) {
-      _toast('请先停止模拟再编辑路线');
-      return;
-    }
-    switch (action) {
-      case 'export':
-        await NativeBridge.call('saveDocument', {
-          'name': '${r.name}.gpx',
-          'mime': 'application/gpx+xml',
-          'content': GpxFiles.export(r.name, r.points),
-        });
-        break;
-      case 'favorite':
-        final now = state.toggleFavoriteRoute(r.id);
-        _toast(now ? '已收藏「${r.name}」' : '已取消收藏');
-        break;
-      case 'duplicate':
+  Widget _routeRow(BuildContext context, SavedRoute r) {
+    final cs = context.colorScheme;
+    final selected = r.id == state.selectedId;
+    final length = r.isFixedPoint
+        ? 0.0
+        : RouteGeometry.build(
+            r.points,
+            closed: state.engine.closedRoute,
+          ).length;
+    final meta = r.isFixedPoint
+        ? '定点位置 · ${Geo.mapToSystem(r.points.first)}'
+        : '${r.points.length} 个点 · 约 ${length.toStringAsFixed(0)} 米';
+    return Card(
+      isSelected: selected,
+      onPressed: () {
+        triggerPrismHaptic(state);
         try {
-          final copy = state.duplicateRoute(r.id);
-          if (copy != null) _toast('已复制为「${copy.name}」');
-        } catch (e) {
-          _toast('$e');
-        }
-        break;
-      case 'reverse':
-        try {
-          final rev = state.reverseRoute(r.id);
-          if (rev != null) _toast(r.isFixedPoint ? '定点无需翻转' : '已翻转路线顺序');
-        } catch (e) {
-          _toast('$e');
-        }
-        break;
-      case 'note':
-        final c = TextEditingController(text: r.note);
-        final note = await _textPrompt(
-          context,
-          title: '编辑备注',
-          controller: c,
-          maxLines: 3,
-          confirmLabel: '保存',
-        );
-        WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
-        if (note != null) {
-          try {
-            state.saveRoute(r.name, r.points, id: r.id, note: note);
-          } catch (e) {
-            _toast('$e');
-          }
-        }
-        break;
-      case 'edit':
-        try {
-          final pts = await Navigator.push<List<Coord>>(
+          state.selectRoute(r);
+          showPrismBanner(
             context,
-            IosPageRoute(
-              builder: (_) => AmapEditorPage(
-                state: state,
-                initial: r.points,
-                initialName: r.name,
-              ),
-            ),
+            '已选择「${r.name}」',
+            level: BannerLevel.success,
           );
-          if (pts != null) {
-            try {
-              final saved = state.saveRoute(
+        } catch (err) {
+          showPrismBanner(context, '$err', level: BannerLevel.warning);
+        }
+      },
+      child: ListRow(
+        leading: PrismGlyphBadge(
+          glyph: r.isFixedPoint ? AppGlyphs.homePin : AppGlyphs.routePath,
+          tone: selected ? PrismGlyphTone.connection : PrismGlyphTone.data,
+        ),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
                 r.name,
-                pts,
-                id: r.id,
-                favorite: r.favorite,
-                note: r.note,
-              );
-              state.selectRoute(saved);
-            } catch (e) {
-              _toast('$e');
-            }
-          }
-        } catch (e) {
-          _toast('$e');
-        }
-        break;
-      case 'rename':
-        final c = TextEditingController(text: r.name);
-        final name = await _textPrompt(
-          context,
-          title: '重命名路线',
-          controller: c,
-          hint: '路线名称',
-          confirmLabel: '保存',
-        );
-        WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
-        if (name != null && name.trim().isNotEmpty) {
-          try {
-            state.saveRoute(name, r.points, id: r.id);
-          } catch (e) {
-            _toast('$e');
-          }
-        }
-        break;
-      case 'delete':
-        final ok = await showIosConfirm(
-          context,
-          title: '删除这条路线？',
-          message: r.name,
-          confirmLabel: '删除',
-          destructive: true,
-        );
-        if (ok) {
-          try {
-            state.deleteRoute(r.id);
-          } catch (e) {
-            _toast('$e');
-          }
-        }
-        break;
-      case 'gpx':
-        final gpx = GpxFiles.export(r.name, r.points);
-        if (context.mounted) {
-          await showIosDialog<void>(
-            context,
-            builder: (ctx) => IosDialog(
-              title: r.name,
-              content: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 320),
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    gpx,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-              ),
-              actions: IosDialogAction(
-                label: '关闭',
-                bold: true,
-                onTap: () => Navigator.pop(ctx),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-          );
-        }
-        break;
-    }
-  }
-
-  Future<String?> _textPrompt(
-    BuildContext context, {
-    required String title,
-    required TextEditingController controller,
-    String? hint,
-    int maxLines = 1,
-    String confirmLabel = '保存',
-  }) {
-    return showCupertinoDialog<String>(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: Text(title),
-        content: Column(
+            if (selected) ...[
+              const SizedBox(width: 6),
+              TonalChip(
+                label: '当前',
+                color: cs.primaryContainer,
+                foregroundColor: cs.onPrimaryContainer,
+              ),
+            ],
+          ],
+        ),
+        subtitle: Text(
+          r.note.isEmpty ? meta : '${r.note} · $meta',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CupertinoTextField(
-              controller: controller,
-              autofocus: true,
-              maxLines: maxLines,
-              maxLength: maxLines > 1 ? 120 : null,
-              placeholder: hint,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Palette.separator, width: 0.5),
+            IconButton(
+              tooltip: r.favorite ? '取消收藏' : '收藏',
+              onPressed: () {
+                triggerPrismHaptic(state);
+                state.toggleFavoriteRoute(r.id);
+              },
+              icon: GlyphIcon(
+                AppGlyphs.star,
+                size: 19,
+                fill: r.favorite ? 1 : 0,
+                color: r.favorite ? cs.warnFill : cs.onSurfaceVariant,
+              ),
+            ),
+            PopupAnchor(
+              targetBuilder: (open) => IconButton(
+                tooltip: '更多',
+                onPressed: open,
+                icon: GlyphIcon(
+                  Glyphs.more,
+                  size: 19,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              popupBuilder: (ctx) => PopupMenu(
+                items: [
+                  PopupMenuItem(
+                    label: '地图编辑',
+                    glyph: AppGlyphs.map,
+                    onPressed: () => _editMap(context, r),
+                  ),
+                  PopupMenuItem(
+                    label: '重命名',
+                    glyph: AppGlyphs.edit,
+                    onPressed: () => _renameRoute(context, r),
+                  ),
+                  PopupMenuItem(
+                    label: '编辑备注',
+                    glyph: AppGlyphs.compass,
+                    onPressed: () => _editNote(context, r),
+                  ),
+                  PopupMenuItem(
+                    label: r.favorite ? '取消收藏' : '设为收藏',
+                    glyph: AppGlyphs.star,
+                    onPressed: () => state.toggleFavoriteRoute(r.id),
+                  ),
+                  PopupMenuItem(
+                    label: '复制路线',
+                    glyph: AppGlyphs.copy,
+                    section: const PopupMenuSection(),
+                    onPressed: () => _duplicateRoute(context, r),
+                  ),
+                  if (!r.isFixedPoint)
+                    PopupMenuItem(
+                      label: '翻转路线顺序',
+                      glyph: AppGlyphs.swap,
+                      onPressed: () => _reverseRoute(context, r),
+                    ),
+                  PopupMenuItem(
+                    label: '导出 GPX',
+                    glyph: AppGlyphs.exportDoc,
+                    onPressed: () => _exportGpx(context, r),
+                  ),
+                  PopupMenuItem(
+                    label: '删除路线',
+                    glyph: AppGlyphs.trash,
+                    danger: true,
+                    section: const PopupMenuSection(),
+                    onPressed: () => _deleteRoute(context, r),
+                  ),
+                ],
               ),
             ),
           ],
         ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: Text(confirmLabel),
-          ),
-        ],
       ),
     );
   }
 
-  void _toast(String text) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
-  }
-
   Future<void> _newMap(BuildContext context) async {
-    if (state.running) {
-      _toast('请先停止模拟再新建路线');
+    if (state.busy) {
+      showPrismBanner(context, '请先停止模拟再新建路线', level: BannerLevel.warning);
       return;
     }
+    final res = await pushPrismPage<({String name, List<Coord> points})>(
+      context,
+      AmapEditorPage(state: state),
+    );
+    if (res == null || !context.mounted) return;
     try {
-      final pts = await Navigator.push<List<Coord>>(
+      final saved = state.saveRoute(res.name, res.points);
+      state.selectRoute(saved);
+      showPrismBanner(
         context,
-        IosPageRoute(
-          builder: (_) => AmapEditorPage(state: state, initial: const []),
-        ),
+        '已保存并选中「${saved.name}」',
+        level: BannerLevel.success,
       );
-      if (pts != null && pts.isNotEmpty) {
-        final r = state.saveRoute('路线 ${state.routes.length + 1}', pts);
-        state.selectRoute(r);
-      }
     } catch (e) {
-      _toast('$e');
+      showPrismBanner(context, '$e', level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _editMap(BuildContext context, SavedRoute r) async {
+    if (state.busy) {
+      showPrismBanner(context, '请先停止模拟再编辑路线', level: BannerLevel.warning);
+      return;
+    }
+    final res = await pushPrismPage<({String name, List<Coord> points})>(
+      context,
+      AmapEditorPage(state: state, initial: r.points, initialName: r.name),
+    );
+    if (res == null || !context.mounted) return;
+    try {
+      final saved = state.saveRoute(
+        res.name,
+        res.points,
+        id: r.id,
+        favorite: r.favorite,
+        note: r.note,
+      );
+      if (state.selectedId == saved.id) state.selectRoute(saved);
+      showPrismBanner(context, '已更新「${saved.name}」', level: BannerLevel.success);
+    } catch (e) {
+      showPrismBanner(context, '$e', level: BannerLevel.error);
     }
   }
 
   Future<void> _newByCoord(BuildContext context) async {
-    if (state.running) {
-      _toast('请先停止模拟再新建路线');
+    if (state.busy) {
+      showPrismBanner(context, '请先停止模拟再新建定位', level: BannerLevel.warning);
       return;
     }
-    final point = await showCoordinateDialog(
+    final anchor =
+        state.realMapCoordinate ??
+        Geo.wgsToGcj(const Coord(31.230416, 121.473701));
+    final coord = await showCoordinateDialog(context, anchor);
+    if (coord == null || !context.mounted) return;
+    final name = await showPrismTextDialog(
       context,
-      Geo.wgsToGcj(const Coord(31.230416, 121.473701)),
-      title: '坐标新建',
-      confirm: '保存定点',
+      title: '保存定点',
+      initial: '定点位置',
+      hint: '输入名称',
     );
-    if (point != null) {
-      try {
-        final r = state.saveRoute('定点位置', [point]);
-        state.selectRoute(r);
-      } catch (e) {
-        _toast('$e');
+    if (name == null || !context.mounted) return;
+    try {
+      final saved = state.saveRoute(name, [coord]);
+      state.selectRoute(saved);
+      showPrismBanner(
+        context,
+        '已保存并选中「${saved.name}」',
+        level: BannerLevel.success,
+      );
+    } catch (e) {
+      showPrismBanner(context, '$e', level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _renameRoute(BuildContext context, SavedRoute r) async {
+    if (state.busy) {
+      showPrismBanner(context, '请先停止模拟再编辑路线', level: BannerLevel.warning);
+      return;
+    }
+    final next = await showPrismTextDialog(
+      context,
+      title: '重命名路线',
+      initial: r.name,
+      hint: '路线名称',
+    );
+    if (next == null || !context.mounted) return;
+    state.saveRoute(
+      next,
+      r.points,
+      id: r.id,
+      favorite: r.favorite,
+      note: r.note,
+    );
+    showPrismBanner(context, '已重命名为「$next」', level: BannerLevel.success);
+  }
+
+  Future<void> _editNote(BuildContext context, SavedRoute r) async {
+    if (state.busy) {
+      showPrismBanner(context, '请先停止模拟再编辑备注', level: BannerLevel.warning);
+      return;
+    }
+    final next = await showPrismTextDialog(
+      context,
+      title: '编辑路线备注',
+      initial: r.note,
+      hint: '例如：东操场 400m 标准跑道',
+      allowEmpty: true,
+    );
+    if (next == null || !context.mounted) return;
+    state.saveRoute(
+      r.name,
+      r.points,
+      id: r.id,
+      favorite: r.favorite,
+      note: next,
+    );
+    showPrismBanner(context, '备注已更新', level: BannerLevel.success);
+  }
+
+  void _duplicateRoute(BuildContext context, SavedRoute r) {
+    try {
+      final copy = state.duplicateRoute(r.id);
+      if (copy != null) {
+        showPrismBanner(
+          context,
+          '已复制「${copy.name}」',
+          level: BannerLevel.success,
+        );
+      }
+    } catch (e) {
+      showPrismBanner(context, '$e', level: BannerLevel.warning);
+    }
+  }
+
+  void _reverseRoute(BuildContext context, SavedRoute r) {
+    try {
+      state.reverseRoute(r.id);
+      showPrismBanner(context, '已翻转「${r.name}」顺序', level: BannerLevel.success);
+    } catch (e) {
+      showPrismBanner(context, '$e', level: BannerLevel.warning);
+    }
+  }
+
+  Future<void> _deleteRoute(BuildContext context, SavedRoute r) async {
+    if (state.busy) {
+      showPrismBanner(context, '请先停止模拟再删除路线', level: BannerLevel.warning);
+      return;
+    }
+    final ok = await showPrismConfirmDialog(
+      context,
+      title: '删除路线',
+      message: '确定要删除「${r.name}」吗？此操作无法撤销。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return;
+    state.deleteRoute(r.id);
+    showPrismBanner(context, '已删除「${r.name}」');
+  }
+
+  Future<void> _importGpx(BuildContext context) async {
+    if (state.busy) {
+      showPrismBanner(context, '请先停止模拟再导入 GPX', level: BannerLevel.warning);
+      return;
+    }
+    try {
+      final xml = await NativeBridge.call('openGpxDocument');
+      if (xml is! String || xml.trim().isEmpty || !context.mounted) return;
+      final parsed = GpxFiles.parse(xml);
+      final saved = state.saveRoute(parsed.name, parsed.points);
+      state.selectRoute(saved);
+      showPrismBanner(
+        context,
+        '已导入「${saved.name}」（${saved.points.length} 点）',
+        level: BannerLevel.success,
+      );
+    } catch (e) {
+      if (context.mounted) {
+        showPrismBanner(context, '导入失败：$e', level: BannerLevel.error);
       }
     }
   }
 
-  Future<void> _importGpx(BuildContext context) async {
-    if (state.running) {
-      _toast('请先停止模拟再导入路线');
-      return;
-    }
+  Future<void> _exportGpx(BuildContext context, SavedRoute r) async {
     try {
-      final text = await NativeBridge.call('openGpxDocument');
-      if (text is! String || !context.mounted) return;
-      final parsed = GpxFiles.parse(text);
-      final r = state.saveRoute(parsed.name, parsed.points);
-      state.selectRoute(r);
+      final xml = GpxFiles.export(r.name, r.points);
+      final ok = await NativeBridge.call('saveDocument', {
+        'name': '${r.name}.gpx',
+        'mime': 'application/gpx+xml',
+        'content': xml,
+      });
+      if (ok == true && context.mounted) {
+        showPrismBanner(context, '已导出「${r.name}.gpx」', level: BannerLevel.success);
+      }
     } catch (e) {
-      if (context.mounted) _toast('导入失败：$e');
+      if (context.mounted) {
+        showPrismBanner(context, '导出失败：$e', level: BannerLevel.error);
+      }
     }
-  }
-
-  Future<void> _useDefaultRing(BuildContext context) async {
-    if (state.running) {
-      _toast('请先停止模拟再创建路线');
-      return;
-    }
-    try {
-      final e = state.engine;
-      e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 40);
-      final r = state.saveRoute('默认环形路线', e.snapshotRoute());
-      state.selectRoute(r);
-    } catch (e) {
-      _toast('$e');
-    }
-  }
-}
-
-class RouteGeometryHelper {
-  static double length(List<Coord> points, {bool closed = true}) {
-    if (points.length < 2) return 0;
-    var s = 0.0;
-    for (var i = 0; i < points.length - (closed ? 0 : 1); i++) {
-      s += Geo.distance(points[i], points[(i + 1) % points.length]);
-    }
-    return s;
   }
 }

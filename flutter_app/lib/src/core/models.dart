@@ -116,14 +116,14 @@ class SpeedPreset {
     id: 'bike',
     label: '骑行',
     speedMps: 6.5,
-    recommendedCadence: 90.0,
+    recommendedCadence: 100.0,
     activityMode: 'cycle',
   );
   static const drive = SpeedPreset(
     id: 'drive',
     label: '驾车',
     speedMps: 15.0,
-    recommendedCadence: 90.0,
+    recommendedCadence: 100.0,
     activityMode: 'cycle',
   );
 
@@ -210,7 +210,7 @@ class EngineConfig {
 
   factory EngineConfig.fromJson(Map<String, dynamic> j) => EngineConfig(
     speed: (j['speed'] as num?)?.toDouble() ?? 2.49,
-    cadence: (j['cadence'] as num?)?.toDouble() ?? 170.0,
+    cadence: ((j['cadence'] as num?)?.toDouble() ?? 170.0).clamp(100.0, 260.0),
     loopCount: (j['loop'] as num?)?.toInt() ?? 1,
     fusionEnabled: j['fusion'] as bool? ?? true,
     fixedMode: j['fixedMode'] as bool? ?? false,

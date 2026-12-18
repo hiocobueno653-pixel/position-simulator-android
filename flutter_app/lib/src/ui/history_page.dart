@@ -1,132 +1,143 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 import '../core/models.dart';
+import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
-import 'ios_dialog.dart';
-import 'theme.dart';
+import 'prism_glyphs.dart';
+import 'prism_kit.dart';
 
+/// 历史记录页面：汇总统计 Hero 卡 + 分组记录列表 + CSV 安全导出 + 清空确认。
 class HistoryPage extends StatelessWidget {
   final AppState state;
   const HistoryPage({super.key, required this.state});
 
   @override
   Widget build(BuildContext context) {
-    final records = state.records;
+    final cs = context.colorScheme;
+    final bottomInset = BottomInsetScope.of(context);
     final summary = state.runSummary;
-    return CupertinoPageScaffold(
-      backgroundColor: Palette.bg,
-      child: CustomScrollView(
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
-        ),
-        slivers: [
-          CupertinoSliverNavigationBar(
-            largeTitle: const Text('记录'),
-            border: null,
-            backgroundColor: Palette.bg.withValues(alpha: 0.92),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (records.isNotEmpty)
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(34, 36),
-                    onPressed: () async {
-                      final ok = await showIosConfirm(
-                        context,
-                        title: '清空所有运行记录？',
-                        message: '此操作不可撤销。',
-                        confirmLabel: '清空',
-                        destructive: true,
-                      );
-                      if (ok) state.clearRecords();
-                    },
-                    child: const Icon(
-                      CupertinoIcons.trash,
-                      color: Palette.error,
-                      size: 21,
-                    ),
-                  ),
-                CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size(34, 36),
-                  onPressed: records.isEmpty ? null : () => _copyCsv(context),
-                  child: Icon(
-                    CupertinoIcons.doc_on_clipboard,
-                    color: records.isEmpty ? Palette.gray3 : Palette.primary,
-                    size: 21,
-                  ),
-                ),
-              ],
+    final km = (summary.totalDistance / 1000).toStringAsFixed(2);
+    return PrismScaffold(
+      bar: buildPrismBar(
+        title: '记录',
+        actions: [
+          if (state.records.isNotEmpty)
+            AppBarActionButton(
+              data: IconButtonData(
+                glyph: AppGlyphs.exportDoc,
+                tooltip: '导出 CSV',
+                onPressed: () => _exportCsv(context),
+              ),
             ),
-          ),
+          if (state.records.isNotEmpty)
+            AppBarActionButton(
+              data: IconButtonData(
+                glyph: AppGlyphs.trash,
+                tooltip: '清空记录',
+                onPressed: () => _clearAll(context),
+              ),
+            ),
+        ],
+      ),
+      body: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(0, 0, 0, 140),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              (FloatingBarScope.of(context) ?? 0) + 6,
+              16,
+              bottomInset + 20,
+            ),
             sliver: SliverList.list(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-                  child: Text(
-                    '最近 ${records.length} 条（最多 200 条）· 每 5 秒自动保存检查点',
-                    style: IosText.footnote,
-                  ),
-                ),
-                if (records.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: GlassCard(
-                      radius: 16,
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                      child: Row(
+                Card(
+                  inert: true,
+                  radius: AppCorner.xl,
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '总里程 · 公里',
+                        style: AppTextStyle.caption1
+                            .of(context, emphasized: true)
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        km,
+                        style: AppTextStyle.display
+                            .of(context, emphasized: true)
+                            .copyWith(
+                              color: cs.primary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
                         children: [
-                          _summaryItem(
-                            '总里程',
-                            (summary.totalDistance / 1000).toStringAsFixed(2),
-                            '公里',
+                          PrismMetricTile(
+                            label: '次数',
+                            value: '${summary.totalSessions}',
+                            unit: '次',
                           ),
-                          _summaryItem(
-                            '总时长',
-                            '${summary.totalDurationSeconds ~/ 60}',
-                            '分钟',
+                          PrismMetricTile(
+                            label: '步数',
+                            value: '${summary.totalSteps}',
+                            unit: '步',
                           ),
-                          _summaryItem(
-                            '总步数',
-                            '${summary.totalSteps}',
-                            '步',
+                          PrismMetricTile(
+                            label: '时长',
+                            value: state.durationText(
+                              summary.totalDurationSeconds,
+                            ),
                           ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
-                  const SizedBox(height: 10),
-                ],
-                if (records.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 80),
+                ),
+                const SizedBox(height: 14),
+                if (state.records.isEmpty)
+                  Card(
+                    inert: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 30,
+                    ),
                     child: Column(
                       children: [
-                        Icon(
-                          CupertinoIcons.clock,
-                          size: 42,
-                          color: Palette.gray3,
+                        const PrismGlyphBadge(
+                          glyph: AppGlyphs.historyClock,
+                          tone: PrismGlyphTone.data,
                         ),
-                        SizedBox(height: 10),
-                        Text('还没有运行记录', style: IosText.headline),
-                        SizedBox(height: 4),
+                        const SizedBox(height: 10),
                         Text(
-                          '完成一次模拟后，记录会自动保存在这里',
-                          style: IosText.footnote,
+                          '暂无运行记录',
+                          style: AppTextStyle.headline.of(context),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '每次模拟结束后会自动在本机记录里程、步数、圈数与耗时。',
+                          textAlign: TextAlign.center,
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(color: cs.onSurfaceVariant),
                         ),
                       ],
                     ),
                   )
                 else
-                  IosGroupedSection(
-                    children: [
-                      for (final r in records) _recordTile(context, r),
+                  generateSection(
+                    title: '历史明细（${state.records.length}）',
+                    footer: '记录仅保存在本机，支持导出标准 CSV 表格。',
+                    items: [
+                      for (final r in state.records) _recordCard(context, r),
                     ],
                   ),
               ],
@@ -137,118 +148,108 @@ class HistoryPage extends StatelessWidget {
     );
   }
 
-  Widget _summaryItem(String label, String value, String unit) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.fade,
-          softWrap: false,
-          style: const TextStyle(
-            fontSize: 21,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
-            color: Palette.ink,
-            fontFeatures: [FontFeature.tabularFigures()],
+  Widget _recordCard(BuildContext context, RunRecord r) {
+    final cs = context.colorScheme;
+    final dt = DateTime.fromMillisecondsSinceEpoch(r.endedAt);
+    final dateText =
+        '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    final modeTitle = switch (r.activityMode) {
+      'walk' => '步行',
+      'cycle' => '骑行',
+      _ => '跑步',
+    };
+    return Card(
+      inert: true,
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  r.routeName.isEmpty ? '未命名路线' : r.routeName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyle.headline.of(context),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TonalChip(
+                label: modeTitle,
+                color: cs.secondaryContainer,
+                foregroundColor: cs.onSecondaryContainer,
+              ),
+              IconButton(
+                tooltip: '删除记录',
+                onPressed: () {
+                  triggerPrismHaptic(state);
+                  state.deleteRecord(r.id);
+                },
+                icon: GlyphIcon(
+                  AppGlyphs.trash,
+                  size: 17,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-        ),
-        Text('$label · $unit', style: IosText.caption2),
-      ],
-    ),
-  );
-
-  Widget _recordTile(BuildContext context, RunRecord r) => CupertinoListTile(
-    leading: Container(
-      width: 34,
-      height: 34,
-      decoration: BoxDecoration(
-        color: Palette.primary.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: const Icon(
-        CupertinoIcons.speedometer,
-        color: Palette.primary,
-        size: 19,
-      ),
-    ),
-    title: Text(
-      r.routeName,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: IosText.headline.copyWith(fontSize: 15.5),
-    ),
-    subtitle: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 6,
-          runSpacing: 5,
-          children: [
-            _tag('${r.distance.toStringAsFixed(0)} 米'),
-            _tag('${r.steps} 步'),
-            _tag('${r.laps} 圈'),
-            _tag(r.reason),
+          const SizedBox(height: 4),
+          Text(
+            '$dateText · ${r.distance.toStringAsFixed(0)} 米 · ${r.steps} 步 · ${r.laps} 圈 · ${state.durationText(r.duration)}',
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+          ),
+          if (r.reason.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              children: [
+                TonalChip(
+                  label: r.reason,
+                  color: cs.surfaceContainerHigh,
+                  foregroundColor: cs.onSurfaceVariant,
+                ),
+              ],
+            ),
           ],
-        ),
-        const SizedBox(height: 3),
-        Text(_date(r.endedAt), style: IosText.caption),
-      ],
-    ),
-    trailing: Text(
-      state.durationText(r.duration),
-      style: const TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        color: Palette.primary,
-        fontFeatures: [FontFeature.tabularFigures()],
+        ],
       ),
-    ),
-    onTap: () => _recordMenu(context, r),
-  );
-
-  Widget _tag(String text) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-    decoration: BoxDecoration(
-      color: Palette.gray6,
-      borderRadius: BorderRadius.circular(7),
-    ),
-    child: Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        fontSize: 11,
-        color: Palette.muted,
-        fontWeight: FontWeight.w500,
-      ),
-    ),
-  );
-
-  String _date(int ms) {
-    final d = DateTime.fromMillisecondsSinceEpoch(ms);
-    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-  }
-
-  Future<void> _recordMenu(BuildContext context, RunRecord r) async {
-    final action = await showIosSheet<String>(
-      context,
-      title: r.routeName,
-      message:
-          '${_date(r.endedAt)} · ${r.distance.toStringAsFixed(0)} 米 · ${r.steps} 步',
-      items: const [
-        IosSheetOption('删除这条记录', value: 'delete', destructive: true),
-      ],
     );
-    if (action == 'delete') state.deleteRecord(r.id);
   }
 
-  void _copyCsv(BuildContext context) {
-    Clipboard.setData(ClipboardData(text: state.exportRecordsCsv()));
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('CSV 已复制到剪贴板')));
+  Future<void> _exportCsv(BuildContext context) async {
+    try {
+      final csv = state.exportRecordsCsv();
+      final ok = await NativeBridge.call('saveDocument', {
+        'name': '位置模拟记录.csv',
+        'mime': 'text/csv',
+        'content': csv,
+      });
+      if (ok == true && context.mounted) {
+        showPrismBanner(context, '已导出 CSV 记录', level: BannerLevel.success);
+      }
+    } catch (e) {
+      if (context.mounted) {
+        showPrismBanner(context, '导出失败：$e', level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _clearAll(BuildContext context) async {
+    final ok = await showPrismConfirmDialog(
+      context,
+      title: '清空所有记录',
+      message: '将删除全部 ${state.records.length} 条本地运行记录，此操作无法撤销。',
+      confirmLabel: '全部清空',
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return;
+    state.clearRecords();
+    showPrismBanner(context, '已清空本地记录');
   }
 }

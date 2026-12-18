@@ -43,11 +43,11 @@ void main() {
     e.applyActivityPreset('walk');
     expect(e.activityMode, 'walk');
     expect(e.speed, closeTo(1.39, .001));
-    expect(e.cadence, 112);
+    expect(e.cadence, 115);
     e.applyActivityPreset('cycle');
     expect(e.activityMode, 'cycle');
     expect(e.speed, closeTo(5.56, .001));
-    expect(e.cadence, 90);
+    expect(e.cadence, 100);
     e.applyActivityPreset('run');
     expect(e.activityMode, 'run');
     expect(e.speed, closeTo(2.49, .001));
@@ -189,4 +189,58 @@ void main() {
     expect(e.running, isFalse);
     expect(e.lastStopReason, '已跑满设定圈数');
   });
+
+  test(
+    'realistic cadence enforces >= 100 spm floor and varies smoothly with pace',
+    () {
+      for (final p in SpeedPreset.all) {
+        expect(p.recommendedCadence, greaterThanOrEqualTo(100.0));
+      }
+
+      var now = 0;
+      final e = CampusRunEngine(
+        nowProvider: () => now,
+        random: math.Random(7),
+      )
+        ..speed = 2.8
+        ..cadence = 60.0 // below floor: must clamp to 100
+        ..loopCount = 2;
+      expect(e.cadence, 100.0);
+      e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 60.0);
+      expect(e.start(0), isTrue);
+
+      // Even at minimum setting (100 spm) during startup ramp, effective cadence never drops below 100
+      for (var i = 0; i < 40; i++) {
+        now += 250;
+        e.tick(now);
+        expect(e.effectiveCadence(), greaterThanOrEqualTo(100.0));
+      }
+      e.stop();
+
+      // Standard running cadence (172 spm): varies naturally and smoothly without abrupt jumps
+      e.cadence = 172.0;
+      now = 100000;
+      expect(e.start(now), isTrue);
+      var minCad = double.infinity;
+      var maxCad = 0.0;
+      var prevCad = e.effectiveCadence();
+      var maxStepDelta = 0.0;
+      for (var i = 0; i < 240; i++) {
+        now += 250;
+        e.tick(now);
+        final c = e.effectiveCadence();
+        expect(c, greaterThanOrEqualTo(100.0));
+        minCad = math.min(minCad, c);
+        maxCad = math.max(maxCad, c);
+        if (i > 0) {
+          maxStepDelta = math.max(maxStepDelta, (c - prevCad).abs());
+        }
+        prevCad = c;
+      }
+      // Natural non-constant cadence fluctuation (at least 3 spm spread) with smooth inertia
+      expect(maxCad - minCad, greaterThan(3.0));
+      expect(maxStepDelta, lessThan(4.5));
+      expect(e.totalStepsIntValue(), greaterThan(150));
+    },
+  );
 }

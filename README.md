@@ -2,7 +2,7 @@
 
 [![Flutter APK](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml/badge.svg)](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml)
 
-Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站采用 Flutter 原生 Cupertino 组件与真正的液态玻璃底部导航（`fluid_glass` 着色器折射／放大），高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
+Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基于 [prism_ui](https://github.com/chen08209/prism_ui) 重构，采用纯 Flutter + GLSL 液态玻璃底部导航（`NavigationDock`）与 4 套 HCT 动态色彩风格／明暗主题，内置高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
 
 **[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [iOS 原生 UI 与流体玻璃重构](docs/UI_REFACTOR.md)
 
@@ -11,13 +11,13 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站采�
 - 高德标准／卫星地图、地点搜索、点按选点、拖动标记、坐标精确输入、撤销／重做。
 - WGS-84、GCJ-02、BD-09 坐标输入。地图内部使用 GCJ-02，Android 系统输出使用 WGS-84。
 - 定点、闭合循环、单程与往返路线；两段式启动（首次点按仅模拟起点，再次点按开始路线）；无打卡点停顿与横向偏移。
-- 跑步闭合路线自然变速：每圈随机安排平缓加减速段，速度变化连续，每圈重新生成并校正单圈平均速度接近设定值。
+- 跑步闭合路线自然变速与真实步频模拟：每圈随机安排平缓加减速段并校正单圈均速；步频最低严格达标 100 步/分，结合配速变化、多频自然节律与 1.2s 生物力学惯性平滑波动。
 - 后台持续生效：独立前台定位服务（`FOREGROUND_SERVICE_TYPE_LOCATION` + `HandlerThread` + `PARTIAL_WAKE_LOCK`）在应用退到后台时沿 WGS-84 路线持续推进并投递位置。
 - 可拖动悬浮控制窗与前台通知控制：应用内显示 Liquid Glass 气泡、切到后台自动切换为系统贴边图标悬浮窗，点按直接在后台控制模拟，不会跳回应用。
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
 - 选点自动查询地面海拔，路线中插值；可手动覆盖。查询失败会明确提示，保留手动值。
 - 路线库（收藏、搜索、备注、复制、翻转）、GPX 文件导入／导出（含海拔）、本地运行记录与 CSV 导出。
-- 原生 Cupertino 风格界面：系统大标题、分组列表、原生开关／滑块／分段控件／操作表／弹窗；底部导航为可拖动、可折射页面内容的液态玻璃胶囊。
+- Prism UI 风格界面：基于 `prism_ui` 的 `PrismApp` / `PrismScaffold` / 超椭圆分组卡片 / 弹性按压 / 居中悬浮弹窗 / 横幅通知与 GLSL 液态玻璃 `NavigationDock`，支持浅色／深色／跟随系统、4 套色彩风格（鲜明／浸染／柔和／纯净）与多款主题主色。
 
 步频、计步和传感器预览仅供本应用统计，不修改其他应用的传感器数据。
 

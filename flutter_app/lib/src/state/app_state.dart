@@ -34,7 +34,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.2.3';
+  String appVersion = '5.3.0';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -58,9 +58,12 @@ class AppState extends ChangeNotifier {
   /// 最近一次切换路线/定位时的空间跳跃距离（米），供冷却提示参考。
   double? lastJumpDistanceMeters;
 
-  /// 辅助功能与触感偏好（与 Apple Liquid Glass「减少透明效果」及 Haptic 保持一致）。
+  /// 辅助功能、触感与 Prism 外观主题偏好。
   bool reduceTransparency = false;
   bool hapticFeedback = true;
+  int themeModeIndex = 0; // 0: system, 1: light, 2: dark
+  int colorStyleIndex = 0; // 0: vivid, 1: tinted, 2: soft, 3: monochrome
+  int seedColorValue = 0xFF007AFF;
 
   // ---- persistence keys ----
   static const _kRoutes = 'position_simulator.routes.v1';
@@ -72,6 +75,9 @@ class AppState extends ChangeNotifier {
   static const _kMotionProfile = 'position_simulator.motion.profile';
   static const _kReduceTransparency = 'position_simulator.ui.reduceTransparency';
   static const _kHapticFeedback = 'position_simulator.ui.hapticFeedback';
+  static const _kThemeMode = 'position_simulator.ui.themeMode';
+  static const _kColorStyle = 'position_simulator.ui.colorStyle';
+  static const _kSeedColor = 'position_simulator.ui.seedColor';
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -330,6 +336,9 @@ class AppState extends ChangeNotifier {
       _savedMotionProfile = motion.profile;
       reduceTransparency = p.getBool(_kReduceTransparency) ?? false;
       hapticFeedback = p.getBool(_kHapticFeedback) ?? true;
+      themeModeIndex = (p.getInt(_kThemeMode) ?? 0).clamp(0, 2);
+      colorStyleIndex = (p.getInt(_kColorStyle) ?? 0).clamp(0, 3);
+      seedColorValue = p.getInt(_kSeedColor) ?? 0xFF007AFF;
     } catch (_) {}
   }
 
@@ -390,6 +399,29 @@ class AppState extends ChangeNotifier {
     if (hapticFeedback == value) return;
     hapticFeedback = value;
     _prefs?.setBool(_kHapticFeedback, value);
+    _notify();
+  }
+
+  void setThemeModeIndex(int value) {
+    final next = value.clamp(0, 2);
+    if (themeModeIndex == next) return;
+    themeModeIndex = next;
+    _prefs?.setInt(_kThemeMode, next);
+    _notify();
+  }
+
+  void setColorStyleIndex(int value) {
+    final next = value.clamp(0, 3);
+    if (colorStyleIndex == next) return;
+    colorStyleIndex = next;
+    _prefs?.setInt(_kColorStyle, next);
+    _notify();
+  }
+
+  void setSeedColorValue(int value) {
+    if (seedColorValue == value) return;
+    seedColorValue = value;
+    _prefs?.setInt(_kSeedColor, value);
     _notify();
   }
 

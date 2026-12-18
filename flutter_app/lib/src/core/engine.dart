@@ -14,11 +14,14 @@ class _Hist {
 
 /// 「位置模拟」核心 Dart 定位引擎（支持跑步自然变速、二段启动、往返/单程/闭合与定点摇杆）。
 class CampusRunEngine {
+  static const double minCadence = 100.0;
+  static const double maxCadence = 260.0;
+
   CampusRunEngine({int Function()? nowProvider, math.Random? random})
     : _nowProvider =
           nowProvider ?? (() => DateTime.now().millisecondsSinceEpoch),
       _random = random ?? math.Random() {
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < _jitterPh.length; i++) {
       _jitterPh[i] = _random.nextDouble() * 6.283185;
     }
   }
@@ -34,7 +37,7 @@ class CampusRunEngine {
   double _cadence = 170.0;
   double get cadence => _cadence;
   set cadence(double v) {
-    _cadence = v.isFinite ? v.clamp(40.0, 300.0) : 170.0;
+    _cadence = v.isFinite ? v.clamp(minCadence, maxCadence) : 170.0;
     cadenceEff = _cadence;
     cadenceTarget = _cadence;
   }
@@ -61,10 +64,10 @@ class CampusRunEngine {
     switch (_activityMode) {
       case 'walk':
         speed = 1.39;
-        cadence = 112;
+        cadence = 115;
       case 'cycle':
         speed = 5.56;
-        cadence = 90;
+        cadence = 100;
       default:
         speed = 2.49;
         cadence = 170;
@@ -202,7 +205,7 @@ class CampusRunEngine {
   double totalDistance = 0.0;
   double _phaseBase = 0.0;
   double _resumeRamp = 0.0;
-  final List<double> _jitterPh = List.generate(3, (_) => 0.0);
+  final List<double> _jitterPh = List.generate(4, (_) => 0.0);
   List<double> _paceProfile = const [1.0, 1.0];
   int _lastTick = 0;
   double _curvSmooth = 0.0;
@@ -384,6 +387,7 @@ class CampusRunEngine {
     }
     totalDistance += addedDistance;
     final dtApprox = _speed > 0 ? addedDistance / _speed : 0.0;
+    updateCadenceForTick(dtApprox, elapsedMillis / 1000.0);
     advanceGaitBy(dtApprox);
     _lastTick = now ?? _nowProvider();
     if (_closedRoute && laps > oldLaps) {
@@ -431,6 +435,9 @@ class CampusRunEngine {
     _phaseBase = 0;
     _resumeRamp = 0;
     _curvSmooth = 0;
+    cadenceEff = _cadence;
+    cadenceTarget = _cadence;
+    cadenceAdjusted = false;
     _paceProfile = const [1.0, 1.0];
     _hist.clear();
     lastStopReason = null;
@@ -799,39 +806,64 @@ class CampusRunEngine {
   }
 
   double cadenceJitterAt(double t) {
-    final base =
-        math.sin(t * 1.9 + _jitterPh[0]) * 0.016 +
-        math.sin(t * 0.47 + _jitterPh[1]) * 0.011;
-    return 1.0 + base;
+    // 多频自然步频节律：步间微扰 + 呼吸周期(~5.5s) + 疲劳/节奏慢波(~48s) + 左右步微差
+    final strideWave = math.sin(t * 2.05 + _jitterPh[0]) * 0.011;
+    final breathWave = math.sin(t * 0.58 + _jitterPh[1]) * 0.009;
+    final rhythmDrift = math.sin(t * 0.13 + _jitterPh[2]) * 0.010;
+    final microAsym = math.sin(t * 3.85 + _jitterPh[3]) * 0.004;
+    return 1.0 + strideWave + breathWave + rhythmDrift + microAsym;
   }
 
   double updateCadenceForTick(double dt, double t) {
-    final target = _cadence;
+    final target = _cadence.clamp(minCadence, maxCadence);
     cadenceAdjusted = false;
-    if (_activityMode == 'cycle') {
-      _resumeRamp = (t / 2.5).clamp(0.0, 1.0);
-      cadenceEff = (target * (_resumeRamp * 0.45 + 0.55) * cadenceJitterAt(t))
-          .clamp(30.0, 150.0);
-      return cadenceEff;
-    }
     final movingSpeed = fixedMode ? _joystickSpeed : sampleSpeed();
-    final stride = _cadence <= 0.0 ? 0.0 : movingSpeed * 60.0 / _cadence;
-    final bounds = _strideBoundsForSpeed(movingSpeed);
-    var v = target;
-    if (stride > bounds.maxStride && bounds.maxStride > 0) {
-      v = movingSpeed * 60.0 / bounds.maxStride;
-      cadenceAdjusted = true;
+    final speedRatio = _speed > 0.1 && movingSpeed > 0.05
+        ? (movingSpeed / _speed).clamp(0.70, 1.40)
+        : 1.0;
+
+    final maxCap = _activityMode == 'cycle' ? 160.0 : maxCadence;
+    double v;
+    if (_activityMode == 'cycle') {
+      v = (target * math.pow(speedRatio, 0.25).toDouble()).clamp(
+        minCadence,
+        maxCap,
+      );
+    } else {
+      // 真实步态力学：配速变化约 35% 体现在步频，其余约 65% 体现在步幅。
+      v = target * math.pow(speedRatio, 0.35).toDouble();
+      final stride = v <= 0.0 ? 0.0 : movingSpeed * 60.0 / v;
+      final bounds = _strideBoundsForSpeed(movingSpeed);
+      if (stride > bounds.maxStride && bounds.maxStride > 0) {
+        v = movingSpeed * 60.0 / bounds.maxStride;
+        cadenceAdjusted = true;
+      }
+      if (stride < bounds.minStride && bounds.minStride > 0) {
+        v = movingSpeed * 60.0 / bounds.minStride;
+        cadenceAdjusted = true;
+      }
+      v = v.clamp(minCadence, maxCap);
     }
-    if (stride < bounds.minStride && bounds.minStride > 0) {
-      v = movingSpeed * 60.0 / bounds.minStride;
-      cadenceAdjusted = true;
-    }
-    v = v.clamp(35.0, 265.0);
-    _resumeRamp = (t / 2.5).clamp(0.0, 1.0);
-    cadenceEff = (v * (_resumeRamp * 0.45 + 0.55) * cadenceJitterAt(t)).clamp(
-      35.0,
-      265.0,
+
+    cadenceTarget = v;
+    // 起步/恢复平稳提频（90% -> 100%），全过程严格保持不低于 100 步/分。
+    _resumeRamp = (t / 2.2).clamp(0.0, 1.0);
+    final rampFactor = 0.90 + 0.10 * _resumeRamp;
+    final desired = (v * rampFactor * cadenceJitterAt(t)).clamp(
+      minCadence,
+      maxCap,
     );
+
+    if (!cadenceEff.isFinite || cadenceEff < minCadence || dt <= 0.0) {
+      cadenceEff = desired;
+    } else {
+      // 1.2 秒生物力学惯性平滑，避免步频机械跳变。
+      final alpha = 1.0 - math.exp(-dt / 1.2);
+      cadenceEff = (cadenceEff + (desired - cadenceEff) * alpha).clamp(
+        minCadence,
+        maxCap,
+      );
+    }
     return cadenceEff;
   }
 

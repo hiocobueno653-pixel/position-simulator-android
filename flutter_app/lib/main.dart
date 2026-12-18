@@ -1,19 +1,13 @@
-import 'package:fluid_glass/fluid_glass.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 import 'src/state/app_state.dart';
 import 'src/ui/app_shell.dart';
-import 'src/ui/theme.dart';
+import 'src/ui/prism_kit.dart';
+import 'src/ui/prism_l10n.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 预加载液态玻璃着色器（Impeller 不可用时 fluid_glass 会自动回退到模糊）。
-  try {
-    await FluidGlass.ensureInitialized();
-  } catch (_) {
-    // 初始化失败不影响其它功能，组件首次使用时仍会自行回退。
-  }
   final state = AppState();
   await state.init();
   runApp(PositionSimulatorApp(state: state));
@@ -25,30 +19,41 @@ class PositionSimulatorApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: '位置模拟',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      builder: (context, child) => CupertinoTheme(
-        data: const CupertinoThemeData(
-          primaryColor: Palette.primary,
-          primaryContrastingColor: Colors.white,
-          scaffoldBackgroundColor: Palette.bg,
-          barBackgroundColor: Color(0xCCF9F9F9),
-          brightness: Brightness.light,
-          textTheme: CupertinoTextThemeData(
-            primaryColor: Palette.primary,
-            textStyle: TextStyle(color: Palette.ink, fontSize: 17),
-            actionTextStyle: TextStyle(
-              color: Palette.primary,
-              fontSize: 17,
-              fontWeight: FontWeight.w400,
-            ),
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        final seed = Color(state.seedColorValue);
+        final style = colorStyleOfIndex(state.colorStyleIndex);
+        return PrismApp(
+          title: '位置模拟',
+          debugShowCheckedModeBanner: false,
+          theme: buildPrismTheme(
+            seedColor: seed,
+            brightness: Brightness.light,
+            style: style,
           ),
-        ),
-        child: child ?? const SizedBox.shrink(),
-      ),
-      home: AppShell(state: state),
+          darkTheme: buildPrismTheme(
+            seedColor: seed,
+            brightness: Brightness.dark,
+            style: style,
+          ),
+          themeMode: themeModeOfIndex(state.themeModeIndex),
+          liquidGlass: state.reduceTransparency
+              ? null
+              : LiquidGlassQuality.standard,
+          localizationsDelegates: const [AppUiLocalizations.delegate],
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+          builder: (context, child) {
+            final size = MediaQuery.sizeOf(context);
+            return ViewScope(
+              size: size,
+              isMobile: size.width < 600,
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: AppShell(state: state),
+        );
+      },
     );
   }
 }

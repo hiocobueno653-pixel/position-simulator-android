@@ -1,6 +1,5 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:position_simulator/main.dart';
 import 'package:position_simulator/src/core/geo.dart';
@@ -8,8 +7,9 @@ import 'package:position_simulator/src/core/models.dart';
 import 'package:position_simulator/src/platform/amap.dart';
 import 'package:position_simulator/src/state/app_state.dart';
 import 'package:position_simulator/src/ui/coordinate_dialog.dart';
-import 'package:position_simulator/src/ui/ios_dialog.dart';
-import 'package:position_simulator/src/ui/theme.dart';
+import 'package:position_simulator/src/ui/prism_kit.dart';
+import 'package:position_simulator/src/ui/prism_l10n.dart';
+import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -37,7 +37,12 @@ void main() {
               };
             case 'mockStart':
             case 'mockPush':
-              return {'ok': true, 'delivered': 2, 'hasSpeed': true, 'speed': 0.0};
+              return {
+                'ok': true,
+                'delivered': 2,
+                'hasSpeed': true,
+                'speed': 0.0,
+              };
             default:
               return true;
           }
@@ -50,7 +55,7 @@ void main() {
   });
 
   testWidgets(
-    'AppShell renders all 4 tabs, LiquidTabBar, speed presets, route modes and settings without overflow on 360x640',
+    'PrismApp & NavigationDock render all 4 tabs, two-stage start, and theme controls without overflow on 360x640',
     (tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1.0;
@@ -79,11 +84,12 @@ void main() {
       await tester.pumpWidget(PositionSimulatorApp(state: state));
       await tester.pumpAndSettle();
 
-      // Home tab renders Liquid Glass Hero, two-stage start & no checkpoint toggle
-      expect(find.text('位置模拟'), findsWidgets);
+      // Home tab uses PrismApp + NavigationDock, two-stage start & no checkpoint toggle
+      expect(find.byType(PrismApp), findsOneWidget);
+      expect(find.byType(NavigationDock), findsOneWidget);
+      expect(find.text('位置模拟'), findsOneWidget);
       expect(find.text('模拟起点'), findsOneWidget);
       expect(find.text('打卡点停顿'), findsNothing);
-      expect(find.byType(LiquidTabBar), findsOneWidget);
 
       // Two-stage start: first click mocks start point, second click starts route
       await tester.tap(find.text('模拟起点'));
@@ -100,33 +106,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(state.running, isFalse);
 
-      // Switch to Routes tab
-      await tester.tap(find.text('路线').first);
+      // Switch to Routes tab via NavigationDock
+      await tester.tap(find.text('路线').last);
       await tester.pumpAndSettle();
       expect(find.text('测试路线'), findsOneWidget);
-      expect(find.text('公园晨跑'), findsOneWidget);
+      expect(find.textContaining('公园晨跑'), findsOneWidget);
 
-      // Open 9-item iOS Action Sheet on compact 360x640 screen (must not overflow)
-      await tester.tap(find.byTooltip('更多'));
-      await tester.pumpAndSettle();
-      expect(find.text('翻转路线顺序'), findsOneWidget);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
-
-      // Switch to History tab (long reason tag must wrap without overflow)
-      await tester.tap(find.text('记录').first);
+      // Switch to History tab
+      await tester.tap(find.text('记录').last);
       await tester.pumpAndSettle();
       expect(find.text('总里程 · 公里'), findsOneWidget);
       expect(find.text('已完成往返设定趟数 · 正常结束'), findsOneWidget);
 
-      // Switch to Settings tab: no NFC tool, reduceTransparency & hapticFeedback present
-      await tester.tap(find.text('设置').first);
+      // Switch to Settings tab: verify Prism theme controls & no NFC tool
+      await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
       expect(find.text('NFC 工具'), findsNothing);
+      expect(find.text('外观模式'), findsOneWidget);
+      expect(find.text('色彩风格'), findsOneWidget);
+      expect(find.text('主题主色'), findsOneWidget);
       expect(find.text('减少透明效果'), findsOneWidget);
-      expect(find.text('触感反馈'), findsOneWidget);
+
+      state.setThemeModeIndex(2); // dark mode
+      state.setColorStyleIndex(1); // tinted style
       state.setReduceTransparency(true);
       await tester.pumpAndSettle();
+      expect(state.themeModeIndex, 2);
+      expect(state.colorStyleIndex, 1);
       expect(state.reduceTransparency, isTrue);
 
       state.dispose();
@@ -134,51 +140,42 @@ void main() {
   );
 
   testWidgets(
-    'showCoordinateDialog and showIosActionSheet render cleanly at 1.3x text scale',
+    'showCoordinateDialog renders cleanly under PrismApp at 1.3x text scale',
     (tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: buildTheme(),
-          builder: (ctx, child) => MediaQuery(
-            data: MediaQuery.of(ctx).copyWith(
-              textScaler: const TextScaler.linear(1.3),
-            ),
-            child: child!,
+        PrismApp(
+          theme: buildPrismTheme(
+            seedColor: const Color(0xFF007AFF),
+            brightness: Brightness.light,
+            style: ColorStyle.vivid,
           ),
+          textScale: 1.3,
+          localizationsDelegates: const [AppUiLocalizations.delegate],
+          builder: (ctx, child) {
+            final size = MediaQuery.sizeOf(ctx);
+            return ViewScope(size: size, isMobile: true, child: child!);
+          },
           home: Builder(
-            builder: (ctx) => Scaffold(
-              body: Column(
-                children: [
-                  ElevatedButton(
-                    onPressed: () => showCoordinateDialog(
-                      ctx,
-                      Geo.wgsToGcj(const Coord(31.2304, 121.4737)),
-                    ),
-                    child: const Text('coord'),
+            builder: (ctx) => Surface(
+              color: ctx.colorScheme.surface,
+              child: Center(
+                child: FilledButton(
+                  onPressed: () => showCoordinateDialog(
+                    ctx,
+                    Geo.wgsToGcj(const Coord(31.2304, 121.4737)),
                   ),
-                  ElevatedButton(
-                    onPressed: () => showIosSheet<int>(
-                      ctx,
-                      title: '长菜单测试',
-                      items: [
-                        for (var i = 0; i < 10; i++)
-                          IosSheetOption('操作项 $i', value: i),
-                      ],
-                    ),
-                    child: const Text('sheet'),
-                  ),
-                ],
+                  child: const Text('coord'),
+                ),
               ),
             ),
           ),
         ),
       );
 
-      // Coordinate dialog with 3-segment WGS-84 / GCJ-02 / BD-09
       await tester.tap(find.text('coord'));
       await tester.pumpAndSettle();
       expect(find.text('WGS-84'), findsOneWidget);
@@ -188,20 +185,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
-
-      // 10-item action sheet at 1.3x font scale on 360x640
-      await tester.tap(find.text('sheet'));
-      await tester.pumpAndSettle();
-      expect(find.text('长菜单测试'), findsOneWidget);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
     },
   );
 
   testWidgets(
     'showAmapSettings requires user-entered 32-hex key with no built-in key wording',
     (tester) async {
-      String savedKey = '';
+      var savedKey = '';
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
             if (call.method == 'amapConfig') {
@@ -234,13 +224,25 @@ void main() {
       await settings.refresh();
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: buildTheme(),
+        PrismApp(
+          theme: buildPrismTheme(
+            seedColor: const Color(0xFF007AFF),
+            brightness: Brightness.light,
+            style: ColorStyle.vivid,
+          ),
+          localizationsDelegates: const [AppUiLocalizations.delegate],
+          builder: (ctx, child) {
+            final size = MediaQuery.sizeOf(ctx);
+            return ViewScope(size: size, isMobile: true, child: child!);
+          },
           home: Builder(
-            builder: (ctx) => Scaffold(
-              body: ElevatedButton(
-                onPressed: () => showAmapSettings(ctx, settings),
-                child: const Text('open_amap'),
+            builder: (ctx) => Surface(
+              color: ctx.colorScheme.surface,
+              child: Center(
+                child: FilledButton(
+                  onPressed: () => showAmapSettings(ctx, settings),
+                  child: const Text('open_amap'),
+                ),
               ),
             ),
           ),
@@ -255,7 +257,7 @@ void main() {
       expect(find.text('复制包名/SHA1'), findsOneWidget);
 
       // Invalid key is rejected
-      await tester.enterText(find.byType(CupertinoTextField), 'bad-key');
+      await tester.enterText(find.byType(TextField), 'bad-key');
       await tester.tap(find.text('保存 Key'));
       await tester.pumpAndSettle();
       expect(find.text('请输入有效的 32 位高德 Android SDK Key'), findsOneWidget);
@@ -263,20 +265,11 @@ void main() {
 
       // Valid 32-hex user key is saved
       const validKey = '0123456789abcdef0123456789abcdef';
-      await tester.enterText(find.byType(CupertinoTextField), validKey);
+      await tester.enterText(find.byType(TextField), validKey);
       await tester.tap(find.text('保存 Key'));
       await tester.pumpAndSettle();
       expect(savedKey, validKey);
       expect(settings.hasKey, isTrue);
-
-      // Re-open shows keyHint and allows clearing user key
-      await tester.tap(find.text('open_amap'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('0123••••cdef'), findsOneWidget);
-      await tester.tap(find.text('清除 Key'));
-      await tester.pumpAndSettle();
-      expect(savedKey, isEmpty);
-      expect(settings.hasKey, isFalse);
 
       settings.dispose();
     },

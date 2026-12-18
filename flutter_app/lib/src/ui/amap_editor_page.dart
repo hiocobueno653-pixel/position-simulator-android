@@ -1,9 +1,10 @@
-import 'dart:math' as math;
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 import '../core/geo.dart';
 import '../core/models.dart';
@@ -12,9 +13,10 @@ import '../platform/amap.dart';
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
 import 'coordinate_dialog.dart';
-import 'ios_dialog.dart';
-import 'theme.dart';
+import 'prism_glyphs.dart';
+import 'prism_kit.dart';
 
+/// 交互式高德地图路线编辑器（纯 `prism_ui` `PrismScaffold` + `LiquidGlass` 浮层工具栏）。
 class AmapEditorPage extends StatefulWidget {
   final AppState state;
   final List<Coord> initial;
@@ -25,32 +27,55 @@ class AmapEditorPage extends StatefulWidget {
     this.initial = const [],
     this.initialName,
   });
+
   @override
   State<AmapEditorPage> createState() => _AmapEditorPageState();
 }
 
 class _AmapEditorPageState extends State<AmapEditorPage> {
   late List<Coord> _pts = List.of(widget.initial);
-  final _undo = <List<Coord>>[], _redo = <List<Coord>>[];
-  final _map = AmapController(), _search = TextEditingController();
+  final _undo = <List<Coord>>[];
+  final _redo = <List<Coord>>[];
+  final _map = AmapController();
+  final _search = TextEditingController();
   late Coord _center = _pts.isEmpty
       ? widget.state.realMapCoordinate ??
             Geo.wgsToGcj(const Coord(31.230416, 121.473701))
       : _pts.first;
-  bool _searching = false, _allowExit = false;
+  bool _searching = false;
+  bool _allowExit = false;
   Timer? _terrainTimer;
   Future<void>? _terrainTask;
-  bool _terrainBusy = false, _terrainDeclined = false, _saving = false;
+  bool _terrainBusy = false;
+  bool _terrainDeclined = false;
+  bool _saving = false;
   String _terrainStatus = '选点后自动获取地面海拔';
+
   bool get _changed => !_same(_pts, widget.initial);
+
   bool _same(List<Coord> a, List<Coord> b) =>
       a.length == b.length &&
       List.generate(a.length, (i) => a[i] == b[i]).every((v) => v);
+
+  double get _length => _pts.length < 2
+      ? 0
+      : RouteGeometry.build(
+          _pts,
+          closed: widget.state.engine.closedRoute,
+        ).length;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _terrainTimer?.cancel();
+    super.dispose();
+  }
+
   void _change(List<Coord> next) {
     try {
       validateRoute(next);
-    } catch (e) {
-      _message('路线最多 2000 个点，请使用有效经纬度');
+    } catch (_) {
+      showPrismBanner(context, '路线最多 2000 个点，请使用有效经纬度', level: BannerLevel.warning);
       return;
     }
     if (_same(next, _pts)) return;
@@ -64,26 +89,9 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     }
   }
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  @override
-  void dispose() {
-    _search.dispose();
-    _terrainTimer?.cancel();
-    super.dispose();
-  }
-
-  double get _length => _pts.length < 2
-      ? 0
-      : RouteGeometry.build(
-          _pts,
-          closed: widget.state.engine.closedRoute,
-        ).length;
-
   Future<void> _loadTerrain() async {
     if (_terrainTask != null) {
       await _terrainTask;
-      // Points may have changed while the previous network request was pending.
       if (mounted) await _loadTerrain();
       return;
     }
@@ -99,104 +107,66 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   Future<void> _fetchTerrain() async {
     if (_pts.isEmpty) return;
     if (!widget.state.elevationConsent) {
-      final agreed = await showIosDialog<bool>(
+      final agreed = await showPrismConfirmDialog(
         context,
-        builder: (ctx) => IosDialog(
-          title: '自动获取地面海拔',
-          message:
-              '将所选路线点的坐标发送至 Open-Meteo，查询 Copernicus DEM 地形高程（约 90 米分辨率）。不会发送姓名、路线名称或标签内容。数据为地面估算，不包含建筑楼层高度。查询失败时可重试或手动设置海拔。',
-          actions: IosDialogButtons(
-            cancelLabel: '暂用手动海拔',
-            confirmLabel: '同意并获取',
-            onCancel: () => Navigator.pop(ctx, false),
-            onConfirm: () => Navigator.pop(ctx, true),
-          ),
-        ),
+        title: '自动获取地面海拔',
+        message:
+            '将所选路线点的坐标发送至 Open-Meteo，查询 Copernicus DEM 地形高程（约 90 米分辨率）。不会发送姓名或路线名称，查询失败可重试或改用手动海拔。',
+        cancelLabel: '暂用手动海拔',
+        confirmLabel: '同意并获取',
       );
       if (!mounted) return;
-      if (agreed != true) {
+      if (!agreed) {
         _terrainDeclined = true;
         setState(() => _terrainStatus = '自动海拔未启用 · 使用手动海拔');
         return;
       }
       await widget.state.allowElevation();
     }
-    final missing = _pts.where((p) => p.altitude == null).toList();
-    if (missing.isEmpty) return;
-    setState(() {
-      _terrainBusy = true;
-      _terrainStatus = '正在查询地面海拔…';
-    });
-    try {
-      final heights = await widget.state.elevation.lookup(missing);
-      if (!mounted) return;
-      final resolved = {
-        for (var i = 0; i < missing.length; i++)
-          '${missing[i].lat},${missing[i].lng}': heights[i],
-      };
-      setState(() {
-        _pts = _pts.map((p) {
-          final h = resolved['${p.lat},${p.lng}'];
-          return p.altitude != null || h == null
-              ? p
-              : Coord(p.lat, p.lng, altitude: h);
-        }).toList();
-        final count = _pts.where((p) => p.altitude != null).length;
-        _terrainStatus =
-            '地面海拔 ${_pts.isNotEmpty && _pts.last.altitude != null ? _pts.last.altitude!.toStringAsFixed(1) : '—'} 米 · 已获取 $count/${_pts.length} 个点';
-      });
-    } catch (e) {
-      if (mounted) setState(() => _terrainStatus = '海拔查询失败，请检查网络后重试或手动设置');
-    } finally {
-      if (mounted) setState(() => _terrainBusy = false);
+    final missing = <int>[];
+    for (var i = 0; i < _pts.length; i++) {
+      if (_pts[i].altitude == null) missing.add(i);
     }
-  }
-
-  Future<void> _coordinate(
-    Coord point, {
-    int? index,
-    String title = '坐标选点',
-  }) async {
-    final result = await showCoordinateDialog(
-      context,
-      point,
-      title: title,
-      confirm: index == null ? '添加点位' : '应用修改',
-      onLocate: _map.center,
-    );
-    if (result == null || !mounted) return;
-    final next = List<Coord>.of(_pts);
-    if (index == null) {
-      next.add(result);
-    } else {
-      next[index] = result;
-    }
-    _change(next);
-    _map.center(result);
-  }
-
-  Future<void> _find() async {
-    final query = _search.text.trim();
-    if (query.isEmpty || _searching) return;
-    FocusScope.of(context).unfocus();
-    final pair = RegExp(r'^\s*([+-]?[\d.]+)\s*[,，;； ]\s*([+-]?[\d.]+)\s*$')
-        .firstMatch(query);
-    if (pair != null) {
-      try {
-        final p = CoordinateSystem.wgs84.toMap(
-          Coord(double.parse(pair[1]!), double.parse(pair[2]!)),
-        );
-        await _map.center(p);
-        if (mounted) await _coordinate(p);
-      } catch (e) {
-        _message('请输入有效的 WGS-84 纬度、经度');
-      }
+    if (missing.isEmpty) {
+      setState(() => _terrainStatus = '已获取全部点位海拔');
       return;
     }
-    if (!widget.state.maps.consent) {
-      await requestMapConsent(context, widget.state.maps);
+    setState(() {
+      _terrainBusy = true;
+      _terrainStatus = '正在获取地面海拔…';
+    });
+    final snap = [for (final i in missing) _pts[i]];
+    try {
+      final alts = await widget.state.elevation.lookup(snap);
       if (!mounted) return;
+      final updated = List<Coord>.of(_pts);
+      var filled = 0;
+      for (var k = 0; k < missing.length; k++) {
+        final idx = missing[k];
+        if (idx < updated.length && updated[idx] == snap[k]) {
+          updated[idx] = updated[idx].copyWith(altitude: alts[k]);
+          filled++;
+        }
+      }
+      setState(() {
+        _pts = updated;
+        _terrainBusy = false;
+        _terrainStatus = filled > 0
+            ? '地形海拔已更新（${updated.where((p) => p.altitude != null).length}/${updated.length}）'
+            : '已获取地面海拔';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _terrainBusy = false;
+        _terrainStatus = '地形海拔获取失败 · 可重试或用手动值';
+      });
     }
+  }
+
+  Future<void> _searchPlace() async {
+    final q = _search.text.trim();
+    if (q.isEmpty || _searching) return;
     if (!widget.state.maps.ready) {
       await showAmapSettings(context, widget.state.maps);
       return;
@@ -204,223 +174,156 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     setState(() => _searching = true);
     try {
       final raw = await NativeBridge.call('amapSearch', {
-        'query': query,
+        'query': q,
         'lat': _center.lat,
         'lng': _center.lng,
       });
       if (!mounted) return;
-      final found = (raw as List).cast<Map>();
-      if (found.isEmpty) {
-        _message('没有找到地点，请输入详细地址或坐标');
+      final items = (raw as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (items.isEmpty) {
+        showPrismBanner(context, '未找到「$q」相关地点', level: BannerLevel.warning);
         return;
       }
-      final selected = await showCupertinoModalPopup<Map>(
+      final picked = await showFloatingDialog<Map<String, dynamic>>(
         context: context,
-        builder: (ctx) => CupertinoActionSheet(
-          title: const Text('选择搜索结果'),
-          message: Text('${found.length} 个结果'),
+        child: AlertDialog(
+          title: '选择地点',
           actions: [
-            for (final item in found)
-              CupertinoActionSheetAction(
-                onPressed: () => Navigator.pop(ctx, item),
-                child: Column(
-                  children: [
-                    Text(
-                      '${item['name']}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    Text(
-                      '${item['address']}',
-                      maxLines: 2,
-                      textAlign: TextAlign.center,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Palette.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消'),
+            ),
           ],
-          cancelButton: CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              generateGroup([
+                for (final item in items.take(8))
+                  Card(
+                    onPressed: () => Navigator.of(context).pop(item),
+                    child: ListRow(
+                      title: Text('${item['name'] ?? ''}'),
+                      subtitle: '${item['address'] ?? ''}'.isEmpty
+                          ? null
+                          : Text('${item['address']}'),
+                    ),
+                  ),
+              ]),
+            ],
           ),
         ),
       );
-      if (selected != null && mounted) {
+      if (picked != null && mounted) {
         final p = Coord(
-          (selected['lat'] as num).toDouble(),
-          (selected['lng'] as num).toDouble(),
+          (picked['lat'] as num).toDouble(),
+          (picked['lng'] as num).toDouble(),
         );
         await _map.center(p);
-        if (mounted) await _coordinate(p, title: '${selected['name']}');
+        if (!mounted) return;
+        _change([..._pts, p]);
+        showPrismBanner(
+          context,
+          '已添加「${picked['name']}」',
+          level: BannerLevel.success,
+        );
       }
     } on PlatformException catch (e) {
-      if (mounted) _message(e.message ?? '搜索失败，请检查网络和地图设置');
+      if (mounted) {
+        showPrismBanner(
+          context,
+          e.message ?? '搜索失败，请检查网络和地图设置',
+          level: BannerLevel.error,
+        );
+      }
     } finally {
       if (mounted) setState(() => _searching = false);
     }
   }
 
-  Future<void> _pointMenu(int index) async {
+  Future<void> _coordinate(Coord initial, {int? index}) async {
+    final coord = await showCoordinateDialog(context, initial);
+    if (coord == null || !mounted) return;
+    final next = List<Coord>.of(_pts);
+    if (index == null) {
+      next.add(coord);
+    } else if (index >= 0 && index < next.length) {
+      next[index] = coord;
+    }
+    _change(next);
+    await _map.center(coord);
+  }
+
+  Future<void> _pointActions(int index) async {
     if (index < 0 || index >= _pts.length) return;
-    final action = await showIosSheet<String>(
-      context,
-      title: '点位 ${index + 1}${index == 0 ? ' · 起点' : ''}',
-      items: [
-        for (final entry in {
-          'edit': '精确修改坐标',
-          'center': '定位到此点',
-          'copy': '复制 GPS 坐标',
-          if (index > 0) 'up': '向前移动一位',
-          if (index < _pts.length - 1) 'down': '向后移动一位',
-          if (index > 0 && widget.state.engine.closedRoute)
-            'start': '将此点作为起点',
-          'delete': '删除点位',
-        }.entries)
-          IosSheetOption(
-            entry.value,
-            value: entry.key,
-            destructive: entry.key == 'delete',
+    final action = await showFloatingDialog<String>(
+      context: context,
+      child: AlertDialog(
+        title: '点位 ${index + 1}${index == 0 ? ' · 起点' : ''}',
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
           ),
-      ],
+        ],
+        child: generateGroup([
+          PrismRowCard(
+            title: '精确修改坐标',
+            onPressed: () => Navigator.of(context).pop('edit'),
+          ),
+          PrismRowCard(
+            title: '定位到此点',
+            onPressed: () => Navigator.of(context).pop('center'),
+          ),
+          PrismRowCard(
+            title: '复制 GPS 坐标',
+            onPressed: () => Navigator.of(context).pop('copy'),
+          ),
+          if (index > 0 && widget.state.engine.closedRoute)
+            PrismRowCard(
+              title: '设为起点',
+              onPressed: () => Navigator.of(context).pop('start'),
+            ),
+          PrismRowCard(
+            title: '删除此点',
+            subtitleColor: context.colorScheme.destructive,
+            onPressed: () => Navigator.of(context).pop('delete'),
+          ),
+        ]),
+      ),
     );
     if (!mounted || action == null) return;
     final next = List<Coord>.of(_pts);
     switch (action) {
       case 'edit':
-        await _coordinate(
-          _pts[index],
-          index: index,
-          title: '编辑点位 ${index + 1}',
-        );
-        return;
+        await _coordinate(_pts[index], index: index);
       case 'center':
         await _map.center(_pts[index]);
-        return;
       case 'copy':
         await Clipboard.setData(
           ClipboardData(text: Geo.mapToSystem(_pts[index]).toString()),
         );
-        if (mounted) _message('已复制 WGS-84 坐标');
-        return;
+        if (mounted) {
+          showPrismBanner(context, '已复制 WGS-84 坐标', level: BannerLevel.success);
+        }
+      case 'start':
+        _change([...next.sublist(index), ...next.sublist(0, index)]);
       case 'delete':
         next.removeAt(index);
-      case 'up':
-        next[index] = next[index - 1];
-        next[index - 1] = _pts[index];
-      case 'down':
-        next[index] = next[index + 1];
-        next[index + 1] = _pts[index];
-      case 'start':
-        _change([..._pts.skip(index), ..._pts.take(index)]);
-        return;
+        _change(next);
     }
-    _change(next);
   }
 
-  Future<void> _points() async {
-    final index = await showCupertinoModalPopup<int>(
-      context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        title: const Text('点位列表'),
-        message: Text('${_pts.length} 个点 · 点按查看操作'),
-        actions: [
-          for (var i = 0; i < _pts.length; i++)
-            CupertinoActionSheetAction(
-              onPressed: () => Navigator.pop(ctx, i),
-              child: Column(
-                children: [
-                  Text(
-                    '点位 ${i + 1}${i == 0 ? ' · 起点' : ''}',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  Text(
-                    'WGS-84 ${Geo.mapToSystem(_pts[i])} · 海拔 ${_pts[i].altitude?.toStringAsFixed(1) ?? '未获取'}${_pts[i].altitude == null ? '' : ' 米'}',
-                    maxLines: 2,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Palette.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('取消'),
-        ),
-      ),
-    );
-    if (index != null && mounted) _pointMenu(index);
-  }
-
-  Future<void> _ring() async {
-    final c = TextEditingController(text: '40');
-    String? error;
-    final radius = await showIosDialog<double>(
+  Future<void> _generateRing() async {
+    final radius = await showPrismNumberDialog(
       context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => IosDialog(
-          title: '生成环形路线',
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CupertinoTextField(
-                controller: c,
-                keyboardType: TextInputType.number,
-                placeholder: '半径（5～5000 米）',
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 9,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: error == null ? Palette.separator : Palette.error,
-                    width: 0.5,
-                  ),
-                ),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  error!,
-                  style: IosText.caption.copyWith(color: Palette.error),
-                ),
-              ],
-            ],
-          ),
-          actions: IosDialogButtons(
-            confirmLabel: '生成',
-            onCancel: () => Navigator.pop(ctx),
-            onConfirm: () {
-              final r = double.tryParse(c.text);
-              if (r == null || !r.isFinite || r < 5 || r > 5000) {
-                setS(() => error = '请输入 5～5000 米');
-                return;
-              }
-              Navigator.pop(ctx, r);
-            },
-          ),
-        ),
-      ),
+      title: '生成环形跑道（米）',
+      current: 60,
+      min: 5,
+      max: 5000,
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
     if (radius == null || !mounted) return;
     _change([
       for (var i = 0; i < 36; i++)
@@ -433,299 +336,225 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _map.fit());
   }
 
-  Future<void> _exit() async {
-    final discard = await showIosDialog<bool>(
+  Future<void> _confirmExit() async {
+    if (!_changed) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final discard = await showPrismConfirmDialog(
       context,
-      builder: (ctx) => IosDialog(
-        title: '放弃未保存的修改？',
-        message: '当前点位尚未保存。',
-        actions: IosDialogButtons(
-          cancelLabel: '继续编辑',
-          confirmLabel: '放弃修改',
-          destructive: true,
-          onCancel: () => Navigator.pop(ctx, false),
-          onConfirm: () => Navigator.pop(ctx, true),
-        ),
-      ),
+      title: '放弃未保存的修改？',
+      message: '当前点位尚未保存。',
+      cancelLabel: '继续编辑',
+      confirmLabel: '放弃修改',
+      destructive: true,
     );
-    if (discard == true && mounted) {
+    if (discard && mounted) {
       setState(() => _allowExit = true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) Navigator.pop(context);
+        if (mounted) Navigator.of(context).pop();
       });
     }
   }
 
   Future<void> _save() async {
     if (widget.state.running) {
-      _message('请先停止模拟再保存路线');
+      showPrismBanner(context, '请先停止模拟再保存路线', level: BannerLevel.warning);
       return;
     }
     _terrainTimer?.cancel();
     setState(() => _saving = true);
     await _loadTerrain();
     if (!mounted) return;
-    if (widget.state.elevationConsent && _pts.any((p) => p.altitude == null)) {
-      final proceed = await showIosDialog<bool>(
-        context,
-        builder: (ctx) => IosDialog(
-          title: '部分海拔未获取',
-          message: '可以返回重试，或先保存路线。没有地形高程的点位将使用首页设置的手动海拔。',
-          actions: IosDialogButtons(
-            cancelLabel: '返回重试',
-            confirmLabel: '仍然保存',
-            onCancel: () => Navigator.pop(ctx, false),
-            onConfirm: () => Navigator.pop(ctx, true),
-          ),
-        ),
-      );
-      if (!mounted) return;
-      if (proceed != true) {
-        setState(() => _saving = false);
-        return;
-      }
-    }
-    if (_pts.isEmpty || _pts.length > 1 && _length < 30) {
+    if (_pts.isEmpty || (_pts.length > 1 && _length < 30)) {
       setState(() => _saving = false);
-      _message('请保存一个定点，或至少 30 米的移动路线');
+      showPrismBanner(
+        context,
+        '请保存一个定点，或至少 30 米的移动路线',
+        level: BannerLevel.warning,
+      );
       return;
     }
+    final defaultName =
+        widget.initialName ??
+        (_pts.length == 1
+            ? '定点位置'
+            : '路线 ${_length.toStringAsFixed(0)}m');
+    final name = await showPrismTextDialog(
+      context,
+      title: '保存路线',
+      initial: defaultName,
+      hint: '输入路线名称',
+    );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (name == null) return;
     setState(() => _allowExit = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.pop(context, List<Coord>.of(_pts));
-    });
+    Navigator.of(context).pop((name: name, points: List<Coord>.of(_pts)));
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: _allowExit || !_changed,
-    onPopInvokedWithResult: (didPop, result) {
-      if (!didPop) _exit();
-    },
-    child: Scaffold(
-      backgroundColor: Palette.bg,
-      body: CupertinoPageScaffold(
-        backgroundColor: Palette.bg,
-        navigationBar: CupertinoNavigationBar(
-          previousPageTitle: '路线',
-          middle: Text(widget.initialName ?? '编辑路线'),
-          trailing: CupertinoButton(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(0, 36),
-            onPressed: _saving ? null : _save,
-            child: Text(
-              _saving ? '保存中…' : '保存',
-              style: const TextStyle(fontSize: 16),
-            ),
-          ),
-        ),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: CupertinoSearchTextField(
-                      controller: _search,
-                      placeholder: '搜索地点或 WGS-84 纬度,经度',
-                      onSubmitted: (_) => _find(),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    minimumSize: const Size(0, 36),
-                    onPressed: _searching ? null : _find,
-                    child: Text(
-                      _searching ? '搜索中' : '搜索',
-                      style: const TextStyle(fontSize: 15),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: AmapView(
-                    settings: widget.state.maps,
-                    controller: _map,
-                    points: List.of(_pts),
-                    center: _pts.isEmpty
-                        ? widget.state.realMapCoordinate
-                        : null,
-                    editable: true,
-                    closed: widget.state.engine.closedRoute,
-                    onTap: (p) => _change([..._pts, p]),
-                    onLongPress: (p) => _coordinate(p, title: '长按选点'),
-                    onPoi: (name, p) => _coordinate(p, title: name),
-                    onPoint: _pointMenu,
-                    onMove: (i, p) {
-                      if (i >= 0 && i < _pts.length) {
-                        if (p.lat == _pts[i].lat && p.lng == _pts[i].lng) {
-                          return;
-                        }
-                        final next = List<Coord>.of(_pts);
-                        next[i] = p;
-                        _change(next);
-                      }
-                    },
-                    onCamera: (p) => _center = p,
-                  ),
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final glass = LiquidGlassScope.of(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final panelChild = Padding(
+      padding: EdgeInsets.fromLTRB(14, 12, 14, math.max(12, bottomPad)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _pts.isEmpty
+                      ? '轻点地图添加点位 · 拖动标记调整'
+                      : _pts.length == 1
+                      ? '定点模式 · 1 个点'
+                      : '${_pts.length} 个点 · 约 ${_length.toStringAsFixed(0)} 米',
+                  style: AppTextStyle.subheadline
+                      .of(context, emphasized: true)
+                      .copyWith(color: cs.onSurface),
                 ),
               ),
+              Text(
+                _terrainBusy ? '获取海拔…' : _terrainStatus,
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              spacing: 8,
+              children: [
+                TonalButton(
+                  glyph: AppGlyphs.add,
+                  label: '加中心点',
+                  onPressed: () => _change([..._pts, _center]),
+                ),
+                TonalButton(
+                  glyph: AppGlyphs.compass,
+                  label: '坐标选点',
+                  onPressed: () => _coordinate(_center),
+                ),
+                TonalButton(
+                  glyph: AppGlyphs.routePath,
+                  label: '生成环形',
+                  onPressed: _generateRing,
+                ),
+                TonalButton(
+                  glyph: AppGlyphs.undo,
+                  label: '撤销',
+                  onPressed: _undo.isEmpty
+                      ? null
+                      : () {
+                          _redo.add(List.of(_pts));
+                          setState(() => _pts = _undo.removeLast());
+                        },
+                ),
+                TonalButton(
+                  glyph: AppGlyphs.trash,
+                  label: '清空',
+                  onPressed: _pts.isEmpty ? null : () => _change(const []),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          ),
+        ],
+      ),
+    );
+
+    return PopScope(
+      canPop: _allowExit || !_changed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmExit();
+      },
+      child: PrismScaffold(
+        bar: buildPrismBar(
+          title: widget.initialName == null ? '地图选点' : '编辑路线',
+          leading: AppBarActionButton(
+            data: IconButtonData(
+              glyph: Glyphs.chevronBack,
+              tooltip: '返回',
+              onPressed: _confirmExit,
+            ),
+          ),
+          actions: [
+            TonalButton(
+              label: _saving ? '保存中…' : '保存',
+              onPressed: _saving ? null : _save,
+            ),
+          ],
+        ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            AmapView(
+              settings: widget.state.maps,
+              controller: _map,
+              points: _pts,
+              editable: true,
+              closed: widget.state.engine.closedRoute,
+              center: _pts.isEmpty ? _center : null,
+              onTap: (p) => _change([..._pts, p]),
+              onCamera: (c) => _center = c,
+              onMove: (i, p) {
+                if (i < 0 || i >= _pts.length) return;
+                final next = List<Coord>.of(_pts);
+                next[i] = p;
+                _change(next);
+              },
+              onPoint: _pointActions,
+              onPoi: (name, p) {
+                _change([..._pts, p]);
+                showPrismBanner(context, '已添加「$name」');
+              },
+            ),
+            Positioned(
+              top: (FloatingBarScope.of(context) ?? 0) + 8,
+              left: 14,
+              right: 14,
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      '${_pts.length} 个点 · ${widget.state.engine.closedRoute ? '一圈' : '单程'} ${_length.toStringAsFixed(0)} 米',
-                      style: IosText.headline.copyWith(fontSize: 15),
+                    child: SearchField(
+                      controller: _search,
+                      hintText: '搜索地点（如操场、公园）',
+                      onSubmitted: _searchPlace,
                     ),
                   ),
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(36, 36),
-                    onPressed: () => _map.zoom(-1),
-                    child: const Icon(
-                      CupertinoIcons.minus_circle,
-                      color: Palette.secondaryLabel,
-                      size: 22,
-                    ),
-                  ),
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(36, 36),
-                    onPressed: () => _map.zoom(1),
-                    child: const Icon(
-                      CupertinoIcons.plus_circle,
-                      color: Palette.primary,
-                      size: 22,
-                    ),
-                  ),
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: const Size(0, 36),
-                    onPressed: _map.fit,
-                    child: const Text('全览', style: TextStyle(fontSize: 15)),
+                  const SizedBox(width: 8),
+                  TonalButton(
+                    label: _searching ? '搜索中' : '搜索',
+                    onPressed: _searching ? null : _searchPlace,
                   ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 2,
-                children: [
-                  _toolButton(
-                    '撤销',
-                    CupertinoIcons.arrow_uturn_left,
-                    _undo.isEmpty
-                        ? null
-                        : () {
-                            _redo.add(List.of(_pts));
-                            setState(() => _pts = _undo.removeLast());
-                          },
-                  ),
-                  _toolButton(
-                    '重做',
-                    CupertinoIcons.arrow_uturn_right,
-                    _redo.isEmpty
-                        ? null
-                        : () {
-                            _undo.add(List.of(_pts));
-                            setState(() => _pts = _redo.removeLast());
-                          },
-                  ),
-                  _toolButton(
-                    '清空',
-                    CupertinoIcons.trash,
-                    _pts.isEmpty
-                        ? null
-                        : () async {
-                            final yes = await showIosConfirm(
-                              context,
-                              title: '清空当前点位？',
-                              message: '清空后仍可撤销。',
-                              confirmLabel: '清空',
-                              destructive: true,
-                            );
-                            if (yes && mounted) _change([]);
-                          },
-                  ),
-                  _toolButton(
-                    '坐标加点',
-                    CupertinoIcons.pin,
-                    () => _coordinate(_center),
-                  ),
-                  _toolButton(
-                    '点位列表',
-                    CupertinoIcons.list_bullet,
-                    _pts.isEmpty ? null : _points,
-                  ),
-                  _toolButton('环形', CupertinoIcons.arrow_2_circlepath, _ring),
-                  _toolButton(
-                    _terrainBusy ? '海拔查询中' : '获取海拔',
-                    CupertinoIcons.arrow_down_circle,
-                    _terrainBusy || _pts.isEmpty
-                        ? null
-                        : () {
-                            _terrainDeclined = false;
-                            _loadTerrain();
-                          },
-                  ),
-                ],
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.only(bottom: 6),
-              child: Text(
-                '点按加点 · 长按精确选点 · 点按标记编辑 · 长按标记拖动',
-                style: TextStyle(fontSize: 11, color: Palette.muted),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Text(
-                '$_terrainStatus\n高程：Open-Meteo / Copernicus DEM · 90 米地面估算',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 11, color: Palette.muted),
-              ),
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 12,
+              child: glass
+                  ? LiquidGlass(
+                      style: LiquidGlassStyle.regular(cs),
+                      borderRadius: AppRadius.xl,
+                      child: panelChild,
+                    )
+                  : Surface(
+                      color: SurfaceLevel.floatingOf(cs).colorOf(cs),
+                      shape: AppShape.xl,
+                      child: panelChild,
+                    ),
             ),
           ],
         ),
       ),
-    ),
-  );
-
-  Widget _toolButton(String label, IconData icon, VoidCallback? onTap) =>
-      CupertinoButton(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        minimumSize: const Size(0, 34),
-        onPressed: onTap,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: onTap == null ? Palette.gray3 : Palette.primary,
-            ),
-            const SizedBox(width: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: onTap == null ? Palette.gray3 : Palette.primary,
-              ),
-            ),
-          ],
-        ),
-      );
+    );
+  }
 }

@@ -1,15 +1,16 @@
-import 'package:fluid_glass/fluid_glass.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 import '../state/app_state.dart';
 import 'floating_controls.dart';
 import 'history_page.dart';
 import 'home_page.dart';
+import 'prism_glyphs.dart';
+import 'prism_kit.dart';
 import 'routes_page.dart';
 import 'settings_page.dart';
-import 'theme.dart';
 
+/// 应用主壳：承载 4 个主页面 + `prism_ui` 真液态玻璃 `NavigationDock` + 应用内悬浮球。
 class AppShell extends StatefulWidget {
   final AppState state;
   const AppShell({super.key, required this.state});
@@ -19,8 +20,14 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
-  int index = 0;
-  final LayerBackdrop _backdrop = LayerBackdrop(preferPictureReplay: true);
+  int _index = 0;
+
+  static const _destinations = [
+    NavigationDockDestination(glyph: AppGlyphs.homePin, label: '首页'),
+    NavigationDockDestination(glyph: AppGlyphs.routePath, label: '路线'),
+    NavigationDockDestination(glyph: AppGlyphs.historyClock, label: '记录'),
+    NavigationDockDestination(glyph: AppGlyphs.settingsSliders, label: '设置'),
+  ];
 
   @override
   void initState() {
@@ -31,82 +38,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _backdrop.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) widget.state.refreshStatus();
+    if (state == AppLifecycleState.resumed) {
+      widget.state.refreshStatus();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
-    final padding = MediaQuery.paddingOf(context);
-    return AnimatedBuilder(
-      animation: s,
+    final cs = context.colorScheme;
+    final dockInset = NavigationDock.insetOf(context);
+    return ListenableBuilder(
+      listenable: s,
       builder: (context, _) {
-        final pages = [
-          HomePage(state: s),
-          RoutesPage(state: s),
-          HistoryPage(state: s),
-          SettingsPage(state: s),
-        ];
-        return IosGlassScope(
-          reduceTransparency: s.reduceTransparency,
-          hapticFeedback: s.hapticFeedback,
-          child: Scaffold(
-            backgroundColor: Palette.bg,
-            body: Stack(
-              clipBehavior: Clip.none,
+        return Surface(
+          color: SurfaceLevel.page.colorOf(cs),
+          child: BottomInsetScope(
+            inset: dockInset + 12,
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                // 被液态玻璃折射的页面内容：必须位于 BackdropLayer 内。
-                Positioned.fill(
-                  child: BackdropLayer(
-                    backdrop: _backdrop,
-                    child: MediaQuery.removePadding(
-                      context: context,
-                      removeBottom: true,
-                      child: IndexedStack(index: index, children: pages),
-                    ),
-                  ),
+                IndexedStack(
+                  index: _index,
+                  children: [
+                    HomePage(state: s),
+                    RoutesPage(state: s),
+                    HistoryPage(state: s),
+                    SettingsPage(state: s),
+                  ],
                 ),
                 if (s.overlayVisible) InAppFloatingControls(state: s),
-                // 真正的液态玻璃悬浮标签栏（着色器折射 + 可拖动选中胶囊）。
-                Positioned(
-                  left: 18,
-                  right: 18,
-                  bottom: 10 + padding.bottom,
-                  child: LiquidTabBar(
-                    backdrop: _backdrop,
-                    index: index,
-                    onChanged: (i) {
-                      if (i == index) return;
-                      setState(() => index = i);
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: NavigationDock(
+                    destinations: _destinations,
+                    selectedIndex: _index,
+                    onSelected: (next) {
+                      if (next == _index) return;
+                      triggerPrismHaptic(s);
+                      setState(() => _index = next);
                     },
-                    items: const [
-                      LiquidTabItem(
-                        icon: CupertinoIcons.house,
-                        activeIcon: CupertinoIcons.house_fill,
-                        label: '首页',
-                      ),
-                      LiquidTabItem(
-                        icon: CupertinoIcons.map,
-                        activeIcon: CupertinoIcons.map_fill,
-                        label: '路线',
-                      ),
-                      LiquidTabItem(
-                        icon: CupertinoIcons.clock,
-                        activeIcon: CupertinoIcons.clock_fill,
-                        label: '记录',
-                      ),
-                      LiquidTabItem(
-                        icon: CupertinoIcons.gear,
-                        activeIcon: CupertinoIcons.gear_solid,
-                        label: '设置',
-                      ),
-                    ],
                   ),
                 ),
               ],
