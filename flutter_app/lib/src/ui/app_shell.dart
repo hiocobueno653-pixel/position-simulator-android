@@ -5,6 +5,7 @@ import 'history_page.dart';
 import 'home_page.dart';
 import 'routes_page.dart';
 import 'settings_page.dart';
+import 'floating_controls.dart';
 import 'theme.dart';
 
 class AppShell extends StatefulWidget {
@@ -49,34 +50,45 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ];
         return Scaffold(
           extendBody: true,
+          backgroundColor: Colors.transparent,
           body: SafeArea(
             bottom: false,
-            child: IndexedStack(index: index, children: pages),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Positioned.fill(child: AppBackdrop()),
+                IndexedStack(index: index, children: pages),
+                if (s.overlayVisible)
+                  Positioned.fill(child: InAppFloatingControls(state: s)),
+              ],
+            ),
           ),
           bottomNavigationBar: SafeArea(
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Container(
-                height: 62,
+                height: 68,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(28),
+                  color: Colors.white.withValues(alpha: 0.84),
+                  borderRadius: BorderRadius.circular(30),
                   boxShadow: const [
                     BoxShadow(
-                      color: Color(0x22000000),
-                      blurRadius: 20,
-                      offset: Offset(0, 8),
+                      color: Color(0x1B18334F),
+                      blurRadius: 24,
+                      offset: Offset(0, 10),
                     ),
                   ],
-                  border: Border.all(color: Colors.white),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: .95),
+                  ),
                 ),
                 child: Row(
                   children: [
                     _item(0, Icons.home_rounded, '首页'),
                     _item(1, Icons.route_rounded, '路线'),
                     _item(2, Icons.history_rounded, '记录'),
-                    _item(3, Icons.settings_rounded, '设置'),
+                    _item(3, Icons.tune_rounded, '设置'),
                   ],
                 ),
               ),
@@ -93,24 +105,43 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: InkWell(
         borderRadius: BorderRadius.circular(24),
         onTap: () => setState(() => index = i),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              color: active ? Palette.primary : Palette.muted,
-              size: 24,
+        child: Semantics(
+          button: true,
+          selected: active,
+          label: label,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+            decoration: BoxDecoration(
+              color: active ? const Color(0xFFEAF3FF) : Colors.transparent,
+              borderRadius: BorderRadius.circular(24),
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                color: active ? Palette.primary : Palette.muted,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedScale(
+                  scale: active ? 1.06 : 1,
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutBack,
+                  child: Icon(
+                    icon,
+                    color: active ? Palette.primary : Palette.muted,
+                    size: 23,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: active ? Palette.primary : Palette.muted,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

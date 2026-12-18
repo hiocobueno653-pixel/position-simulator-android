@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/engine.dart';
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
 import '../platform/amap.dart';
@@ -34,6 +35,8 @@ class HomePage extends StatelessWidget {
                 ],
               ),
             ),
+            _statusBadge(e.running, e.userPaused),
+            const SizedBox(width: 4),
             IconButton(
               icon: const Icon(Icons.help_outline_rounded),
               onPressed: () => _showHelp(context),
@@ -41,16 +44,23 @@ class HomePage extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        SizedBox(
-          height: 240,
-          child: AmapView(
-            settings: state.maps,
-            points: state.showingTarget ? e.snapshotRoute() : const [],
-            position: state.showingTarget && e.routeSize > 0
-                ? e.currentCoordinate()
-                : state.realMapCoordinate,
-            center: state.showingTarget ? null : state.realMapCoordinate,
-            closed: e.closedRoute,
+        GlassCard(
+          padding: EdgeInsets.zero,
+          radius: 26,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(26),
+            child: SizedBox(
+              height: 240,
+              child: AmapView(
+                settings: state.maps,
+                points: state.showingTarget ? e.snapshotRoute() : const [],
+                position: state.showingTarget && e.routeSize > 0
+                    ? e.currentCoordinate()
+                    : state.realMapCoordinate,
+                center: state.showingTarget ? null : state.realMapCoordinate,
+                closed: e.closedRoute,
+              ),
+            ),
           ),
         ),
         Align(
@@ -70,37 +80,58 @@ class HomePage extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         GlassCard(
+          radius: 26,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Container(
-                    width: 10,
-                    height: 10,
+                    width: 38,
+                    height: 38,
                     decoration: BoxDecoration(
-                      color: e.running ? Palette.ok : Palette.muted,
-                      shape: BoxShape.circle,
+                      color: e.running
+                          ? const Color(0xFFE7F8EE)
+                          : const Color(0xFFEAF3FF),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      e.running
+                          ? Icons.near_me_rounded
+                          : Icons.location_on_rounded,
+                      color: e.running ? Palette.ok : Palette.primary,
+                      size: 21,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 11),
                   Expanded(
                     child: Text(
                       state.statusLabel,
                       style: TextStyle(
-                        fontSize: 17,
+                        fontSize: 18,
                         fontWeight: FontWeight.w700,
                         color: e.running ? Palette.ok : Palette.ink,
                       ),
                     ),
                   ),
+                  if (e.running)
+                    _sessionPill(
+                      e.userPaused ? '已暂停' : '定位中',
+                      e.userPaused ? Palette.muted : Palette.ok,
+                    ),
                 ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 12),
               Text(
                 state.formattedCoordinate,
-                style: const TextStyle(fontSize: 13, color: Palette.muted),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: .1,
+                  color: Palette.ink,
+                ),
               ),
+              const SizedBox(height: 3),
               Text(
                 !state.showingTarget && state.realLocation != null
                     ? '真实定位精度 ${state.realAccuracy?.toStringAsFixed(0) ?? '—'} 米 · 海拔 ${state.realLocation!.altitude?.toStringAsFixed(1) ?? '—'} 米'
@@ -111,19 +142,39 @@ class HomePage extends StatelessWidget {
               Row(
                 children: [
                   _metric(
+                    Icons.route_rounded,
                     '距离',
                     state.engine.totalDistance.toStringAsFixed(0),
                     '米',
                   ),
-                  _metric('步数', '${e.totalStepsIntValue()}', '步'),
                   _metric(
+                    Icons.speed_rounded,
+                    e.activityMode == 'cycle' ? '实时速度' : '实时配速',
+                    _paceValue(e),
+                    e.activityMode == 'cycle' ? 'km/h' : '',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              Row(
+                children: [
+                  _metric(
+                    e.activityMode == 'cycle'
+                        ? Icons.pedal_bike_rounded
+                        : Icons.directions_walk_rounded,
+                    e.activityMode == 'cycle' ? '踏圈' : '步数',
+                    '${e.totalStepsIntValue()}',
+                    e.activityMode == 'cycle' ? '圈' : '步',
+                  ),
+                  _metric(
+                    Icons.timer_outlined,
                     '时间',
                     state.durationText(e.elapsedMillis ~/ 1000),
                     '',
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               if (!state.showingTarget && e.routeSize > 0)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -132,38 +183,61 @@ class HomePage extends StatelessWidget {
                     style: const TextStyle(fontSize: 12, color: Palette.muted),
                   ),
                 ),
-              row2(
-                PillButton(
-                  label: e.running ? '停止模拟' : '开始模拟',
-                  icon: e.running
-                      ? Icons.stop_rounded
-                      : Icons.play_arrow_rounded,
-                  primary: true,
-                  onTap: () async {
-                    if (e.running) {
-                      await state.stopSimulation();
-                    } else {
-                      final ok = await state.startSimulation();
+              if (e.running && e.fixedMode)
+                row2(
+                  PillButton(
+                    label: '开始路线',
+                    icon: Icons.route_rounded,
+                    primary: true,
+                    onTap: () async {
+                      final ok = await state.startRouteAfterPointSimulation();
                       if (!ok && state.message != null && context.mounted) {
                         ScaffoldMessenger.of(
                           context,
                         ).showSnackBar(SnackBar(content: Text(state.message!)));
                       }
-                    }
-                  },
+                    },
+                  ),
+                  PillButton(
+                    label: '停止模拟',
+                    icon: Icons.stop_rounded,
+                    danger: true,
+                    onTap: state.stopSimulation,
+                  ),
+                )
+              else if (e.running)
+                row2(
+                  PillButton(
+                    label: '停止模拟',
+                    icon: Icons.stop_rounded,
+                    danger: true,
+                    onTap: state.stopSimulation,
+                  ),
+                  PillButton(
+                    label: e.userPaused ? '继续' : '暂停',
+                    icon: e.userPaused ? Icons.play_arrow : Icons.pause,
+                    onTap: state.pauseOrResume,
+                  ),
+                )
+              else ...[
+                _startSimulationButton(context),
+                const Padding(
+                  padding: EdgeInsets.only(top: 7),
+                  child: Center(
+                    child: Text(
+                      '先固定模拟起点，再点「开始路线」沿路线移动',
+                      style: TextStyle(fontSize: 11, color: Palette.muted),
+                    ),
+                  ),
                 ),
-                e.running
-                    ? PillButton(
-                        label: e.userPaused ? '继续' : '暂停',
-                        icon: e.userPaused ? Icons.play_arrow : Icons.pause,
-                        onTap: state.pauseOrResume,
-                      )
-                    : PillButton(
-                        label: '刷新状态',
-                        icon: Icons.refresh,
-                        onTap: state.refreshStatus,
-                      ),
-              ),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: state.refreshStatus,
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text('刷新系统状态'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -213,9 +287,13 @@ class HomePage extends StatelessWidget {
         GlassCard(
           child: Column(
             children: [
+              _activityPresetSelector(state),
+              const SizedBox(height: 14),
               _slider(
                 '速度',
-                '${e.speed.toStringAsFixed(2)} 米/秒 · ${AppState.fmtPace(e.speed)}',
+                e.activityMode == 'cycle'
+                    ? '${(e.speed * 3.6).toStringAsFixed(1)} 公里/时 · ${e.speed.toStringAsFixed(2)} 米/秒'
+                    : '${e.speed.toStringAsFixed(2)} 米/秒 · ${AppState.fmtPace(e.speed)} /km',
                 e.speed,
                 0.5,
                 20,
@@ -226,8 +304,10 @@ class HomePage extends StatelessWidget {
                 },
               ),
               _slider(
-                '步频',
-                '${e.cadence.toStringAsFixed(0)} 步/分 · ${e.cadenceAdvice()}',
+                e.activityMode == 'cycle' ? '踏频' : '步频',
+                e.activityMode == 'cycle'
+                    ? '${e.cadence.toStringAsFixed(0)} 转/分 · ${e.cadenceAdvice()}'
+                    : '${e.cadence.toStringAsFixed(0)} 步/分 · ${e.cadenceAdvice()}',
                 e.cadence,
                 40,
                 300,
@@ -236,6 +316,28 @@ class HomePage extends StatelessWidget {
                   state.saveSettings();
                   state.touch();
                 },
+              ),
+              _slider(
+                '每圈随机偏移',
+                '±${e.routeVariationMeters.toStringAsFixed(1)} 米 · 0 为关闭',
+                e.routeVariationMeters,
+                0,
+                20,
+                (v) {
+                  e.routeVariationMeters = v;
+                  state.saveSettings();
+                  state.touch();
+                },
+              ),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '仅闭合多圈路线生效；运行中会平滑调节。',
+                    style: TextStyle(fontSize: 11, color: Palette.muted),
+                  ),
+                ),
               ),
               const SizedBox(height: 10),
               Row(
@@ -384,27 +486,257 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  Widget _metric(String label, String value, String unit) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _statusBadge(bool running, bool paused) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    decoration: BoxDecoration(
+      color: running
+          ? const Color(0xFFE8F7EE)
+          : Colors.white.withValues(alpha: .8),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: Colors.white),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Text(
-              value,
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-            ),
-            if (unit.isNotEmpty)
-              Text(
-                ' $unit',
-                style: const TextStyle(fontSize: 11, color: Palette.muted),
-              ),
-          ],
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: running
+                ? (paused ? Palette.muted : Palette.ok)
+                : Palette.muted,
+          ),
         ),
-        Text(label, style: const TextStyle(fontSize: 11, color: Palette.muted)),
+        const SizedBox(width: 6),
+        Text(
+          running ? (paused ? '已暂停' : '运行中') : '就绪',
+          style: TextStyle(
+            fontSize: 11,
+            color: running && !paused ? Palette.ok : Palette.muted,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ],
+    ),
+  );
+
+  Widget _sessionPill(String label, Color color) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: .09),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w700),
+    ),
+  );
+
+  String _paceValue(CampusRunEngine engine) {
+    if (engine.activityMode == 'cycle') {
+      final speed = engine.running
+          ? engine.currentEffectiveSpeed()
+          : engine.speed;
+      return (speed * 3.6).toStringAsFixed(1);
+    }
+    if (engine.running && (engine.fixedMode || engine.userPaused)) return '—';
+    final speed = engine.running
+        ? engine.currentEffectiveSpeed()
+        : engine.speed;
+    return AppState.fmtPace(speed);
+  }
+
+  Widget _activityPresetSelector(AppState state) {
+    final engine = state.engine;
+    const presets = [
+      ('run', '跑步', Icons.directions_run_rounded),
+      ('walk', '步行', Icons.directions_walk_rounded),
+      ('cycle', '骑行', Icons.pedal_bike_rounded),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0F4F9),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          for (final preset in presets)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: engine.activityMode == preset.$1,
+                label: preset.$2,
+                child: GestureDetector(
+                  onTap: engine.running
+                      ? null
+                      : () => state.applyActivityPreset(preset.$1),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: engine.activityMode == preset.$1
+                          ? Colors.white
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: engine.activityMode == preset.$1
+                          ? const [
+                              BoxShadow(
+                                color: Color(0x100D3158),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          preset.$3,
+                          size: 17,
+                          color: engine.activityMode == preset.$1
+                              ? Palette.primary
+                              : Palette.muted,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          preset.$2,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: engine.activityMode == preset.$1
+                                ? Palette.ink
+                                : Palette.muted,
+                            fontWeight: engine.activityMode == preset.$1
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metric(IconData icon, String label, String value, String unit) =>
+      Expanded(
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF2F6FB).withValues(alpha: .9),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 14, color: Palette.primary),
+                  const SizedBox(width: 4),
+                  Text(
+                    label,
+                    style: const TextStyle(fontSize: 10, color: Palette.muted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      value,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -.5,
+                        color: Palette.ink,
+                      ),
+                    ),
+                    if (unit.isNotEmpty)
+                      Text(
+                        ' $unit',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Palette.muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _startSimulationButton(BuildContext context) => SizedBox(
+    width: double.infinity,
+    height: 56,
+    child: Semantics(
+      button: true,
+      label: '模拟起点',
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(19),
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF2387FF), Color(0xFF0864E8)],
+            ),
+            borderRadius: BorderRadius.circular(19),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x33236FE0),
+                blurRadius: 16,
+                offset: Offset(0, 7),
+              ),
+            ],
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(19),
+            onTap: () async {
+              final ok = await state.startPointSimulation();
+              if (!ok && state.message != null && context.mounted) {
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text(state.message!)));
+              }
+            },
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.location_searching_rounded,
+                  color: Colors.white,
+                  size: 21,
+                ),
+                SizedBox(width: 8),
+                Text(
+                  '模拟起点',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: .2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     ),
   );
 

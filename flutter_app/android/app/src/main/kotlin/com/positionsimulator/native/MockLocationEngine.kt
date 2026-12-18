@@ -36,6 +36,10 @@ class MockLocationEngine(private val ctx: Context) {
     var lastWarning: String? = null
     @Volatile var lastPushedAt: Long = 0
     var lastReadback: String = ""
+    @Volatile var lastReadbackSpeed: Double? = null
+        private set
+    @Volatile var lastReadbackHasSpeed: Boolean = false
+        private set
     var lastDelivered: Int = 0
     var lastReadbackAltitude: Double? = null
         private set
@@ -177,6 +181,8 @@ class MockLocationEngine(private val ctx: Context) {
             val got = if (first != null) lm.getLastKnownLocation(first) else null
             lastReadback = if (got == null) "无回读" else "%.7f,%.7f".format(java.util.Locale.US,got.latitude, got.longitude)
             lastReadbackAltitude=got?.takeIf {it.hasAltitude()}?.altitude
+            lastReadbackHasSpeed = got?.hasSpeed() == true
+            lastReadbackSpeed = got?.takeIf { it.hasSpeed() }?.speed?.toDouble()
         } catch (_: Exception) {}
         return true
     }

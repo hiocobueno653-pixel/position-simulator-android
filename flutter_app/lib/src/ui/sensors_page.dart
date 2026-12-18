@@ -15,7 +15,7 @@ class SensorsPage extends StatelessWidget {
     return AnimatedBuilder(
       animation: state,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: const Text('传感器与计步预览')),
+        appBar: AppBar(title: const Text('传感器数值预览')),
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -24,7 +24,7 @@ class SensorsPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    '传感器与计步是应用内预览，不会修改系统或其它应用的 SensorManager 数据。',
+                    'Android 不提供普通应用伪造系统硬件传感器的接口。这里的加速度计、陀螺仪和踏频／步频数值只供本应用预览。',
                     style: TextStyle(fontSize: 12, color: Palette.muted),
                   ),
                   SwitchListTile(
@@ -66,7 +66,9 @@ class SensorsPage extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              '步频设定 ${state.engine.cadence.toStringAsFixed(0)} 步/分 · 实际 ${state.engine.effectiveCadence().toStringAsFixed(0)} 步/分 · 步长 ${state.engine.strideLength().toStringAsFixed(2)} 米',
+              state.engine.activityMode == 'cycle'
+                  ? '踏频设定 ${state.engine.cadence.toStringAsFixed(0)} 转/分 · 当前 ${state.engine.effectiveCadence().toStringAsFixed(0)} 转/分'
+                  : '步频设定 ${state.engine.cadence.toStringAsFixed(0)} 步/分 · 实际 ${state.engine.effectiveCadence().toStringAsFixed(0)} 步/分 · 步长 ${state.engine.strideLength().toStringAsFixed(2)} 米',
               style: const TextStyle(fontSize: 12, color: Palette.muted),
             ),
           ],

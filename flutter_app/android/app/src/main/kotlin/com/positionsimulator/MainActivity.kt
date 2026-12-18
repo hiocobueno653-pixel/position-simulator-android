@@ -80,12 +80,14 @@ class MainActivity : FlutterActivity() {
             "lastError" to mock.lastError,
             "lastPushedAt" to mock.lastPushedAt,
             "lastReadback" to mock.lastReadback,
+            "lastReadbackSpeed" to mock.lastReadbackSpeed,
+            "lastReadbackHasSpeed" to mock.lastReadbackHasSpeed,
             "lastDelivered" to mock.lastDelivered,
             "lastReadbackAltitude" to mock.lastReadbackAltitude,
             "locationEnabled" to locationEnabled,
             "fineLocation" to (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED),
             "overlayAllowed" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
-            "overlayVisible" to OverlayControlService.visible,
+            "overlayVisible" to OverlayControlService.enabled(this),
         )
     }
 
@@ -96,7 +98,7 @@ class MainActivity : FlutterActivity() {
                 "cancelRealLocation" -> {realLookup.cancel();result.success(true)}
                 "overlayState" -> {OverlayControlService.paused=call.arguments==true;result.success(true)}
                 "toggleOverlay" -> {
-                    if(OverlayControlService.visible) {stopService(Intent(this,OverlayControlService::class.java));result.success(false)}
+                    if(OverlayControlService.enabled(this)) {stopService(Intent(this,OverlayControlService::class.java));result.success(false)}
                     else if(Settings.canDrawOverlays(this)) {OverlayControlService.show(this);result.success(true)}
                     else {pendingOverlayPermission=true;startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")));result.success(false)}
                 }
@@ -153,7 +155,7 @@ class MainActivity : FlutterActivity() {
                         (a["course"] as Number?)?.toDouble() ?: 0.0,
                         (a["verticalAccuracy"] as Number?)?.toDouble() ?: 3.0
                     )
-                    result.success(mapOf("ok" to ok, "error" to mock.lastError, "readback" to mock.lastReadback, "delivered" to mock.lastDelivered,"altitude" to mock.lastReadbackAltitude))
+                    result.success(mapOf("ok" to ok, "error" to mock.lastError, "readback" to mock.lastReadback, "delivered" to mock.lastDelivered,"altitude" to mock.lastReadbackAltitude,"speed" to mock.lastReadbackSpeed,"hasSpeed" to mock.lastReadbackHasSpeed))
                 }
                 "mockStop" -> { mock.stop(); result.success(true) }
                 "startKeepAlive" -> {
@@ -202,7 +204,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        if(Settings.canDrawOverlays(this) && (pendingOverlayPermission || OverlayControlService.enabled(this)) && !OverlayControlService.visible) OverlayControlService.show(this)
+        OverlayControlService.setAppForeground(this, true)
+        if(Settings.canDrawOverlays(this) && (pendingOverlayPermission || OverlayControlService.enabled(this)) && !OverlayControlService.serviceRunning) OverlayControlService.show(this)
         pendingOverlayPermission=false
         maps.forEach { it.resume() }
         if (::mock.isInitialized && !mock.active) mock.clearStaleProviders()
@@ -211,9 +214,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         maps.forEach { it.pause() }
+        OverlayControlService.setAppForeground(this, false)
         super.onPause()
     }
-    override fun onDestroy() {realLookup.cancel(); maps.toList().forEach { it.dispose() };runCatching{unregisterReceiver(runControls)}; super.onDestroy() }
+    override fun onDestroy() {OverlayControlService.setAppForeground(this, false);realLookup.cancel(); maps.toList().forEach { it.dispose() };runCatching{unregisterReceiver(runControls)}; super.onDestroy() }
     override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent)}
 
     private fun searchPlaces(args: Map<*, *>, result: MethodChannel.Result) {

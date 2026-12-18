@@ -34,7 +34,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.1.4';
+  String appVersion = '5.1.5';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -354,6 +354,60 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<bool> startPointSimulation() async {
+    if (running) return true;
+    if (engine.routeSize == 0) {
+      if (realMapCoordinate == null) await locateReal(requestPermission: true);
+      final origin = realMapCoordinate;
+      if (origin != null) engine.replaceRoute([origin]);
+    }
+    if (engine.routeSize == 0) {
+      message = '请先获取真实位置，或在路线中选择一个起点';
+      notifyListeners();
+      return false;
+    }
+    engine.fixedMode = true;
+    previewSelectedRoute = true;
+    saveSettings();
+    notifyListeners();
+    return startSimulation();
+  }
+
+  Future<bool> startRouteAfterPointSimulation() async {
+    if (!running) {
+      engine.fixedMode = false;
+      saveSettings();
+      return startSimulation();
+    }
+    if (!engine.fixedMode) return true;
+    if (!engine.beginRouteFromFixed(_now())) {
+      message = engine.lastStopReason ?? '请选择有效路线';
+      notifyListeners();
+      return false;
+    }
+    previewSelectedRoute = true;
+    message = null;
+    _tickCount = 0;
+    saveSettings();
+    final first = await NativeBridge.mockPush(engine.makeLocation().toMap());
+    _readPush(first);
+    if (first['ok'] != true) {
+      message = '${first['error'] ?? '路线位置输出失败'}';
+      engine.stopWithReason(message!);
+      await _finishRun();
+      return false;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void applyActivityPreset(String mode) {
+    if (running) return;
+    engine.applyActivityPreset(mode);
+    saveSettings();
+    notifyListeners();
+  }
+
   Future<bool> _startSafely() async {
     try {
       return await _startCore();
@@ -499,6 +553,8 @@ class AppState extends ChangeNotifier {
       ...native,
       'mockActive': data['ok'] == true,
       'lastReadback': data['readback'],
+      'lastReadbackSpeed': data['speed'],
+      'lastReadbackHasSpeed': data['hasSpeed'],
       'lastDelivered': data['delivered'],
       'lastReadbackAltitude': data['altitude'],
     };
@@ -534,6 +590,7 @@ class AppState extends ChangeNotifier {
           laps: engine.laps,
           duration: engine.elapsedMillis ~/ 1000,
           reason: engine.lastStopReason ?? '停止',
+          activityMode: engine.activityMode,
         ),
       );
       if (records.length > 200) records = records.sublist(0, 200);
@@ -560,7 +617,9 @@ class AppState extends ChangeNotifier {
     if (engine.running && engine.userPaused) return '已暂停 · 位置保持不动';
     if (engine.running && engine.fixedMode) return '定点模拟运行中 · 位置保持不动';
     if (engine.running) {
-      return engine.closedRoute ? '模拟定位运行中 · ${engine.laps} 圈' : '单程模拟运行中';
+      return engine.closedRoute
+          ? '${engine.activityTitle}定位运行中 · ${engine.laps} 圈'
+          : '${engine.activityTitle}定位运行中';
     }
     if (!fineLocation || !mockAllowed) return '完成权限设置，即可开始';
     if (engine.routeSize < 1) return '准备就绪 · 请先创建路线';

@@ -77,7 +77,7 @@ class HistoryPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${r.distance.toStringAsFixed(0)} 米 · ${r.steps} 步 · ${r.laps} 圈 · ${r.reason}',
+                    '${r.distance.toStringAsFixed(0)} 米 · ${r.activityMode == 'cycle' ? '${r.steps} 踏圈' : '${r.steps} 步'} · ${r.laps} 圈 · ${r.reason}',
                     style: const TextStyle(fontSize: 12, color: Palette.muted),
                   ),
                   Text(

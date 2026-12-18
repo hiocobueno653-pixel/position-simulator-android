@@ -27,6 +27,12 @@ class DiagnosticsPage extends StatelessWidget {
           ],
           ['最后投递', '${n['lastDelivered'] ?? 0} 通道 · ${n['lastPushedAt'] ?? 0}'],
           ['系统回读', '${n['lastReadback'] ?? ''}'],
+          [
+            '系统回读速度',
+            n['lastReadbackHasSpeed'] == true
+                ? '${(n['lastReadbackSpeed'] as num?)?.toStringAsFixed(2) ?? '—'} 米/秒'
+                : '未提供速度字段',
+          ],
           ['系统回读海拔', '${n['lastReadbackAltitude'] ?? '—'} 米'],
           ['海拔来源', state.engine.terrainAltitude ? '地形高程／缺失时手动值' : '手动设定'],
           ['lastError', '${n['lastError'] ?? ''}'],

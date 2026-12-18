@@ -94,6 +94,8 @@ class EngineConfig {
   double altitudeMeters;
   bool terrainAltitude;
   double accuracyMeters;
+  double routeVariationMeters;
+  String activityMode;
 
   EngineConfig({
     this.speed = 2.49,
@@ -105,6 +107,8 @@ class EngineConfig {
     this.altitudeMeters = 8.0,
     this.terrainAltitude = true,
     this.accuracyMeters = 5.0,
+    this.routeVariationMeters = 4.0,
+    this.activityMode = 'run',
   });
 
   factory EngineConfig.fromJson(Map<String, dynamic> j) => EngineConfig(
@@ -117,6 +121,11 @@ class EngineConfig {
     altitudeMeters: (j['altitudeMeters'] as num?)?.toDouble() ?? 8.0,
     terrainAltitude: j['terrainAltitude'] as bool? ?? true,
     accuracyMeters: (j['accuracyMeters'] as num?)?.toDouble() ?? 5.0,
+    routeVariationMeters:
+        (j['routeVariationMeters'] as num?)?.toDouble() ?? 4.0,
+    activityMode: _validActivityMode(j['activityMode'] as String?)
+        ? j['activityMode'] as String
+        : 'run',
   );
 
   Map<String, dynamic> toJson() => {
@@ -129,8 +138,13 @@ class EngineConfig {
     'altitudeMeters': altitudeMeters,
     'terrainAltitude': terrainAltitude,
     'accuracyMeters': accuracyMeters,
+    'routeVariationMeters': routeVariationMeters,
+    'activityMode': activityMode,
   };
 }
+
+bool _validActivityMode(String? value) =>
+    value == 'run' || value == 'walk' || value == 'cycle';
 
 class SavedRoute {
   final String id;
@@ -183,6 +197,7 @@ class RunRecord {
   final int laps;
   final int duration;
   final String reason;
+  final String activityMode;
 
   const RunRecord({
     required this.id,
@@ -193,6 +208,7 @@ class RunRecord {
     required this.laps,
     required this.duration,
     required this.reason,
+    this.activityMode = 'run',
   });
 
   Map<String, dynamic> toJson() => {
@@ -204,6 +220,7 @@ class RunRecord {
     'laps': laps,
     'duration': duration,
     'reason': reason,
+    'activityMode': activityMode,
   };
 
   factory RunRecord.fromJson(Map<String, dynamic> j) => RunRecord(
@@ -215,5 +232,8 @@ class RunRecord {
     laps: (j['laps'] as num?)?.toInt() ?? 0,
     duration: (j['duration'] as num?)?.toInt() ?? 0,
     reason: j['reason'] as String? ?? '',
+    activityMode: _validActivityMode(j['activityMode'] as String?)
+        ? j['activityMode'] as String
+        : 'run',
   );
 }

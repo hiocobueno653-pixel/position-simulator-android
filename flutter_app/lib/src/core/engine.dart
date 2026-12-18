@@ -23,7 +23,7 @@ class CampusRunEngine {
   }
 
   final int Function() _nowProvider;
-  final math.Random _random = math.Random(20241217);
+  final math.Random _random = math.Random();
 
   // ---- config ----
   double _speed = 2.49;
@@ -38,9 +38,42 @@ class CampusRunEngine {
     cadenceTarget = _cadence;
   }
 
+  String _activityMode = 'run';
+  String get activityMode => _activityMode;
+  set activityMode(String value) =>
+      _activityMode = value == 'walk' || value == 'cycle' ? value : 'run';
+
+  void applyActivityPreset(String value) {
+    activityMode = value;
+    switch (_activityMode) {
+      case 'walk':
+        speed = 1.39;
+        cadence = 112;
+        break;
+      case 'cycle':
+        speed = 5.56;
+        cadence = 90;
+        break;
+      default:
+        speed = 2.49;
+        cadence = 170;
+        break;
+    }
+  }
+
   int _loopCount = 1;
   int get loopCount => _loopCount;
   set loopCount(int v) => _loopCount = v.clamp(0, 9999);
+
+  double _routeVariationMeters = 4.0;
+  double get routeVariationMeters => _routeVariationMeters;
+  set routeVariationMeters(double value) {
+    final old = _routeVariationMeters;
+    _routeVariationMeters = value.isFinite ? value.clamp(0.0, 20.0) : 4.0;
+    if (running && old == 0 && _routeVariationMeters > 0) {
+      _createVariationProfile();
+    }
+  }
 
   bool fusionEnabled = true;
   bool fixedMode = false;
@@ -93,6 +126,10 @@ class CampusRunEngine {
   double _phaseBase = 0.0;
   double _resumeRamp = 0.0;
   final List<double> _jitterPh = List.generate(3, (_) => 0.0);
+  List<double> _variationProfile = const [0, 0, 0, 0, 0, 0, 0];
+  double _variationApplied = 4.0;
+  int _variationLapOrdinal = 0;
+  List<double> _paceProfile = const [1, 1];
   int _lastTick = 0;
   double _curvSmooth = 0.0;
 
@@ -215,6 +252,14 @@ class CampusRunEngine {
     userPaused = false;
     startDate = now ?? _nowProvider();
     _lastTick = startDate;
+    _variationApplied = _variationRequested ? _routeVariationMeters : 0;
+    _variationLapOrdinal = 0;
+    if (_variationRequested) {
+      _createVariationProfile();
+    } else {
+      _variationProfile = const [0, 0, 0, 0, 0, 0, 0];
+    }
+    _createPaceProfile();
     lastStopReason = null;
     stepHandler?.call();
     postChange();
@@ -248,6 +293,37 @@ class CampusRunEngine {
     lastStopReason = null;
   }
 
+  bool beginRouteFromFixed([int? now]) {
+    if (!_running || !fixedMode) return false;
+    if (_routePoints.length < 2 || routeLength < 30.0) {
+      lastStopReason = '移动路线至少需要两个点且长度不小于 30 米';
+      postChange();
+      return false;
+    }
+    fixedMode = false;
+    traveled = 0;
+    laps = 0;
+    totalDistance = 0;
+    _stepAcc = 0;
+    _totalSteps = 0;
+    _totalStepsInt = 0;
+    _hist.clear();
+    startDate = now ?? _nowProvider();
+    _lastTick = startDate;
+    _variationApplied = _variationRequested ? _routeVariationMeters : 0;
+    _variationLapOrdinal = 0;
+    if (_variationRequested) {
+      _createVariationProfile();
+    } else {
+      _variationProfile = const [0, 0, 0, 0, 0, 0, 0];
+    }
+    _createPaceProfile();
+    lastStopReason = null;
+    stepHandler?.call();
+    postChange();
+    return true;
+  }
+
   void postChange() => onChange?.call();
 
   void togglePause([int? now]) {
@@ -270,6 +346,18 @@ class CampusRunEngine {
     _lastTick = now;
     if (userPaused || fixedMode) return;
 
+    if (_variationRequested && _variationApplied <= 0.001) {
+      _createVariationProfile();
+    }
+    final variationTarget = _variationRequested ? _routeVariationMeters : 0.0;
+    final variationStep = 3.0 * dt;
+    final variationDelta = variationTarget - _variationApplied;
+    if (variationDelta.abs() > 0.001) {
+      _variationApplied += variationDelta
+          .clamp(-variationStep, variationStep)
+          .toDouble();
+    }
+
     updateCadenceForTick(dt, elapsedMillis / 1000.0);
     final v = currentEffectiveSpeed();
     var distance = v * dt;
@@ -289,6 +377,10 @@ class CampusRunEngine {
         traveled >= routeLength - 0.000001) {
       traveled = math.max(0.0, traveled - routeLength);
       laps++;
+      if (_variationRequested || _variationApplied > 0.001) {
+        _createVariationProfile();
+      }
+      _createPaceProfile();
     }
     _updateCurvature();
     recordSampleAt(now, _totalSteps, totalDistance);
@@ -316,8 +408,54 @@ class CampusRunEngine {
       currentCurvature() * currentEffectiveSpeed() * 180 / math.pi;
   double currentLateralAccel() =>
       currentEffectiveSpeed() * currentEffectiveSpeed() * currentCurvature();
-  Coord coordinateAtDistance(double d) =>
-      geometry?.coordinateAt(d) ?? Coord.zero;
+  bool get _variationRequested =>
+      _closedRoute &&
+      !fixedMode &&
+      (_loopCount == 0 || _loopCount > 1) &&
+      _routeVariationMeters > 0;
+
+  bool get _variationEnabled =>
+      _closedRoute && !fixedMode && _variationApplied > 0.001;
+
+  void _createVariationProfile() {
+    final side = _variationLapOrdinal.isEven ? 1.0 : -1.0;
+    _variationLapOrdinal++;
+    _variationProfile = List<double>.generate(7, (index) {
+      if (index == 0 || index == 6) return 0;
+      return side * (0.18 + _random.nextDouble() * 0.82);
+    });
+  }
+
+  double _variationAt(double distance) {
+    if (!_variationEnabled || _variationApplied <= 0 || routeLength <= 0) {
+      return 0;
+    }
+    var progress = (distance % routeLength) / routeLength;
+    if (progress < 0) progress += 1;
+    final position = progress * (_variationProfile.length - 1);
+    final index = position.floor().clamp(0, _variationProfile.length - 2);
+    final rawT = position - index;
+    final t = (1 - math.cos(math.pi * rawT)) / 2;
+    final normalized =
+        _variationProfile[index] * (1 - t) + _variationProfile[index + 1] * t;
+    return normalized * _variationApplied;
+  }
+
+  Coord coordinateAtDistance(double d) {
+    final base = geometry?.coordinateAt(d) ?? Coord.zero;
+    final offset = _variationAt(d);
+    if (offset.abs() < 0.001 || geometry == null) return base;
+    final tangentBefore = geometry!.coordinateAt(d - 8);
+    final tangentAfter = geometry!.coordinateAt(d + 8);
+    final heading = Geo.bearing(tangentBefore, tangentAfter) * math.pi / 180;
+    final shifted = Geo.offset(
+      base,
+      -math.sin(heading) * offset,
+      math.cos(heading) * offset,
+    );
+    return Coord(shifted.lat, shifted.lng, altitude: base.altitude);
+  }
+
   Coord currentCoordinate() => fixedMode
       ? (_routePoints.isEmpty ? Coord.zero : _routePoints.first)
       : coordinateAtDistance(traveled);
@@ -337,9 +475,81 @@ class CampusRunEngine {
   double currentAltitude() => terrainAltitude
       ? (currentCoordinate().altitude ?? _altitudeMeters)
       : _altitudeMeters;
-  double headingAtDistance(double d) => geometry?.headingAt(d) ?? 0.0;
+  double headingAtDistance(double d) {
+    if (geometry == null) return 0;
+    return Geo.bearing(
+      coordinateAtDistance(d - .5),
+      coordinateAtDistance(d + .5),
+    );
+  }
 
-  double sampleSpeed() => _speed;
+  void _createPaceProfile() {
+    if (_activityMode != 'run' || !_closedRoute || routeLength <= 0) {
+      _paceProfile = const [1, 1];
+      return;
+    }
+    const controlCount = 9;
+    final shape = List<double>.generate(controlCount, (index) {
+      if (index == 0 || index == controlCount - 1) return 0;
+      return _random.nextDouble() * 2 - 1;
+    });
+
+    double shapeAt(double progress) {
+      final position = progress.clamp(0.0, 1.0) * (controlCount - 1);
+      final index = position.floor().clamp(0, controlCount - 2);
+      final rawT = position - index;
+      final t = (1 - math.cos(math.pi * rawT)) / 2;
+      return shape[index] * (1 - t) + shape[index + 1] * t;
+    }
+
+    // Solve a tiny per-lap correction so integral(ds / speed) remains the
+    // configured lap time even though the runner gradually speeds up/slows down.
+    double averageInverseSpeed(double correction) {
+      var total = 0.0;
+      const samples = 256;
+      for (var i = 0; i <= samples; i++) {
+        final progress = i / samples;
+        final raw =
+            1 +
+            .12 * shapeAt(progress) +
+            correction * math.pow(math.sin(math.pi * progress), 2);
+        total += 1 / raw;
+      }
+      return total / (samples + 1);
+    }
+
+    var low = -0.8;
+    var high = 0.8;
+    for (var i = 0; i < 40; i++) {
+      final middle = (low + high) / 2;
+      if (averageInverseSpeed(middle) > 1) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    final correction = (low + high) / 2;
+    const outputCount = 65;
+    _paceProfile = List<double>.generate(outputCount, (index) {
+      final progress = index / (outputCount - 1);
+      return 1 +
+          .12 * shapeAt(progress) +
+          correction * math.pow(math.sin(math.pi * progress), 2);
+    });
+  }
+
+  double _paceMultiplierAt(double distance) {
+    if (_paceProfile.length < 2 || routeLength <= 0) return 1;
+    var progress = (distance % routeLength) / routeLength;
+    if (progress < 0) progress += 1;
+    final position = progress * (_paceProfile.length - 1);
+    final index = position.floor().clamp(0, _paceProfile.length - 2);
+    final rawT = position - index;
+    final t = (1 - math.cos(math.pi * rawT)) / 2;
+    return _paceProfile[index] * (1 - t) + _paceProfile[index + 1] * t;
+  }
+
+  double sampleSpeed() => _speed * _paceMultiplierAt(traveled);
 
   SimLocation locationFromMapCoordinate(Coord c, double spd, int at) {
     final w = Geo.mapToSystem(c);
@@ -376,7 +586,14 @@ class CampusRunEngine {
   double updateCadenceForTick(double dt, double t) {
     final target = _cadence;
     cadenceAdjusted = false;
-    final stride = _cadence <= 0.0 ? 0.0 : _speed * 60.0 / _cadence;
+    if (_activityMode == 'cycle') {
+      _resumeRamp = (t / 2.5).clamp(0.0, 1.0);
+      cadenceEff = (target * (_resumeRamp * 0.45 + 0.55) * cadenceJitterAt(t))
+          .clamp(30.0, 150.0);
+      return cadenceEff;
+    }
+    final movingSpeed = sampleSpeed();
+    final stride = _cadence <= 0.0 ? 0.0 : movingSpeed * 60.0 / _cadence;
     double maxStride;
     double minStride;
     if (stride < 0.05) {
@@ -397,11 +614,11 @@ class CampusRunEngine {
     }
     var v = target;
     if (stride > maxStride && maxStride > 0) {
-      v = _speed * 60.0 / maxStride;
+      v = movingSpeed * 60.0 / maxStride;
       cadenceAdjusted = true;
     }
     if (stride < minStride && minStride > 0) {
-      v = _speed * 60.0 / minStride;
+      v = movingSpeed * 60.0 / minStride;
       cadenceAdjusted = true;
     }
     v = v.clamp(35.0, 265.0);
@@ -436,6 +653,12 @@ class CampusRunEngine {
   }
 
   String cadenceAdvice() {
+    if (_activityMode == 'cycle') {
+      if (!_running || userPaused || fixedMode) {
+        return '设定踏频 ${_cadence.toStringAsFixed(0)} 转/分';
+      }
+      return '当前踏频 ${cadenceEff.toStringAsFixed(0)} 转/分';
+    }
     if (!_running || userPaused || fixedMode) {
       return '设定步频 ${_cadence.toStringAsFixed(0)} 步/分 · 仅在本应用统计';
     }
@@ -449,6 +672,12 @@ class CampusRunEngine {
     }
     return '步长 ${stride.toStringAsFixed(2)} 米 · 正常 · 已跑 $_totalStepsInt 步';
   }
+
+  String get activityTitle => switch (_activityMode) {
+    'walk' => '步行',
+    'cycle' => '骑行',
+    _ => '跑步',
+  };
 
   double gaitPhaseRadians() => (_phaseBase * math.pi) % (2 * math.pi);
 
@@ -487,12 +716,14 @@ class CampusRunEngine {
     speed = c.speed;
     cadence = c.cadence;
     loopCount = c.loopCount;
+    activityMode = c.activityMode;
     fusionEnabled = c.fusionEnabled;
     fixedMode = c.fixedMode;
     _closedRoute = c.closedRoute;
     altitudeMeters = c.altitudeMeters;
     terrainAltitude = c.terrainAltitude;
     accuracyMeters = c.accuracyMeters;
+    routeVariationMeters = c.routeVariationMeters;
     rebuildCache();
   }
 
@@ -506,5 +737,7 @@ class CampusRunEngine {
     altitudeMeters: _altitudeMeters,
     terrainAltitude: terrainAltitude,
     accuracyMeters: _accuracyMeters,
+    routeVariationMeters: _routeVariationMeters,
+    activityMode: _activityMode,
   );
 }
