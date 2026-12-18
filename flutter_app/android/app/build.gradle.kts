@@ -9,17 +9,11 @@ plugins {
 val signingProps = Properties()
 val signingPropsFile = rootProject.file("signing.properties")
 if (signingPropsFile.exists()) signingPropsFile.inputStream().use { signingProps.load(it) }
-val amapProps = Properties()
-val amapFile = listOf(rootProject.file("amap.properties"), rootProject.file("../../android/amap.properties")).firstOrNull { it.exists() }
-amapFile?.inputStream()?.use { amapProps.load(it) }
-val amapKey = (System.getenv("AMAP_ANDROID_KEY") ?: amapProps.getProperty("androidKey", "")).trim()
-require(amapKey.isEmpty() || amapKey.matches(Regex("[a-fA-F0-9]{32}"))) { "AMAP_ANDROID_KEY must be an Android SDK key" }
 
 android {
     namespace = "com.tinghai.campusrun"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
-    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -32,8 +26,6 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["amapAndroidKey"] = amapKey
-        buildConfigField("String", "AMAP_ANDROID_KEY", "\"$amapKey\"")
     }
 
     signingConfigs {

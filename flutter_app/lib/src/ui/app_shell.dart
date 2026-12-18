@@ -15,7 +15,8 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+class _AppShellState extends State<AppShell>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int index = 0;
 
   @override
@@ -47,7 +48,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           HistoryPage(state: s),
           SettingsPage(state: s),
         ];
-        return Scaffold(
+        return IosGlassScope(
+          reduceTransparency: s.reduceTransparency,
+          hapticFeedback: s.hapticFeedback,
+          child: Scaffold(
+          backgroundColor: Palette.bg,
           extendBody: true,
           body: SafeArea(
             bottom: false,
@@ -56,63 +61,41 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           bottomNavigationBar: SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Container(
-                height: 62,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(28),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x22000000),
-                      blurRadius: 20,
-                      offset: Offset(0, 8),
-                    ),
-                  ],
-                  border: Border.all(color: Colors.white),
-                ),
-                child: Row(
-                  children: [
-                    _item(0, Icons.home_rounded, '首页'),
-                    _item(1, Icons.route_rounded, '路线'),
-                    _item(2, Icons.history_rounded, '记录'),
-                    _item(3, Icons.settings_rounded, '设置'),
-                  ],
-                ),
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+              child: LiquidTabBar(
+                index: index,
+                onChanged: (i) {
+                  if (i == index) return;
+                  setState(() => index = i);
+                },
+                items: const [
+                  LiquidTabItem(
+                    icon: Icons.house_outlined,
+                    activeIcon: Icons.house_rounded,
+                    label: '首页',
+                  ),
+                  LiquidTabItem(
+                    icon: Icons.alt_route_outlined,
+                    activeIcon: Icons.alt_route_rounded,
+                    label: '路线',
+                  ),
+                  LiquidTabItem(
+                    icon: Icons.schedule_outlined,
+                    activeIcon: Icons.schedule_rounded,
+                    label: '记录',
+                  ),
+                  LiquidTabItem(
+                    icon: Icons.settings_outlined,
+                    activeIcon: Icons.settings_rounded,
+                    label: '设置',
+                  ),
+                ],
               ),
             ),
           ),
+        ),
         );
       },
-    );
-  }
-
-  Widget _item(int i, IconData icon, String label) {
-    final active = index == i;
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(24),
-        onTap: () => setState(() => index = i),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              color: active ? Palette.primary : Palette.muted,
-              size: 24,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                color: active ? Palette.primary : Palette.muted,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

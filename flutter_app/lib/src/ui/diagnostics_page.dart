@@ -43,60 +43,75 @@ class DiagnosticsPage extends StatelessWidget {
           ['悬浮窗权限', (n['overlayAllowed'] == true ? '已允许' : '未允许')],
         ];
         return Scaffold(
-          appBar: AppBar(title: const Text('模拟定位诊断')),
+          backgroundColor: Palette.bg,
+          appBar: AppBar(
+            title: const Text('模拟定位诊断'),
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+              onPressed: () => Navigator.maybePop(context),
+            ),
+          ),
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 40),
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             children: [
-              GlassCard(
-                child: Column(
-                  children: [
-                    for (final r in rows)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 120,
-                              child: Text(
-                                r[0],
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Palette.muted,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: SelectableText(
-                                r[1],
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                          ],
-                        ),
+              IosGroupedSection(
+                header: '当前状态',
+                children: [
+                  for (final r in rows)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
                       ),
-                  ],
-                ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 112,
+                            child: Text(r[0], style: IosText.footnote),
+                          ),
+                          Expanded(
+                            child: SelectableText(
+                              r[1],
+                              style: IosText.bodySmall.copyWith(fontSize: 14),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 10),
-              GlassCard(
-                child: const Text(
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Text(
                   '5.0 定位诊断：正常情况下「已安装 providers」至少包含 gps / network / fused，'
                   '「最后投递」= 通道数且「系统回读」等于当前坐标。若回读为空，说明厂商系统忽略了 TestProvider。'
                   '点击下方按钮可打开开发者选项重新选择「位置模拟」。',
-                  style: TextStyle(fontSize: 12, color: Palette.muted),
+                  style: IosText.footnote,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: PillButton(
+                  label: '刷新',
+                  icon: Icons.refresh_rounded,
+                  primary: true,
+                  expand: true,
+                  onTap: state.refreshStatus,
                 ),
               ),
               const SizedBox(height: 10),
-              row2(
-                PillButton(
-                  label: '刷新',
-                  icon: Icons.refresh,
-                  primary: true,
-                  onTap: state.refreshStatus,
-                ),
-                PillButton(
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: PillButton(
                   label: '复制诊断',
-                  icon: Icons.copy,
+                  icon: Icons.copy_rounded,
+                  expand: true,
                   onTap: () {
                     Clipboard.setData(
                       ClipboardData(
@@ -104,21 +119,30 @@ class DiagnosticsPage extends StatelessWidget {
                       ),
                     );
                     ScaffoldMessenger.of(context)
-                        .showSnackBar(const SnackBar(content: Text('已复制')));
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(const SnackBar(content: Text('已复制')));
                   },
                 ),
               ),
-              const SizedBox(height: 8),
-              PillButton(
-                label: '打开开发者选项',
-                icon: Icons.developer_mode,
-                onTap: () => state.callNative('openDeveloperSettings'),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: PillButton(
+                  label: '打开开发者选项',
+                  icon: Icons.developer_mode_rounded,
+                  expand: true,
+                  onTap: () => state.callNative('openDeveloperSettings'),
+                ),
               ),
-              const SizedBox(height: 8),
-              PillButton(
-                label: '打开系统定位设置',
-                icon: Icons.location_on,
-                onTap: () => state.callNative('openLocationSettings'),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: PillButton(
+                  label: '打开系统定位设置',
+                  icon: Icons.location_on_rounded,
+                  expand: true,
+                  onTap: () => state.callNative('openLocationSettings'),
+                ),
               ),
             ],
           ),

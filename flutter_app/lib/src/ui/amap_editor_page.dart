@@ -11,6 +11,7 @@ import '../platform/amap.dart';
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
 import 'coordinate_dialog.dart';
+import 'ios_dialog.dart';
 import 'theme.dart';
 
 class AmapEditorPage extends StatefulWidget {
@@ -97,23 +98,18 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   Future<void> _fetchTerrain() async {
     if (_pts.isEmpty) return;
     if (!widget.state.elevationConsent) {
-      final agreed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('自动获取地面海拔'),
-          content: const Text(
-            '将所选路线点的坐标发送至 Open-Meteo，查询 Copernicus DEM 地形高程（约 90 米分辨率）。不会发送姓名、路线名称或标签内容。数据为地面估算，不包含建筑楼层高度。查询失败时可重试或手动设置海拔。',
+      final agreed = await showIosDialog<bool>(
+        context,
+        builder: (ctx) => IosDialog(
+          title: '自动获取地面海拔',
+          message:
+              '将所选路线点的坐标发送至 Open-Meteo，查询 Copernicus DEM 地形高程（约 90 米分辨率）。不会发送姓名、路线名称或标签内容。数据为地面估算，不包含建筑楼层高度。查询失败时可重试或手动设置海拔。',
+          actions: IosDialogButtons(
+            cancelLabel: '暂用手动海拔',
+            confirmLabel: '同意并获取',
+            onCancel: () => Navigator.pop(ctx, false),
+            onConfirm: () => Navigator.pop(ctx, true),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('暂用手动海拔'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('同意并获取'),
-            ),
-          ],
         ),
       );
       if (!mounted) return;
@@ -219,24 +215,83 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       }
       final selected = await showModalBottomSheet<Map>(
         context: context,
-        showDragHandle: true,
+        showDragHandle: false,
+        backgroundColor: const Color(0xFFF7F7FA),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
         builder: (ctx) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const ListTile(
-                title: Text(
-                  '选择搜索结果',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+              Container(
+                width: 38,
+                height: 5,
+                margin: const EdgeInsets.only(top: 8),
+                decoration: BoxDecoration(
+                  color: Palette.gray3,
+                  borderRadius: BorderRadius.circular(3),
                 ),
               ),
-              for (final item in found)
-                ListTile(
-                  title: Text('${item['name']}'),
-                  subtitle: Text('${item['address']}'),
-                  leading: const Icon(Icons.place_outlined),
-                  onTap: () => Navigator.pop(ctx, item),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
+                child: Row(
+                  children: [
+                    Text('选择搜索结果', style: IosText.title3),
+                  ],
                 ),
+              ),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  itemCount: found.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, i) {
+                    final item = found[i];
+                    return LiquidPressable(
+                      radius: 14,
+                      pressedScale: 0.985,
+                      onTap: () => Navigator.pop(ctx, item),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            const IosIconBadge(
+                              icon: Icons.place_rounded,
+                              color: Palette.primary,
+                              size: 32,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${item['name']}',
+                                    style: IosText.headline.copyWith(fontSize: 15.5),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${item['address']}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: IosText.footnote,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
             ],
           ),
         ),
@@ -258,36 +313,26 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
 
   Future<void> _pointMenu(int index) async {
     if (index < 0 || index >= _pts.length) return;
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(
-                '点位 ${index + 1}${index == 0 ? ' · 起点' : ''}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-            for (final entry in {
-              'edit': '精确修改坐标',
-              'center': '定位到此点',
-              'copy': '复制 GPS 坐标',
-              if (index > 0) 'up': '向前移动一位',
-              if (index < _pts.length - 1) 'down': '向后移动一位',
-              if (index > 0 && widget.state.engine.closedRoute)
-                'start': '将此点作为起点',
-              'delete': '删除点位',
-            }.entries)
-              ListTile(
-                title: Text(entry.value),
-                onTap: () => Navigator.pop(ctx, entry.key),
-              ),
-          ],
-        ),
-      ),
+    final action = await showIosSheet<String>(
+      context,
+      title: '点位 ${index + 1}${index == 0 ? ' · 起点' : ''}',
+      items: [
+        for (final entry in {
+          'edit': '精确修改坐标',
+          'center': '定位到此点',
+          'copy': '复制 GPS 坐标',
+          if (index > 0) 'up': '向前移动一位',
+          if (index < _pts.length - 1) 'down': '向后移动一位',
+          if (index > 0 && widget.state.engine.closedRoute)
+            'start': '将此点作为起点',
+          'delete': '删除点位',
+        }.entries)
+          IosSheetOption(
+            entry.value,
+            value: entry.key,
+            destructive: entry.key == 'delete',
+          ),
+      ],
     );
     if (!mounted || action == null) return;
     final next = List<Coord>.of(_pts);
@@ -326,17 +371,77 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   Future<void> _points() async {
     final index = await showModalBottomSheet<int>(
       context: context,
-      showDragHandle: true,
+      showDragHandle: false,
+      backgroundColor: const Color(0xFFF7F7FA),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (ctx) => SafeArea(
-        child: ListView.builder(
-          itemCount: _pts.length,
-          itemBuilder: (ctx, i) => ListTile(
-            title: Text('点位 ${i + 1}${i == 0 ? ' · 起点' : ''}'),
-            subtitle: Text(
-              'WGS-84  ${Geo.mapToSystem(_pts[i])}\n地面海拔：${_pts[i].altitude?.toStringAsFixed(1) ?? '未获取'}${_pts[i].altitude == null ? '' : ' 米'}',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 38,
+              height: 5,
+              margin: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(
+                color: Palette.gray3,
+                borderRadius: BorderRadius.circular(3),
+              ),
             ),
-            onTap: () => Navigator.pop(ctx, i),
-          ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
+              child: Row(children: [Text('点位列表', style: IosText.title3)]),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _pts.length,
+                itemBuilder: (ctx, i) => Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: LiquidPressable(
+                    radius: 14,
+                    pressedScale: 0.985,
+                    onTap: () => Navigator.pop(ctx, i),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          IosIconBadge(
+                            icon: i == 0
+                                ? Icons.flag_rounded
+                                : Icons.place_rounded,
+                            color: i == 0 ? Palette.ok : Palette.primary,
+                            size: 30,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '点位 ${i + 1}${i == 0 ? ' · 起点' : ''}',
+                                  style: IosText.headline.copyWith(fontSize: 15),
+                                ),
+                                Text(
+                                  'WGS-84  ${Geo.mapToSystem(_pts[i])} · 海拔 ${_pts[i].altitude?.toStringAsFixed(1) ?? '未获取'}${_pts[i].altitude == null ? '' : ' 米'}',
+                                  style: IosText.caption,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -346,11 +451,11 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   Future<void> _ring() async {
     final c = TextEditingController(text: '40');
     String? error;
-    final radius = await showDialog<double>(
-      context: context,
+    final radius = await showIosDialog<double>(
+      context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('生成环形路线'),
+        builder: (ctx, setS) => IosDialog(
+          title: '生成环形路线',
           content: TextField(
             controller: c,
             keyboardType: TextInputType.number,
@@ -359,26 +464,22 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
               errorText: error,
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final r = double.tryParse(c.text);
-                if (r == null || !r.isFinite || r < 5 || r > 5000) {
-                  setS(() => error = '请输入 5～5000 米');
-                  return;
-                }
-                Navigator.pop(ctx, r);
-              },
-              child: const Text('生成'),
-            ),
-          ],
+          actions: IosDialogButtons(
+            confirmLabel: '生成',
+            onCancel: () => Navigator.pop(ctx),
+            onConfirm: () {
+              final r = double.tryParse(c.text);
+              if (r == null || !r.isFinite || r < 5 || r > 5000) {
+                setS(() => error = '请输入 5～5000 米');
+                return;
+              }
+              Navigator.pop(ctx, r);
+            },
+          ),
         ),
       ),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
     if (radius == null || !mounted) return;
     _change([
       for (var i = 0; i < 36; i++)
@@ -392,21 +493,18 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   }
 
   Future<void> _exit() async {
-    final discard = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('放弃未保存的修改？'),
-        content: const Text('当前点位尚未保存。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('继续编辑'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('放弃修改'),
-          ),
-        ],
+    final discard = await showIosDialog<bool>(
+      context,
+      builder: (ctx) => IosDialog(
+        title: '放弃未保存的修改？',
+        message: '当前点位尚未保存。',
+        actions: IosDialogButtons(
+          cancelLabel: '继续编辑',
+          confirmLabel: '放弃修改',
+          destructive: true,
+          onCancel: () => Navigator.pop(ctx, false),
+          onConfirm: () => Navigator.pop(ctx, true),
+        ),
       ),
     );
     if (discard == true && mounted) {
@@ -427,21 +525,17 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     await _loadTerrain();
     if (!mounted) return;
     if (widget.state.elevationConsent && _pts.any((p) => p.altitude == null)) {
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('部分海拔未获取'),
-          content: const Text('可以返回重试，或先保存路线。没有地形高程的点位将使用首页设置的手动海拔。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('返回重试'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('仍然保存'),
-            ),
-          ],
+      final proceed = await showIosDialog<bool>(
+        context,
+        builder: (ctx) => IosDialog(
+          title: '部分海拔未获取',
+          message: '可以返回重试，或先保存路线。没有地形高程的点位将使用首页设置的手动海拔。',
+          actions: IosDialogButtons(
+            cancelLabel: '返回重试',
+            confirmLabel: '仍然保存',
+            onCancel: () => Navigator.pop(ctx, false),
+            onConfirm: () => Navigator.pop(ctx, true),
+          ),
         ),
       );
       if (!mounted) return;
@@ -471,6 +565,16 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       backgroundColor: Palette.bg,
       appBar: AppBar(
         title: Text(widget.initialName ?? '编辑路线'),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+          onPressed: () {
+            if (_allowExit || !_changed) {
+              Navigator.pop(context);
+            } else {
+              _exit();
+            }
+          },
+        ),
         actions: [
           TextButton(
             onPressed: _saving ? null : _save,
@@ -492,7 +596,11 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                       onSubmitted: (_) => _find(),
                       decoration: const InputDecoration(
                         hintText: '搜索地点或 WGS-84 纬度,经度',
-                        prefixIcon: Icon(Icons.search),
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          color: Palette.secondaryLabel,
+                        ),
+                        isDense: true,
                       ),
                     ),
                   ),
@@ -584,22 +692,12 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                     onPressed: _pts.isEmpty
                         ? null
                         : () async {
-                            final yes = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: const Text('清空当前点位？'),
-                                content: const Text('清空后仍可撤销。'),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, false),
-                                    child: const Text('取消'),
-                                  ),
-                                  FilledButton(
-                                    onPressed: () => Navigator.pop(ctx, true),
-                                    child: const Text('清空'),
-                                  ),
-                                ],
-                              ),
+                            final yes = await showIosConfirm(
+                              context,
+                              title: '清空当前点位？',
+                              message: '清空后仍可撤销。',
+                              confirmLabel: '清空',
+                              destructive: true,
                             );
                             if (yes == true && mounted) _change([]);
                           },

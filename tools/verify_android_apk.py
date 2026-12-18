@@ -9,7 +9,10 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument('apk', type=Path)
+# Retained for backward compatibility with existing workflow invocations;
+# user-provided runtime AMap keys are never embedded into the APK.
 parser.add_argument('--require-map-key', action='store_true')
+parser.add_argument('--forbid-embedded-map-key', action='store_true')
 args = parser.parse_args()
 sdk = Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
 aapt = sdk / 'build-tools' / '36.0.0' / ('aapt2.exe' if os.name == 'nt' else 'aapt2')
@@ -30,6 +33,5 @@ for i, line in enumerate(lines):
         for following in lines[i+1:i+4]:
             if 'android:value' in following and re.search(r'\b[0-9a-fA-F]{32}\b', following):
                 key_configured = True
-if args.require_map_key:
-    assert key_configured, 'Release has no AMap Android key'
+assert not key_configured, 'APK must not embed a built-in AMap Android key'
 print(json.dumps({'version': version, 'code': int(code), 'map_abis': sorted({p.split('/')[1] for p in maps}), 'map_key_configured': key_configured}))

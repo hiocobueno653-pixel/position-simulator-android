@@ -26,23 +26,34 @@ class GpxFiles {
     if (doc.rootElement.name.local != 'gpx') {
       throw const FormatException('请选择有效 GPX 文件');
     }
-    final elements = doc.descendants.whereType<XmlElement>();
+    final elements = doc.descendants.whereType<XmlElement>().toList();
+    final trkpts = elements.where((e) => e.name.local == 'trkpt').toList();
+    final rtepts = elements.where((e) => e.name.local == 'rtept').toList();
+    final wpts = elements.where((e) => e.name.local == 'wpt').toList();
+    // 优先使用轨迹点，其次路线点，最后路标点；避免混合 <wpt> 与 <trkpt> 造成轨迹来回跳变。
+    final source = trkpts.isNotEmpty
+        ? trkpts
+        : (rtepts.isNotEmpty ? rtepts : wpts);
     final points = <Coord>[];
-    for (final element in elements.where(
-      (e) => ['trkpt', 'rtept', 'wpt'].contains(e.name.local),
-    )) {
-      final lat = double.tryParse(element.getAttribute('lat') ?? ''),
-          lng = double.tryParse(element.getAttribute('lon') ?? '');
+    for (final element in source) {
+      final lat = double.tryParse((element.getAttribute('lat') ?? '').trim()),
+          lng = double.tryParse((element.getAttribute('lon') ?? '').trim());
       if (lat == null || lng == null) {
         throw const FormatException('GPX 中存在无效坐标');
       }
       final heights = element.childElements.where((e) => e.name.local == 'ele');
-      final altitude = heights.isEmpty
-          ? null
-          : double.tryParse(heights.first.innerText);
-      if (altitude != null &&
-          (!altitude.isFinite || altitude < -500 || altitude > 10000)) {
-        throw const FormatException('GPX 海拔超出有效范围');
+      double? altitude;
+      if (heights.isNotEmpty) {
+        final rawEle = heights.first.innerText.trim();
+        if (rawEle.isNotEmpty) {
+          altitude = double.tryParse(rawEle);
+          if (altitude == null ||
+              !altitude.isFinite ||
+              altitude < -500 ||
+              altitude > 10000) {
+            throw const FormatException('GPX 海拔超出有效范围');
+          }
+        }
       }
       final gps = Coord(lat, lng, altitude: altitude);
       validateCoordinate(gps);
@@ -50,9 +61,12 @@ class GpxFiles {
       if (points.length > 2000) throw const FormatException('GPX 最多支持 2000 个点');
     }
     if (points.isEmpty) throw const FormatException('GPX 中没有路线点');
-    final names = elements.where((e) => e.name.local == 'name');
+    final names = elements
+        .where((e) => e.name.local == 'name')
+        .map((e) => e.innerText.trim())
+        .where((n) => n.isNotEmpty);
     return GpxRoute(
-      names.isEmpty ? '导入的路线' : names.first.innerText,
+      names.isEmpty ? '导入的路线' : names.first,
       List.unmodifiable(points),
     );
   }

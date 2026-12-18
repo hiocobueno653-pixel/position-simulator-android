@@ -5,16 +5,26 @@ import android.content.Context
 import com.amap.api.maps.MapsInitializer
 import com.amap.api.services.core.ServiceSettings
 import com.amap.apis.utils.core.api.AMapUtilCoreApi
-import com.tinghai.campusrun.BuildConfig
 import java.security.MessageDigest
 
 class AmapAccess(private val activity: Activity) {
     private val prefs = activity.getSharedPreferences("amap_access", Context.MODE_PRIVATE)
     val consent get() = prefs.getBoolean("consent", false)
-    val key get() = prefs.getString("key", null)?.takeIf { valid(it) } ?: BuildConfig.AMAP_ANDROID_KEY
+    // 不内置任何高德 Key，仅使用用户在应用内「高德地图设置」中自行填写并保存于本机的 Key。
+    val key get() = prefs.getString("key", null)?.takeIf { valid(it) } ?: ""
     private var initialized = false
     fun valid(value: String) = value.matches(Regex("[a-fA-F0-9]{32}"))
-    fun config(): Map<String, Any> = mapOf("consent" to consent, "hasKey" to valid(key), "package" to activity.packageName, "sha1" to sha1())
+    fun config(): Map<String, Any> {
+        val current = key
+        val hint = if (valid(current)) "${current.take(4)}••••${current.takeLast(4)}" else ""
+        return mapOf(
+            "consent" to consent,
+            "hasKey" to valid(current),
+            "keyHint" to hint,
+            "package" to activity.packageName,
+            "sha1" to sha1(),
+        )
+    }
     fun setConsent(agreed: Boolean) {
         prefs.edit().putBoolean("consent", agreed).apply()
         if (!agreed && initialized) {

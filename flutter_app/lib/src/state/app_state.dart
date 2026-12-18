@@ -35,7 +35,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.1.2';
+  String appVersion = '5.2.0';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -48,10 +48,20 @@ class AppState extends ChangeNotifier {
   String? message;
   Timer? _timer;
   int _tickCount = 0;
-  bool _lastRunNotified = false;
+  bool _lastRunNotified = true;
   bool _tickBusy = false;
+  bool _pendingImmediatePush = false;
   Future<bool>? _startTask;
   int _generation = 0;
+  bool _savedMotionEnabled = false;
+  int _savedMotionProfile = 0;
+
+  /// 最近一次切换路线/定位时的空间跳跃距离（米），供冷却提示参考。
+  double? lastJumpDistanceMeters;
+
+  /// 辅助功能与触感偏好（与 Apple Liquid Glass「减少透明效果」及 Haptic 保持一致）。
+  bool reduceTransparency = false;
+  bool hapticFeedback = true;
 
   // ---- persistence keys ----
   static const _kRoutes = 'position_simulator.routes.v1';
@@ -62,6 +72,10 @@ class AppState extends ChangeNotifier {
   static const _kNfcText = 'position_simulator.nfc.text';
   static const _kNfcUri = 'position_simulator.nfc.uriMode';
   static const _kNfcEnabled = 'position_simulator.nfc.enabled';
+  static const _kMotionEnabled = 'position_simulator.motion.enabled';
+  static const _kMotionProfile = 'position_simulator.motion.profile';
+  static const _kReduceTransparency = 'position_simulator.ui.reduceTransparency';
+  static const _kHapticFeedback = 'position_simulator.ui.hapticFeedback';
 
   String nfcText = '位置模拟 NFC';
   bool nfcUriMode = false;
@@ -69,9 +83,24 @@ class AppState extends ChangeNotifier {
   String nfcReadResult = '';
   String nfcWriteResult = '';
 
-  void touch() => notifyListeners();
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void touch() {
+    if (motion.enabled != _savedMotionEnabled ||
+        motion.profile != _savedMotionProfile) {
+      saveMotion();
+    }
+    _notify();
+  }
 
   bool get running => engine.running;
+  bool get starting => _startTask != null;
+  bool get busy => running || starting;
+  int get recommendedCooldownSeconds => lastJumpDistanceMeters == null
+      ? 0
+      : Geo.recommendedCooldownSeconds(lastJumpDistanceMeters!);
   bool get mockAllowed => native['mockAllowed'] == true;
   bool get locationEnabled => native['locationEnabled'] == true;
   bool get fineLocation => native['fineLocation'] == true;
@@ -120,25 +149,27 @@ class AppState extends ChangeNotifier {
         } catch (e) {
           nfcReadResult = '已读到标签，但 NDEF 解码失败：$e';
         }
-        notifyListeners();
+        _notify();
       }
       if (method == 'nfcError') {
         nfcReadResult = '${args ?? 'NFC 读取失败'}';
-        notifyListeners();
+        _notify();
       }
       if (method == 'nfcWriteResult' && args is Map) {
         nfcWriteResult = '${args['message'] ?? ''}';
-        notifyListeners();
+        _notify();
       }
     };
     await refreshStatus();
+    if (_disposed) return;
     initialized = true;
     await maps.refresh();
+    if (_disposed) return;
     try {
       final v = await NativeBridge.call('appVersion');
-      if (v is String && v.isNotEmpty) appVersion = v;
+      if (!_disposed && v is String && v.isNotEmpty) appVersion = v;
     } catch (_) {}
-    notifyListeners();
+    _notify();
     unawaited(_resumeNative(requestPermission: autoLocate));
   }
 
@@ -156,7 +187,7 @@ class AppState extends ChangeNotifier {
         _overlayStartRequested = !ok && !fineLocation;
       } else if (autoLocate &&
           !previewSelectedRoute &&
-          !running &&
+          !busy &&
           native['mockActive'] != true &&
           realLocation == null) {
         unawaited(locateReal(requestPermission: requestPermission));
@@ -169,22 +200,22 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> locateReal({bool requestPermission = false}) async {
-    if (_disposed || locatingReal || running || native['mockActive'] == true) {
+    if (_disposed || locatingReal || busy || native['mockActive'] == true) {
       return;
     }
     if (!fineLocation) {
       realLocationError = '请允许精确定位权限，以获取真实位置';
       if (requestPermission) await callNative('requestLocationPermission');
-      if (!_disposed) notifyListeners();
+      _notify();
       return;
     }
     final epoch = ++_realEpoch;
     locatingReal = true;
     realLocationError = null;
-    notifyListeners();
+    _notify();
     try {
       final result = await NativeBridge.call('getRealLocation');
-      if (_disposed || epoch != _realEpoch || running) return;
+      if (_disposed || epoch != _realEpoch || busy) return;
       if (result is! Map || result['lat'] is! num || result['lng'] is! num) {
         throw StateError('未获取到真实位置，请开启系统定位后重试');
       }
@@ -204,7 +235,7 @@ class AppState extends ChangeNotifier {
     } finally {
       if (!_disposed && epoch == _realEpoch) {
         locatingReal = false;
-        notifyListeners();
+        _notify();
       }
     }
   }
@@ -212,50 +243,98 @@ class AppState extends ChangeNotifier {
   void _readAll() {
     final p = _prefs;
     if (p == null) return;
+
+    // 各持久化分区独立隔离，避免单个键损坏导致其他设置/记录全部丢失。
     try {
       final rawRoutes = p.getString(_kRoutes);
       if (rawRoutes != null && rawRoutes.isNotEmpty) {
-        routes = (jsonDecode(rawRoutes) as List)
-            .map(
-              (e) => SavedRoute.fromJson(Map<String, dynamic>.from(e as Map)),
-            )
-            .toList();
+        final decoded = jsonDecode(rawRoutes);
+        if (decoded is List) {
+          final restored = <SavedRoute>[];
+          for (final item in decoded) {
+            if (item is! Map) continue;
+            try {
+              final r = SavedRoute.fromJson(Map<String, dynamic>.from(item));
+              if (r.id.isNotEmpty && r.points.isNotEmpty) {
+                validateRoute(r.points);
+                restored.add(r);
+              }
+            } catch (_) {
+              // 仅跳过损坏的单条路线
+            }
+          }
+          routes = restored;
+        }
       }
-      selectedId = p.getString(_kSelected) ?? '';
+    } catch (_) {}
+
+    try {
+      final savedSel = p.getString(_kSelected) ?? '';
+      selectedId = routes.any((r) => r.id == savedSel) ? savedSel : '';
+    } catch (_) {
+      selectedId = '';
+    }
+
+    try {
       final rawRecords = p.getString(_kRecords);
       if (rawRecords != null && rawRecords.isNotEmpty) {
-        records = (jsonDecode(rawRecords) as List)
-            .map((e) => RunRecord.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList();
+        final decoded = jsonDecode(rawRecords);
+        if (decoded is List) {
+          final restored = <RunRecord>[];
+          for (final item in decoded) {
+            if (item is! Map) continue;
+            try {
+              restored.add(RunRecord.fromJson(Map<String, dynamic>.from(item)));
+            } catch (_) {
+              // 仅跳过损坏的单条记录
+            }
+          }
+          records = restored;
+        }
       }
+    } catch (_) {}
+
+    try {
       final cfg = p.getString(_kConfig);
       if (cfg != null && cfg.isNotEmpty) {
-        engine.applyConfig(
-          EngineConfig.fromJson(
-            Map<String, dynamic>.from(jsonDecode(cfg) as Map),
-          ),
-        );
+        final decoded = jsonDecode(cfg);
+        if (decoded is Map) {
+          engine.applyConfig(
+            EngineConfig.fromJson(Map<String, dynamic>.from(decoded)),
+          );
+        }
       }
+    } catch (_) {}
+
+    try {
       final routeRaw = p.getString(_kRoute);
       if (routeRaw != null && routeRaw.isNotEmpty) {
-        final pts = (jsonDecode(routeRaw) as List).map((e) {
-          final m = Map<String, dynamic>.from(e as Map);
-          return Coord(
-            (m['lat'] as num).toDouble(),
-            (m['lng'] as num).toDouble(),
-            altitude: (m['altitude'] as num?)?.toDouble(),
-          );
-        }).toList();
-        if (pts.isNotEmpty) engine.replaceRoute(pts);
+        final decoded = jsonDecode(routeRaw);
+        if (decoded is List) {
+          final pts = decoded.map((e) {
+            final m = Map<String, dynamic>.from(e as Map);
+            return Coord(
+              (m['lat'] as num).toDouble(),
+              (m['lng'] as num).toDouble(),
+              altitude: (m['altitude'] as num?)?.toDouble(),
+            );
+          }).toList();
+          if (pts.isNotEmpty) engine.replaceRoute(pts);
+        }
       }
+    } catch (_) {}
+
+    try {
       nfcText = p.getString(_kNfcText) ?? '位置模拟 NFC';
       nfcUriMode = p.getBool(_kNfcUri) ?? false;
       nfcEnabled = p.getBool(_kNfcEnabled) ?? false;
-      motion.enabled = p.getBool('position_simulator.motion.enabled') ?? false;
-      motion.profile = p.getInt('position_simulator.motion.profile') ?? 0;
-    } catch (_) {
-      // corrupt storage: keep clean defaults
-    }
+      motion.enabled = p.getBool(_kMotionEnabled) ?? false;
+      motion.profile = (p.getInt(_kMotionProfile) ?? 0).clamp(0, 3);
+      _savedMotionEnabled = motion.enabled;
+      _savedMotionProfile = motion.profile;
+      reduceTransparency = p.getBool(_kReduceTransparency) ?? false;
+      hapticFeedback = p.getBool(_kHapticFeedback) ?? true;
+    } catch (_) {}
   }
 
   Future<void> refreshStatus() async {
@@ -263,7 +342,7 @@ class AppState extends ChangeNotifier {
       final result = await NativeBridge.getStatus();
       if (_disposed) return;
       native = result;
-      notifyListeners();
+      _notify();
     } catch (_) {}
   }
 
@@ -274,7 +353,7 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       if (!_disposed) {
         message = e.toString();
-        notifyListeners();
+        _notify();
       }
     }
   }
@@ -294,6 +373,28 @@ class AppState extends ChangeNotifier {
           },
       ]),
     );
+    saveMotion();
+  }
+
+  void saveMotion() {
+    _savedMotionEnabled = motion.enabled;
+    _savedMotionProfile = motion.profile;
+    _prefs?.setBool(_kMotionEnabled, motion.enabled);
+    _prefs?.setInt(_kMotionProfile, motion.profile);
+  }
+
+  void setReduceTransparency(bool value) {
+    if (reduceTransparency == value) return;
+    reduceTransparency = value;
+    _prefs?.setBool(_kReduceTransparency, value);
+    _notify();
+  }
+
+  void setHapticFeedback(bool value) {
+    if (hapticFeedback == value) return;
+    hapticFeedback = value;
+    _prefs?.setBool(_kHapticFeedback, value);
+    _notify();
   }
 
   void saveNfc() {
@@ -305,13 +406,13 @@ class AppState extends ChangeNotifier {
   Future<void> allowElevation() async {
     elevationConsent = true;
     await _prefs?.setBool('terrain.consent', true);
-    notifyListeners();
+    _notify();
   }
 
   Future<void> revokeElevation() async {
     elevationConsent = false;
     await _prefs?.setBool('terrain.consent', false);
-    notifyListeners();
+    _notify();
   }
 
   void _saveRoutes() {
@@ -331,23 +432,52 @@ class AppState extends ChangeNotifier {
 
   // ===================== route library =====================
 
-  SavedRoute saveRoute(String name, List<Coord> points, {String? id}) {
-    if (running) throw StateError('请先停止模拟再编辑路线');
-    if (points.isEmpty ||
-        points.length > 2000 ||
-        points.any(
-          (p) =>
-              !p.lat.isFinite ||
-              !p.lng.isFinite ||
-              p.lat < -85 ||
-              p.lat > 85 ||
-              p.lng < -180 ||
-              p.lng > 180,
-        )) {
-      throw ArgumentError('路线坐标无效或点位过多');
-    }
-    if (points.length > 1 && RouteGeometry.build(points).closedLength < 30.0) {
+  List<SavedRoute> get sortedRoutes {
+    final copy = List<SavedRoute>.of(routes);
+    copy.sort((a, b) {
+      if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return copy;
+  }
+
+  List<SavedRoute> filterRoutes(
+    String query, {
+    bool favoritesOnly = false,
+    bool? fixedOnly,
+  }) {
+    final q = query.trim().toLowerCase();
+    return sortedRoutes.where((r) {
+      if (favoritesOnly && !r.favorite) return false;
+      if (fixedOnly != null && r.isFixedPoint != fixedOnly) return false;
+      if (q.isEmpty) return true;
+      return r.name.toLowerCase().contains(q) ||
+          r.note.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  SavedRoute saveRoute(
+    String name,
+    List<Coord> points, {
+    String? id,
+    bool? favorite,
+    String? note,
+  }) {
+    if (busy) throw StateError('请先停止模拟再编辑路线');
+    if (points.isEmpty) throw ArgumentError('路线坐标无效或点位过多');
+    validateRoute(points);
+    if (points.length > 1 &&
+        RouteGeometry.build(points, closed: engine.closedRoute).length < 30.0) {
       throw ArgumentError('路线至少需要 30 米');
+    }
+    SavedRoute? existing;
+    if (id != null) {
+      for (final item in routes) {
+        if (item.id == id) {
+          existing = item;
+          break;
+        }
+      }
     }
     final useId = id ?? '${DateTime.now().microsecondsSinceEpoch}';
     final r = SavedRoute(
@@ -355,38 +485,148 @@ class AppState extends ChangeNotifier {
       name: name.trim().isEmpty ? '未命名路线' : name.trim(),
       points: List.unmodifiable(points),
       updatedAt: DateTime.now().millisecondsSinceEpoch,
+      favorite: favorite ?? existing?.favorite ?? false,
+      note: (note ?? existing?.note ?? '').trim(),
     );
     routes.removeWhere((e) => e.id == useId);
     routes.insert(0, r);
     _saveRoutes();
-    notifyListeners();
+    _notify();
     return r;
   }
 
   void deleteRoute(String id) {
-    if (running) throw StateError('请先停止模拟再删除路线');
+    if (busy) throw StateError('请先停止模拟再删除路线');
     routes.removeWhere((r) => r.id == id);
     if (selectedId == id) {
       selectedId = '';
+      previewSelectedRoute = false;
+      lastJumpDistanceMeters = null;
       engine.clearRoute();
       saveSettings();
     }
     _saveRoutes();
-    notifyListeners();
+    _notify();
   }
 
   void selectRoute(SavedRoute r) {
-    if (engine.running) throw StateError('请先停止模拟再切换路线');
+    if (busy) throw StateError('请先停止模拟再切换路线');
+    final prevAnchor = showingTarget && engine.routeSize > 0
+        ? engine.currentCoordinate()
+        : realMapCoordinate;
     engine.replaceRoute(r.points);
     _realEpoch++;
     locatingReal = false;
-    unawaited(NativeBridge.call('cancelRealLocation'));
+    unawaited(NativeBridge.tryCall('cancelRealLocation'));
     engine.fixedMode = r.points.length == 1;
     previewSelectedRoute = true;
     selectedId = r.id;
+    if (prevAnchor != null && r.points.isNotEmpty) {
+      final jump = Geo.distance(
+        Geo.mapToSystem(prevAnchor),
+        Geo.mapToSystem(r.points.first),
+      );
+      lastJumpDistanceMeters = jump >= 1.0 ? jump : null;
+    } else {
+      lastJumpDistanceMeters = null;
+    }
     saveSettings();
     _saveRoutes();
-    notifyListeners();
+    _notify();
+  }
+
+  bool toggleFavoriteRoute(String id) {
+    final idx = routes.indexWhere((r) => r.id == id);
+    if (idx < 0) return false;
+    final next = !routes[idx].favorite;
+    routes[idx] = routes[idx].copyWith(favorite: next);
+    _saveRoutes();
+    _notify();
+    return next;
+  }
+
+  SavedRoute? duplicateRoute(String id) {
+    if (busy) throw StateError('请先停止模拟再复制路线');
+    final idx = routes.indexWhere((r) => r.id == id);
+    if (idx < 0) return null;
+    final src = routes[idx];
+    return saveRoute(
+      '${src.name} 副本',
+      List<Coord>.of(src.points),
+      favorite: false,
+      note: src.note,
+    );
+  }
+
+  SavedRoute? reverseRoute(String id) {
+    if (busy) throw StateError('请先停止模拟再翻转路线');
+    final idx = routes.indexWhere((r) => r.id == id);
+    if (idx < 0) return null;
+    final src = routes[idx];
+    if (src.points.length < 2) return src;
+    final reversed = src.points.reversed.toList();
+    final updated = saveRoute(
+      src.name,
+      reversed,
+      id: src.id,
+      favorite: src.favorite,
+      note: src.note,
+    );
+    if (selectedId == updated.id) {
+      engine.replaceRoute(updated.points);
+      saveSettings();
+      _notify();
+    }
+    return updated;
+  }
+
+  // ===================== presets & joystick =====================
+
+  SpeedPreset? get activeSpeedPreset {
+    for (final preset in SpeedPreset.all) {
+      if ((engine.speed - preset.speedMps).abs() <= 0.08) return preset;
+    }
+    return null;
+  }
+
+  void applySpeedPreset(SpeedPreset preset) {
+    engine.speed = preset.speedMps;
+    engine.cadence = preset.recommendedCadence;
+    saveSettings();
+    _notify();
+  }
+
+  void setRouteMode(RouteMode mode) {
+    if (busy) throw StateError('请先停止模拟再改变路线方式');
+    engine.routeMode = mode;
+    saveSettings();
+    _notify();
+  }
+
+  void applyJoystickStep(
+    double bearingDegrees,
+    double intensity, {
+    double dtSeconds = 0.25,
+  }) {
+    engine.stepJoystick(
+      bearingDegrees: bearingDegrees,
+      intensity: intensity,
+      dtSeconds: dtSeconds,
+    );
+    _requestImmediatePush();
+    _notify();
+  }
+
+  void releaseJoystick() {
+    engine.releaseJoystick();
+    _requestImmediatePush();
+    _notify();
+  }
+
+  void nudgePosition(double northMeters, double eastMeters) {
+    engine.nudgeFixedBy(northMeters, eastMeters);
+    _requestImmediatePush();
+    _notify();
   }
 
   // ===================== simulation =====================
@@ -394,75 +634,92 @@ class AppState extends ChangeNotifier {
   Future<bool> startSimulation() async {
     if (running) return true;
     if (_startTask != null) return _startTask!;
-    final task = _startSafely();
+    final generation = _generation;
+    final task = _startSafely(generation);
     _startTask = task;
+    _notify();
     try {
       return await task;
     } finally {
       _startTask = null;
+      _notify();
     }
   }
 
-  Future<bool> _startSafely() async {
+  Future<bool> _startSafely(int generation) async {
     try {
-      return await _startCore();
+      return await _startCore(generation);
     } catch (e) {
-      message = e.toString().replaceFirst('Bad state: ', '');
-      engine.stopWithReason(message!);
+      final cancelled = generation != _generation || _disposed;
+      if (!cancelled) {
+        message = e.toString().replaceFirst('Bad state: ', '');
+        engine.stopWithReason(message!);
+      } else if (engine.running) {
+        engine.stopWithReason('模拟启动已取消');
+      }
+      _timer?.cancel();
+      _timer = null;
       try {
         await NativeBridge.call('mockStop');
       } catch (_) {}
       try {
         await NativeBridge.call('stopKeepAlive');
       } catch (_) {}
-      notifyListeners();
+      _notify();
       return false;
     }
   }
 
-  Future<bool> _startCore() async {
-    final generation = _generation;
+  Future<bool> _startCore(int generation) async {
     await refreshStatus();
+    if (generation != _generation || _disposed) {
+      throw StateError('模拟启动已取消');
+    }
     if (!fineLocation) {
       message = '请先允许精确定位权限';
-      await NativeBridge.call('requestLocationPermission');
-      notifyListeners();
+      await NativeBridge.tryCall('requestLocationPermission');
+      _notify();
       return false;
     }
     if (!mockAllowed) {
       message = '请到开发者选项把「位置模拟」设为模拟位置信息应用';
-      notifyListeners();
+      _notify();
       return false;
     }
     if (!locationEnabled) {
       message = '请先开启系统定位服务';
-      notifyListeners();
+      _notify();
       return false;
     }
     if (engine.fixedMode && engine.routeSize < 1) {
       message = '请先选择一个定点位置';
-      notifyListeners();
+      _notify();
       return false;
     }
     if (engine.routeSize < 1) {
       message = '请先创建路线或在路线页选择定位';
-      notifyListeners();
+      _notify();
       return false;
     }
     if (!engine.fixedMode &&
         (engine.routeSize < 2 || engine.routeLength < 30)) {
       message = '请选择至少 30 米的路线';
-      notifyListeners();
+      _notify();
       return false;
     }
     _realEpoch++;
     locatingReal = false;
-    await NativeBridge.call('cancelRealLocation');
+    await NativeBridge.tryCall('cancelRealLocation');
+    if (generation != _generation || _disposed) {
+      throw StateError('模拟启动已取消');
+    }
     final ms = await NativeBridge.mockStart();
-    if (generation != _generation) throw StateError('模拟启动已取消');
+    if (generation != _generation || _disposed) {
+      throw StateError('模拟启动已取消');
+    }
     if (ms['ok'] != true) {
       message = '${ms['error'] ?? '系统拒绝启用模拟定位'}';
-      notifyListeners();
+      _notify();
       return false;
     }
     try {
@@ -473,10 +730,12 @@ class AppState extends ChangeNotifier {
         await NativeBridge.call('mockStop');
       } catch (_) {}
       message = '无法启动前台服务：$e';
-      notifyListeners();
+      _notify();
       return false;
     }
-    if (generation != _generation) throw StateError('模拟启动已取消');
+    if (generation != _generation || _disposed) {
+      throw StateError('模拟启动已取消');
+    }
     native = {...native, 'activeProviders': ms['providers'] ?? const []};
     if (!engine.start(_now())) {
       try {
@@ -484,13 +743,17 @@ class AppState extends ChangeNotifier {
         await NativeBridge.call('stopKeepAlive');
       } catch (_) {}
       message = engine.lastStopReason ?? '启动失败';
-      notifyListeners();
+      _notify();
       return false;
     }
     _lastRunNotified = false;
     _tickCount = 0;
+    _pendingImmediatePush = false;
     // 首次定位点必须在 startSimulation 返回成功之前送进系统：否则到下一 tick 前有 1 秒空窗。
     final first = await NativeBridge.mockPush(engine.makeLocation().toMap());
+    if (generation != _generation || _disposed) {
+      throw StateError('模拟启动已取消');
+    }
     _readPush(first);
     if (first['ok'] != true) {
       message = '${first['error'] ?? '位置输出失败'}';
@@ -500,47 +763,65 @@ class AppState extends ChangeNotifier {
     }
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(milliseconds: 250), (_) => _tick());
-    await NativeBridge.call('overlayState', false);
+    await NativeBridge.tryCall('overlayState', false);
     message = null;
-    notifyListeners();
+    _notify();
     return true;
   }
 
+  void _requestImmediatePush() {
+    if (!engine.running || _disposed) return;
+    if (_tickBusy) {
+      _pendingImmediatePush = true;
+    } else {
+      unawaited(_tick());
+    }
+  }
+
   Future<void> _tick() async {
-    if (!engine.running || _tickBusy) return;
+    if (!engine.running || _tickBusy || _disposed) return;
     _tickBusy = true;
     final generation = _generation;
     try {
       engine.tick(_now());
       final loc = engine.makeLocation();
       final res = await NativeBridge.mockPush(loc.toMap());
-      if (generation != _generation) return;
+      if (generation != _generation || _disposed) return;
       _readPush(res);
       if (res['ok'] != true) {
         message = '${res['error'] ?? '模拟定位中断'}';
         engine.stopWithReason(message ?? '模拟定位中断');
       }
-      motion.tick(.25, engine.effectiveCadence());
+      motion.tick(
+        .25,
+        engine.effectiveCadence(),
+        speed: engine.currentEffectiveSpeed(),
+      );
       _tickCount++;
       if (_tickCount % 20 == 0 && engine.running) saveSettings();
       if (!engine.running) await _finishRun();
-      notifyListeners();
+      _notify();
     } catch (e) {
-      if (generation != _generation) return;
+      if (generation != _generation || _disposed) return;
       message = '系统定位输出失败：$e';
       engine.stopWithReason(message!);
       await _finishRun();
     } finally {
       _tickBusy = false;
+      if (_pendingImmediatePush && engine.running && !_disposed) {
+        _pendingImmediatePush = false;
+        unawaited(_tick());
+      }
     }
   }
 
   void pauseOrResume() {
+    if (!running) return;
     engine.togglePause(_now());
-    unawaited(NativeBridge.call('overlayState', engine.userPaused));
+    unawaited(NativeBridge.tryCall('overlayState', engine.userPaused));
     // Publish speed=0 immediately instead of waiting for the next timer tick.
-    if (running) unawaited(_tick());
-    notifyListeners();
+    _requestImmediatePush();
+    _notify();
   }
 
   void _readPush(Map<String, dynamic> data) {
@@ -555,13 +836,23 @@ class AppState extends ChangeNotifier {
 
   Future<void> stopSimulation() async {
     _generation++;
-    engine.stop();
-    await _finishRun();
+    _pendingImmediatePush = false;
+    final wasRunning = engine.running;
+    if (wasRunning) engine.stop();
+    if (wasRunning || !_lastRunNotified) {
+      await _finishRun();
+    } else if (native['mockActive'] == true) {
+      await NativeBridge.tryCall('mockStop');
+      await NativeBridge.tryCall('stopKeepAlive');
+      await refreshStatus();
+      _notify();
+    }
   }
 
   Future<void> _finishRun() async {
     if (_lastRunNotified) return;
     _lastRunNotified = true;
+    _pendingImmediatePush = false;
     _timer?.cancel();
     _timer = null;
     previewSelectedRoute = false;
@@ -589,15 +880,56 @@ class AppState extends ChangeNotifier {
       _saveRecords();
     }
     await refreshStatus();
-    await NativeBridge.call('overlayState', false);
+    await NativeBridge.tryCall('overlayState', false);
     if (autoLocate && !_disposed) unawaited(locateReal());
-    notifyListeners();
+    _notify();
+  }
+
+  void deleteRecord(int id) {
+    records.removeWhere((r) => r.id == id);
+    _saveRecords();
+    _notify();
   }
 
   void clearRecords() {
     records.clear();
     _saveRecords();
-    notifyListeners();
+    _notify();
+  }
+
+  RunSummary get runSummary {
+    var totalDist = 0.0;
+    var totalSteps = 0;
+    var totalDuration = 0;
+    for (final r in records) {
+      totalDist += r.distance;
+      totalSteps += r.steps;
+      totalDuration += r.duration;
+    }
+    return RunSummary(
+      totalSessions: records.length,
+      totalDistance: totalDist,
+      totalSteps: totalSteps,
+      totalDurationSeconds: totalDuration,
+    );
+  }
+
+  /// 导出安全转义的 CSV 文本（遵循 RFC-4180 并中和电子表格公式注入）。
+  String exportRecordsCsv() {
+    String csvCell(String text) {
+      final safe = RegExp(r'^[=+\-@\t\r]').hasMatch(text) ? "'$text" : text;
+      return '"${safe.replaceAll('"', '""')}"';
+    }
+
+    final b = StringBuffer(
+      'time,route,distance_m,steps,laps,duration_s,reason\n',
+    );
+    for (final r in records) {
+      b.writeln(
+        '${r.endedAt},${csvCell(r.routeName)},${r.distance.toStringAsFixed(1)},${r.steps},${r.laps},${r.duration},${csvCell(r.reason)}',
+      );
+    }
+    return b.toString();
   }
 
   // ===================== NFC =====================
@@ -605,6 +937,7 @@ class AppState extends ChangeNotifier {
   Future<Map<String, dynamic>> nfcSetEnabled(bool on) async {
     if (on) await nfcConfigure(nfcText, nfcUriMode);
     final r = await NativeBridge.call('nfcSetEnabled', on);
+    if (_disposed) return {'ok': false};
     if (r is Map && r['ok'] == true) {
       nfcEnabled = on;
       saveNfc();
@@ -620,7 +953,7 @@ class AppState extends ChangeNotifier {
     nfcUriMode = uriMode;
     saveNfc();
     await NativeBridge.call('nfcConfigure', {'text': text, 'uri': uriMode});
-    notifyListeners();
+    _notify();
   }
 
   // ===================== summaries =====================
@@ -629,10 +962,18 @@ class AppState extends ChangeNotifier {
     if (message != null && message!.isNotEmpty && !engine.running) {
       return message!;
     }
+    if (starting) return '正在启动模拟定位…';
     if (engine.running && engine.userPaused) return '已暂停 · 位置保持不动';
+    if (engine.running && engine.paused) {
+      return '打卡点停留中 · 剩 ${engine.pauseRemaining().toStringAsFixed(1)}s';
+    }
     if (engine.running && engine.fixedMode) return '定点模拟运行中 · 位置保持不动';
     if (engine.running) {
-      return engine.closedRoute ? '模拟定位运行中 · ${engine.laps} 圈' : '单程模拟运行中';
+      if (engine.closedRoute) return '模拟定位运行中 · ${engine.laps} 圈';
+      if (engine.roundTrip) {
+        return '往返模拟运行中 · ${engine.reversing ? '返程' : '去程'} · ${engine.laps} 趟';
+      }
+      return '单程模拟运行中';
     }
     if (!fineLocation || !mockAllowed) return '完成权限设置，即可开始';
     if (engine.routeSize < 1) return '准备就绪 · 请先创建路线';
@@ -652,12 +993,29 @@ class AppState extends ChangeNotifier {
   }
 
   String durationText(int seconds) {
-    final m = seconds ~/ 60;
-    final s = seconds % 60;
+    final safe = math.max(0, seconds);
+    final h = safe ~/ 3600;
+    final m = (safe % 3600) ~/ 60;
+    final s = safe % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
   static String fmtDistance(double d) => d.toStringAsFixed(0);
+  static String fmtSpeedKmh(double speed) =>
+      '${(speed * 3.6).toStringAsFixed(1)} km/h';
+  static String fmtEta(int? seconds) {
+    if (seconds == null || seconds <= 0) return '--';
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    final s = seconds % 60;
+    if (h > 0) return '$h 时 $m 分';
+    if (m > 0) return '$m 分 $s 秒';
+    return '$s 秒';
+  }
+
   static String fmtPace(double speed) {
     if (speed <= 0) return '--';
     final sec = (1000 / speed).round();
@@ -671,6 +1029,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _realEpoch++;
+    _generation++;
     _timer?.cancel();
     NativeBridge.onEvent = null;
     maps.dispose();

@@ -31,7 +31,7 @@ Android 8.0+ 位置与普通 NFC 标签工具。浅色界面，高德真实地�
 
 ## 地图与海拔
 
-地图由高德 Android SDK 提供。初次使用需同意地图隐私说明，SDK Key 绑定应用包名与签名。正式包由 GitHub Secret `AMAP_ANDROID_KEY` 注入；也可在“高德地图设置”填写本机 Key。
+地图由高德 Android SDK 提供。本应用**不内置**任何高德 Key：初次使用需同意地图隐私说明，并在“高德地图设置”中自行填写绑定当前包名与签名 SHA1 的 32 位高德 Android SDK Key（仅保存在本机）。
 
 海拔来自 [Open-Meteo Elevation API](https://open-meteo.com/en/docs/elevation-api) / Copernicus DEM GLO-90，约 90 米分辨率，是地面估算，不能推断楼层高度。首次查询需单独同意发送点位坐标，可在设置撤回。服务可用性及使用范围以供应商条款为准，无需自建服务器。
 
@@ -43,18 +43,17 @@ GitHub Actions 在 `main`、PR、`v*` 标签和手动触发时运行：
 
 1. Flutter 静态检查和全部测试。
 2. ARM64 调试包；可信分支／标签构建 ARMv7 + ARM64 正式包。
-3. 校验 APK 版本与源码版本、真实地图渲染库和正式包 Key、签名及 16 KB ZIP 对齐。
+3. 校验 APK 版本与源码版本、真实地图渲染库、禁止内置地图 Key、签名及 16 KB ZIP 对齐。
 4. 上传 APK 和 SHA256；`v*` 标签自动发布 Release。
 
 需要以下仓库 Secrets：
 
-- `AMAP_ANDROID_KEY`
 - `ANDROID_KEYSTORE_BASE64`
 - `ANDROID_KEYSTORE_PASSWORD`
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-PR 不注入签名或地图密钥，不发布正式包。密钥、签名文件和第三方 APK 不应提交到仓库。
+PR 不注入签名密钥，不发布正式包。密钥、签名文件和第三方 APK 不应提交到仓库。
 
 本地检查：
 
@@ -65,6 +64,6 @@ flutter analyze
 flutter test
 ```
 
-本地调试用忽略的 `flutter_app/android/amap.properties`（`androidKey=...`）；注册调试签名后可验证地图。高德 SDK 的渲染库仅含 ARM，x86 模拟器需支持 ARM 转译并安装 ARM64 APK。正式安装包由 GitHub Actions 签名和发布。
+本地调试无需配置文件：安装后在应用内「高德地图设置」复制包名与 SHA1，填写自己申请的 32 位高德 Android SDK Key 即可启用地图。高德 SDK 的渲染库仅含 ARM，x86 模拟器需支持 ARM 转译并安装 ARM64 APK。正式安装包由 GitHub Actions 签名和发布。
 
 NFC 射频收发需要带 NFC 的实体手机与实际标签，模拟器无法代替硬件验证。

@@ -156,13 +156,101 @@ class Geo {
 
   /// center 北/东方向 meters 米的局部平面近似坐标。
   static Coord offset(Coord center, double northMeters, double eastMeters) {
+    if (!northMeters.isFinite || !eastMeters.isFinite) {
+      throw ArgumentError('偏移距离必须为有限数值');
+    }
     final dLat = northMeters / 111320.0;
     final dLng =
         eastMeters /
         (111320.0 *
             math.cos(_rad(center.lat)).abs().clamp(1e-6, double.infinity));
-    return Coord(center.lat + dLat, center.lng + dLng);
+    final lat = (center.lat + dLat).clamp(-85.0, 85.0);
+    var lng = ((center.lng + dLng + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+    if (lng == -180.0 && center.lng + dLng > 0) lng = 180.0;
+    return Coord(lat, lng);
   }
+
+  /// 解析常见经纬度输入：支持小数逗号/空格分隔与度分秒（DMS）格式。
+  /// 返回原始坐标（未做坐标系转换），调用方结合 [CoordinateSystem] 转为地图坐标。
+  static Coord? parseCoordinatePair(String raw) {
+    final cleaned = _normalizeNumberText(raw).trim();
+    if (cleaned.isEmpty) return null;
+
+    final dec = RegExp(
+      r'^([+-]?\d+(?:\.\d+)?)\s*[,，;；\s]+\s*([+-]?\d+(?:\.\d+)?)$',
+    ).firstMatch(cleaned);
+    if (dec != null) {
+      final lat = double.tryParse(dec.group(1)!);
+      final lng = double.tryParse(dec.group(2)!);
+      if (lat == null || lng == null) return null;
+      final c = Coord(lat, lng);
+      try {
+        validateCoordinate(c);
+        return c;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final dms = RegExp(
+      r'''([NSns])?\s*(\d{1,3})\s*[°度]\s*(\d{1,2})\s*[′'分]\s*(\d{1,2}(?:\.\d+)?)\s*[″"秒]?\s*([NSns])?\s*[,，;；\s]+\s*([EWew])?\s*(\d{1,3})\s*[°度]\s*(\d{1,2})\s*[′'分]\s*(\d{1,2}(?:\.\d+)?)\s*[″"秒]?\s*([EWew])?''',
+    ).firstMatch(cleaned);
+    if (dms != null) {
+      final latHem = (dms.group(1) ?? dms.group(5) ?? 'N').toUpperCase();
+      final lngHem = (dms.group(6) ?? dms.group(10) ?? 'E').toUpperCase();
+      final latDeg = double.parse(dms.group(2)!);
+      final latMin = double.parse(dms.group(3)!);
+      final latSec = double.parse(dms.group(4)!);
+      final lngDeg = double.parse(dms.group(7)!);
+      final lngMin = double.parse(dms.group(8)!);
+      final lngSec = double.parse(dms.group(9)!);
+      if (latMin >= 60 || latSec >= 60 || lngMin >= 60 || lngSec >= 60) {
+        return null;
+      }
+      var lat = latDeg + latMin / 60.0 + latSec / 3600.0;
+      var lng = lngDeg + lngMin / 60.0 + lngSec / 3600.0;
+      if (latHem == 'S') lat = -lat;
+      if (lngHem == 'W') lng = -lng;
+      final c = Coord(lat, lng);
+      try {
+        validateCoordinate(c);
+        return c;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  /// 跨位置切换的参考冷却时长（秒），供用户评估长距离切换间隔。
+  static int recommendedCooldownSeconds(double distanceMeters) {
+    if (!distanceMeters.isFinite || distanceMeters <= 0) return 0;
+    final km = distanceMeters / 1000.0;
+    if (km < 1) return 0;
+    if (km < 2) return 60;
+    if (km < 5) return 120;
+    if (km < 10) return 420;
+    if (km < 25) return 660;
+    if (km < 65) return 1320;
+    if (km < 100) return 1800;
+    if (km < 250) return 2700;
+    if (km < 500) return 3600;
+    if (km < 1000) return 5400;
+    return 7200;
+  }
+
+  static String formatCooldown(int seconds) {
+    if (seconds <= 0) return '无需等待';
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    if (h > 0 && m > 0) return '$h 小时 $m 分钟';
+    if (h > 0) return '$h 小时';
+    return '$m 分钟';
+  }
+
+  static String _normalizeNumberText(String text) =>
+      text.replaceAll('\u2212', '-').replaceAll('\uFF0D', '-');
 }
 
 enum CoordinateSystem {
@@ -214,9 +302,11 @@ class CoordinateDraft {
   }
 
   Coord read(String lat, String lng) {
+    final normLat = Geo._normalizeNumberText(lat).trim();
+    final normLng = Geo._normalizeNumberText(lng).trim();
     final point = Coord(
-      double.tryParse(lat.trim()) ?? double.nan,
-      double.tryParse(lng.trim()) ?? double.nan,
+      double.tryParse(normLat) ?? double.nan,
+      double.tryParse(normLng) ?? double.nan,
     );
     validateCoordinate(point);
     return point == Coord(double.parse(latitude), double.parse(longitude))

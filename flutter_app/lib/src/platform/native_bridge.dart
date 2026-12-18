@@ -23,6 +23,17 @@ class NativeBridge {
   static Future<dynamic> call(String method, [dynamic arguments]) =>
       _channel.invokeMethod(method, arguments);
 
+  /// 尽力调用原生桥，忽略缺失插件或平台异常（适用于非关键状态同步与单元测试）。
+  static Future<dynamic> tryCall(String method, [dynamic arguments]) async {
+    try {
+      return await _channel.invokeMethod(method, arguments);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   static Future<Map<String, dynamic>> mockStart() async {
     final r = await _channel.invokeMethod('mockStart');
     return r is Map

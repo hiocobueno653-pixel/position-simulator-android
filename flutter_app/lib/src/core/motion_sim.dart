@@ -6,6 +6,7 @@ class MotionSimulator {
   int profile = 0; // 0 自然摆臂 1 平稳固定 2 手持晃动 3 自动
   double phase = 0;
   int pulseCount = 0;
+  double _lastSpeed = 0;
 
   static const profileNames = [
     '自然摆臂（手拿 / 裤兜）',
@@ -17,7 +18,7 @@ class MotionSimulator {
   String get profileTitle => profileNames[profile.clamp(0, 3)];
 
   double _amp() {
-    switch (profile) {
+    switch (profile.clamp(0, 3)) {
       case 0:
         return 0.16;
       case 1:
@@ -25,12 +26,18 @@ class MotionSimulator {
       case 2:
         return 0.32;
       default:
-        return 0.16;
+        // 自动档按当前速度动态匹配摆幅
+        if (_lastSpeed <= 0.05) return 0.015;
+        if (_lastSpeed < 1.8) return 0.11;
+        if (_lastSpeed < 4.5) return 0.20;
+        return 0.28;
     }
   }
 
-  void tick(double dt, double cadence) {
+  void tick(double dt, double cadence, {double? speed}) {
     if (!enabled) return;
+    if (!dt.isFinite || dt <= 0 || !cadence.isFinite || cadence < 0) return;
+    if (speed != null && speed.isFinite) _lastSpeed = speed.clamp(0.0, 50.0);
     phase += dt * (cadence / 60.0) * 2 * math.pi;
     if (phase > 2 * math.pi) phase %= 2 * math.pi;
     pulseCount++;

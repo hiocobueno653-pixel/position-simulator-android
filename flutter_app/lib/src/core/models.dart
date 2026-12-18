@@ -37,6 +37,17 @@ class Coord {
   double get x => lng;
   double get y => lat;
 
+  Coord copyWith({
+    double? lat,
+    double? lng,
+    double? altitude,
+    bool clearAltitude = false,
+  }) => Coord(
+    lat ?? this.lat,
+    lng ?? this.lng,
+    altitude: clearAltitude ? null : (altitude ?? this.altitude),
+  );
+
   @override
   bool operator ==(Object other) =>
       other is Coord &&
@@ -49,6 +60,85 @@ class Coord {
 
   @override
   String toString() => '${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}';
+}
+
+/// 路线播放方式：闭合循环 / 单程停止 / 往返折返。
+enum RouteMode {
+  closedLoop('闭合循环', '沿闭合路线循环，跑满圈数自动停止'),
+  oneWay('单程路线', '从起点行进至终点后自动停止'),
+  pingPong('往返折返', '到达终点后沿原路折返至起点，完成设定趟数');
+
+  final String title;
+  final String subtitle;
+  const RouteMode(this.title, this.subtitle);
+}
+
+/// 竞品常用速度预设档位（步行 / 慢跑 / 快跑 / 骑行 / 驾车）。
+class SpeedPreset {
+  final String id;
+  final String label;
+  final double speedMps;
+  final double recommendedCadence;
+
+  const SpeedPreset({
+    required this.id,
+    required this.label,
+    required this.speedMps,
+    required this.recommendedCadence,
+  });
+
+  double get speedKmh => speedMps * 3.6;
+
+  static const walk = SpeedPreset(
+    id: 'walk',
+    label: '步行',
+    speedMps: 1.4,
+    recommendedCadence: 115.0,
+  );
+  static const jog = SpeedPreset(
+    id: 'jog',
+    label: '慢跑',
+    speedMps: 2.5,
+    recommendedCadence: 170.0,
+  );
+  static const run = SpeedPreset(
+    id: 'run',
+    label: '快跑',
+    speedMps: 4.2,
+    recommendedCadence: 188.0,
+  );
+  static const bike = SpeedPreset(
+    id: 'bike',
+    label: '骑行',
+    speedMps: 6.5,
+    recommendedCadence: 160.0,
+  );
+  static const drive = SpeedPreset(
+    id: 'drive',
+    label: '驾车',
+    speedMps: 15.0,
+    recommendedCadence: 160.0,
+  );
+
+  static const List<SpeedPreset> all = [walk, jog, run, bike, drive];
+}
+
+/// 本地运行记录汇总统计。
+class RunSummary {
+  final int totalSessions;
+  final double totalDistance;
+  final int totalSteps;
+  final int totalDurationSeconds;
+
+  const RunSummary({
+    required this.totalSessions,
+    required this.totalDistance,
+    required this.totalSteps,
+    required this.totalDurationSeconds,
+  });
+
+  double get averageSpeedMps =>
+      totalDurationSeconds <= 0 ? 0.0 : totalDistance / totalDurationSeconds;
 }
 
 class SimLocation {
@@ -93,6 +183,7 @@ class EngineConfig {
   bool checkpointEnabled;
   bool fixedMode;
   bool closedRoute;
+  bool roundTrip;
   double jitterMeters;
   double altitudeMeters;
   bool terrainAltitude;
@@ -107,6 +198,7 @@ class EngineConfig {
     this.checkpointEnabled = true,
     this.fixedMode = false,
     this.closedRoute = true,
+    this.roundTrip = false,
     this.jitterMeters = 0.0,
     this.altitudeMeters = 8.0,
     this.terrainAltitude = true,
@@ -122,6 +214,7 @@ class EngineConfig {
     checkpointEnabled: j['checkpoint'] as bool? ?? true,
     fixedMode: j['fixedMode'] as bool? ?? false,
     closedRoute: j['closedRoute'] as bool? ?? true,
+    roundTrip: j['roundTrip'] as bool? ?? false,
     jitterMeters: (j['jitterMeters'] as num?)?.toDouble() ?? 0.0,
     altitudeMeters: (j['altitudeMeters'] as num?)?.toDouble() ?? 8.0,
     terrainAltitude: j['terrainAltitude'] as bool? ?? true,
@@ -137,6 +230,7 @@ class EngineConfig {
     'checkpoint': checkpointEnabled,
     'fixedMode': fixedMode,
     'closedRoute': closedRoute,
+    'roundTrip': roundTrip,
     'jitterMeters': jitterMeters,
     'altitudeMeters': altitudeMeters,
     'terrainAltitude': terrainAltitude,
@@ -149,18 +243,42 @@ class SavedRoute {
   final String name;
   final List<Coord> points;
   final int updatedAt;
+  final bool favorite;
+  final String note;
 
   const SavedRoute({
     required this.id,
     required this.name,
     required this.points,
     this.updatedAt = 0,
+    this.favorite = false,
+    this.note = '',
   });
+
+  bool get isFixedPoint => points.length == 1;
+
+  SavedRoute copyWith({
+    String? id,
+    String? name,
+    List<Coord>? points,
+    int? updatedAt,
+    bool? favorite,
+    String? note,
+  }) => SavedRoute(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    points: points ?? this.points,
+    updatedAt: updatedAt ?? this.updatedAt,
+    favorite: favorite ?? this.favorite,
+    note: note ?? this.note,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
     'updatedAt': updatedAt,
+    if (favorite) 'favorite': favorite,
+    if (note.isNotEmpty) 'note': note,
     'points': [
       for (final p in points)
         {
@@ -175,6 +293,8 @@ class SavedRoute {
     id: j['id'] as String? ?? '',
     name: j['name'] as String? ?? '未命名路线',
     updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
+    favorite: j['favorite'] as bool? ?? false,
+    note: j['note'] as String? ?? '',
     points: [
       for (final p in (j['points'] as List? ?? const []))
         Coord(
@@ -218,14 +338,17 @@ class RunRecord {
     'reason': reason,
   };
 
-  factory RunRecord.fromJson(Map<String, dynamic> j) => RunRecord(
-    id: (j['id'] as num?)?.toInt() ?? 0,
-    endedAt: (j['end'] as num?)?.toInt() ?? 0,
-    routeName: j['route'] as String? ?? '',
-    distance: (j['distance'] as num?)?.toDouble() ?? 0,
-    steps: (j['steps'] as num?)?.toInt() ?? 0,
-    laps: (j['laps'] as num?)?.toInt() ?? 0,
-    duration: (j['duration'] as num?)?.toInt() ?? 0,
-    reason: j['reason'] as String? ?? '',
-  );
+  factory RunRecord.fromJson(Map<String, dynamic> j) {
+    final rawDist = (j['distance'] as num?)?.toDouble() ?? 0;
+    return RunRecord(
+      id: (j['id'] as num?)?.toInt() ?? 0,
+      endedAt: (j['end'] as num?)?.toInt() ?? 0,
+      routeName: j['route'] as String? ?? '',
+      distance: rawDist.isFinite && rawDist >= 0 ? rawDist : 0,
+      steps: ((j['steps'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
+      laps: ((j['laps'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
+      duration: ((j['duration'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
+      reason: j['reason'] as String? ?? '',
+    );
+  }
 }
