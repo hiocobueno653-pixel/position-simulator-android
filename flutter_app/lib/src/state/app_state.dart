@@ -104,6 +104,7 @@ class AppState extends ChangeNotifier {
     NativeBridge.attach();
     NativeBridge.onEvent = (method, args) {
       if (method == 'stopSimulation') stopSimulation();
+      if (method == 'startSimulation') unawaited(startSimulation());
       if (method == 'togglePause' && running) pauseOrResume();
       if (method == 'onResume' || method == 'onPermissionResult') {
         if (initialized) unawaited(_resumeNative());

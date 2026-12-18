@@ -62,7 +62,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private val realLookup by lazy {RealLocationLookup(this)}
     private var pendingOverlayStart=false
     private var pendingOverlayPermission=false
-    private val runControls=object:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){channel?.invokeMethod(when(intent.action){LocationKeepAliveService.STOP->"stopSimulation";OverlayControlService.CHANGED->"overlayChanged";else->"togglePause"},null)}}
+    private val runControls=object:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){channel?.invokeMethod(when(intent.action){LocationKeepAliveService.STOP->"stopSimulation";OverlayControlService.CHANGED->"overlayChanged";OverlayControlService.START->"startSimulation";else->"togglePause"},null)}}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,7 +70,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         mock = MockLocationEngine.get(applicationContext)
         mock.clearStaleProviders()
         adapter = (getSystemService(NFC_SERVICE) as? android.nfc.NfcManager)?.defaultAdapter
-        val filter=IntentFilter().apply{addAction(LocationKeepAliveService.STOP);addAction(LocationKeepAliveService.TOGGLE);addAction(OverlayControlService.CHANGED)}
+        val filter=IntentFilter().apply{addAction(LocationKeepAliveService.STOP);addAction(LocationKeepAliveService.TOGGLE);addAction(OverlayControlService.CHANGED);addAction(OverlayControlService.START)}
         if(Build.VERSION.SDK_INT>=33) registerReceiver(runControls,filter,Context.RECEIVER_NOT_EXPORTED) else @Suppress("DEPRECATION") registerReceiver(runControls,filter)
     }
 

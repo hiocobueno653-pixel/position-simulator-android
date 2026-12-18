@@ -4,7 +4,7 @@
 
 Android 8.0+ 位置与普通 NFC 标签工具。浅色界面，高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
 
-**[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [5.1.2 修复和验证](docs/FIX_5.1.2.md)
+**[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [5.1.3 后台定位与悬浮窗优化](docs/RELEASE_5.1.3.md)
 
 ## 功能
 
@@ -12,7 +12,7 @@ Android 8.0+ 位置与普通 NFC 标签工具。浅色界面，高德真实地�
 - WGS-84、GCJ-02、BD-09 坐标输入。地图内部使用 GCJ-02，Android 系统输出使用 WGS-84。
 - 定点、闭合循环、单程路线；速度、圈数、暂停／继续／停止；可选沿途停留。
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
-- 可拖动悬浮窗和前台通知控制。授权悬浮窗后实际显示面板，点击开始会打开应用并启动已选位置／路线。
+- 可拖动悬浮窗和前台通知控制。授权悬浮窗后实际显示面板；应用在后台时，面板控制不会拉起主界面。
 - 选点自动查询地面海拔，路线中插值；可手动覆盖。查询失败会明确提示，保留手动值。
 - 路线库、GPX 文件导入／导出（含海拔）、本地运行记录。
 - 普通 NDEF 文字／网址标签读取、写入与读回验证；手机 Type 4 NDEF 标签模拟（HCE，类别 `other`，无需改默认付款应用）。

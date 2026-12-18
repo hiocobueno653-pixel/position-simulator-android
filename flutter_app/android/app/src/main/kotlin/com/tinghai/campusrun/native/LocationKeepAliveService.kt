@@ -5,16 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.app.PendingIntent
+import android.content.pm.ServiceInfo
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import com.tinghai.campusrun.MainActivity
 
-/** 前台服务：Flutter UI 负责算轨迹，这个服务只负责让进程在后台活着。 */
+/** 前台定位服务：持续向系统 TestProvider 投递位置，避免依赖可见 Activity 的 UI 线程。 */
 class LocationKeepAliveService : Service() {
     companion object {
         const val CHANNEL = "position_run_flutter"
@@ -24,7 +25,8 @@ class LocationKeepAliveService : Service() {
     }
 
     private var wake: PowerManager.WakeLock? = null
-    private val handler=Handler(Looper.getMainLooper())
+    private val worker=HandlerThread("location-keepalive").apply { start() }
+    private val handler=Handler(worker.looper)
     private val pulse=object:Runnable {override fun run(){val engine=MockLocationEngine.get(this@LocationKeepAliveService);engine.maintain();if(!engine.active&&engine.lastSampleAt>0){stopSelf();return};handler.postDelayed(this,250)}}
     private val renew=object:Runnable {override fun run(){wake?.let{if(it.isHeld) it.release();it.acquire(60*60*1000L)};handler.postDelayed(this,50*60*1000L)}}
 
@@ -37,7 +39,8 @@ class LocationKeepAliveService : Service() {
         val n=Notification.Builder(this,CHANNEL).setContentTitle("位置模拟 · 运行中").setContentText("点按返回应用，或使用下方运行控制").setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setContentIntent(open)
             .addAction(Notification.Action.Builder(null,"暂停／继续",action(TOGGLE,1)).build())
             .addAction(Notification.Action.Builder(null,"停止",action(STOP,2)).build()).build()
-        startForeground(NOTIF_ID, n)
+        if(Build.VERSION.SDK_INT>=29) startForeground(NOTIF_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        else startForeground(NOTIF_ID,n)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "position_simulator:run").apply { setReferenceCounted(false); acquire(60 * 60 * 1000L) }
         handler.postDelayed(renew,50*60*1000L)
@@ -49,10 +52,10 @@ class LocationKeepAliveService : Service() {
         if(intent?.action==STOP) {MockLocationEngine.get(this).stop();stopSelf()}
         return START_NOT_STICKY
     }
-    override fun onTaskRemoved(rootIntent:Intent?) {MockLocationEngine.get(this).stop();stopSelf();super.onTaskRemoved(rootIntent)}
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        worker.quitSafely()
         MockLocationEngine.get(this).stop()
         wake?.let { if (it.isHeld) it.release() }
         super.onDestroy()

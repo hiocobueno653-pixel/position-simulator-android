@@ -24,17 +24,17 @@ class MockLocationEngine(private val ctx: Context) {
         fun get(ctx:Context):MockLocationEngine=shared?:synchronized(this){shared?:MockLocationEngine(ctx.applicationContext).also{shared=it}}
     }
     private data class Sample(val lat:Double,val lng:Double,val altitude:Double,val accuracy:Double,val speed:Double,val bearing:Double,val vertical:Double)
-    private var sample:Sample?=null
-    var lastSampleAt:Long=0
+    @Volatile private var sample:Sample?=null
+    @Volatile var lastSampleAt:Long=0
         private set
     private val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
 
-    var active: Boolean = false
+    @Volatile var active: Boolean = false
         private set
     var lastError: String? = null
     var lastWarning: String? = null
-    var lastPushedAt: Long = 0
+    @Volatile var lastPushedAt: Long = 0
     var lastReadback: String = ""
     var lastDelivered: Int = 0
     var lastReadbackAltitude: Double? = null
@@ -57,13 +57,13 @@ class MockLocationEngine(private val ctx: Context) {
         appOps.checkOpNoThrow("android:mock_location", android.os.Process.myUid(), ctx.packageName) == AppOpsManager.MODE_ALLOWED
     } catch (_: Exception) { false }
 
-    fun clearStaleProviders() {
+    @Synchronized fun clearStaleProviders() {
         if (active || !isMockLocationApp()) return
         for (p in providerCandidates()) runCatching { lm.removeTestProvider(p) }
         installed.clear()
     }
 
-    fun start(): Boolean {
+    @Synchronized fun start(): Boolean {
         if (active) return true
         if (!isMockLocationApp()) {
             lastError = "请在开发者选项中将位置模拟设为模拟位置信息应用"
@@ -109,7 +109,7 @@ class MockLocationEngine(private val ctx: Context) {
         return true
     }
 
-    fun push(
+    @Synchronized fun push(
         lat: Double, lng: Double, altitude: Double, accuracy: Double,
         speed: Double, bearing: Double, accuracyVertical: Double
     ): Boolean {
@@ -118,13 +118,27 @@ class MockLocationEngine(private val ctx: Context) {
         lastSampleAt=SystemClock.elapsedRealtime()
         return publish(lat,lng,altitude,accuracy,speed,bearing,accuracyVertical)
     }
-    fun maintain() {
+    @Synchronized fun maintain() {
         if(!active || System.currentTimeMillis()-lastPushedAt<200) return
         val s=sample?:return
-        // Never claim motion at a fresh timestamp while replaying an old point:
-        // map clients may extrapolate that velocity off-route, then snap back.
-        val fresh=SystemClock.elapsedRealtime()-lastSampleAt<=750
-        publish(s.lat,s.lng,s.altitude,s.accuracy,if(fresh) s.speed else 0.0,s.bearing,s.vertical)
+        val age=(SystemClock.elapsedRealtime()-lastSampleAt).coerceAtLeast(0L)
+        if(age<=750) {
+            publish(s.lat,s.lng,s.altitude,s.accuracy,s.speed,s.bearing,s.vertical)
+            return
+        }
+
+        // Flutter's UI isolate may stop producing timer ticks while its Activity is
+        // backgrounded. Keep the foreground location service moving from the last
+        // known velocity until fresh route samples arrive again.
+        val seconds=age/1000.0
+        val distance=s.speed.coerceAtLeast(0.0)*seconds
+        val radians=Math.toRadians(s.bearing)
+        val north=distance*kotlin.math.cos(radians)
+        val east=distance*kotlin.math.sin(radians)
+        val lat=s.lat+north/111_111.0
+        val cosLat=kotlin.math.cos(Math.toRadians(s.lat)).coerceAtLeast(1e-6)
+        val lng=s.lng+east/(111_111.0*cosLat)
+        publish(lat.coerceIn(-90.0,90.0),(((lng+180.0)%360.0+360.0)%360.0)-180.0,s.altitude,s.accuracy,s.speed,s.bearing,s.vertical)
     }
     private fun publish(lat:Double,lng:Double,altitude:Double,accuracy:Double,speed:Double,bearing:Double,accuracyVertical:Double):Boolean {
         if (!active) return false
@@ -167,7 +181,7 @@ class MockLocationEngine(private val ctx: Context) {
         return true
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
         active = false
         sample=null
         for (p in installed.toList()) {
