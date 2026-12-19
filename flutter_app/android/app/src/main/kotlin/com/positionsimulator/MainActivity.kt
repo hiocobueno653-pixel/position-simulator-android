@@ -4,10 +4,18 @@ import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.nfc.NdefMessage
+import android.nfc.NfcAdapter
+import android.nfc.NfcManager
+import android.nfc.Tag
+import android.nfc.cardemulation.CardEmulation
+import android.nfc.tech.IsoDep
+import android.nfc.tech.Ndef
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -23,6 +31,10 @@ import com.positionsimulator.native.LocationKeepAliveService
 import com.positionsimulator.native.MockLocationEngine
 import com.positionsimulator.native.OverlayControlService
 import com.positionsimulator.native.RealLocationLookup
+import com.positionsimulator.native.StepBridge
+import com.positionsimulator.nfc.CampusHceService
+import com.positionsimulator.nfc.HceStore
+import com.positionsimulator.nfc.Type4Reader
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -35,7 +47,7 @@ import io.flutter.plugin.platform.PlatformViewFactory
  * Flutter 版唯一 Activity：Flutter 负责 UI + Dart 引擎；这里提供 Android 专属桥
  * （TestProvider 定位、后台保活服务、高德地图平台视图及悬浮控制）。
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private val channelName = "com.positionsimulator/native"
     private var channel: MethodChannel? = null
     private lateinit var mock: MockLocationEngine
@@ -45,6 +57,9 @@ class MainActivity : FlutterActivity() {
     private var documentContent: String? = null
     private val realLookup by lazy { RealLocationLookup(this) }
     private var pendingOverlayPermission = false
+    private var nfcAdapter: NfcAdapter? = null
+    private var nfcReaderOn = false
+    private var nfcReaderCompat = false
 
     private val runControls = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -64,6 +79,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         mock = MockLocationEngine.get(applicationContext)
         mock.clearStaleProviders()
+        nfcAdapter = (getSystemService(Context.NFC_SERVICE) as? NfcManager)?.defaultAdapter
         val filter = IntentFilter().apply {
             addAction(LocationKeepAliveService.STOP)
             addAction(LocationKeepAliveService.TOGGLE)
@@ -121,6 +137,10 @@ class MainActivity : FlutterActivity() {
             "overlayAllowed" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
             "overlayVisible" to OverlayControlService.enabled(this),
             "overlayServiceRunning" to OverlayControlService.serviceRunning,
+            "hasNfc" to (nfcAdapter != null),
+            "nfcEnabled" to (nfcAdapter?.isEnabled == true),
+            "hceSupported" to packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION),
+            "hceActive" to HceStore.enabled(this),
         )
     }
 
@@ -305,6 +325,85 @@ class MainActivity : FlutterActivity() {
                     stopService(Intent(this, LocationKeepAliveService::class.java))
                     result.success(true)
                 }
+                "nfcStartReader" -> {
+                    val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    nfcReaderCompat = a["compat"] == true
+                    val nfc = nfcAdapter
+                    if (nfc == null || !nfc.isEnabled) {
+                        result.success(false)
+                        return
+                    }
+                    nfcReaderOn = true
+                    configureNfcReader()
+                    result.success(true)
+                }
+                "nfcStopReader" -> {
+                    nfcAdapter?.disableReaderMode(this)
+                    nfcReaderOn = false
+                    result.success(true)
+                }
+                "nfcSetHce" -> {
+                    val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val raw = a["bytes"] as? List<*>
+                    if (raw == null) {
+                        HceStore.setEnabled(this, false)
+                        runCatching { nfcAdapter?.let { CardEmulation.getInstance(it).unsetPreferredService(this) } }
+                        result.success(mapOf("ok" to true))
+                    } else {
+                        val bytes = raw.map { (it as Number).toInt().toByte() }.toByteArray()
+                        require(bytes.isNotEmpty() && bytes.size <= 4096) { "NFC 卡片数据必须在 1～4096 字节之间" }
+                        NdefMessage(bytes)
+                        val nfc = nfcAdapter
+                        if (nfc == null) {
+                            result.success(mapOf("ok" to false, "error" to "此设备没有 NFC"))
+                            return
+                        }
+                        if (!nfc.isEnabled) {
+                            result.success(mapOf("ok" to false, "error" to "请先开启系统 NFC"))
+                            return
+                        }
+                        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) {
+                            result.success(mapOf("ok" to false, "error" to "此设备不支持 NFC 卡模拟（HCE）"))
+                            return
+                        }
+                        nfc.disableReaderMode(this)
+                        nfcReaderOn = false
+                        HceStore.setMessage(this, bytes)
+                        HceStore.setEnabled(this, true)
+                        setNfcPreferred()
+                        result.success(mapOf("ok" to true))
+                    }
+                }
+                "nfcRunActions" -> result.success(nfcRunActions(call.arguments))
+                "stepBridgeUpdate" -> {
+                    val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    StepBridge.update(
+                        this,
+                        steps = (a["steps"] as? Number)?.toLong() ?: 0L,
+                        cadence = (a["cadence"] as? Number)?.toDouble() ?: 0.0,
+                        distance = (a["distance"] as? Number)?.toDouble() ?: 0.0,
+                        running = a["running"] == true,
+                        walking = a["walking"] == true,
+                    )
+                    result.success(true)
+                }
+                "healthRequestPermission" -> {
+                    HealthStepWriter.requestPermission(this)
+                    result.success(true)
+                }
+                "healthState" -> Thread {
+                    val st = try { HealthStepWriter.sdkStatus(applicationContext) } catch (_: Throwable) { 1 }
+                    val granted = try { HealthStepWriter.hasPermission(applicationContext) } catch (_: Throwable) { false }
+                    runOnUiThread { result.success(mapOf("status" to st, "granted" to granted)) }
+                }.start()
+                "healthWriteSteps" -> {
+                    val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val steps = (a["steps"] as? Number)?.toLong() ?: 0L
+                    val startMs = (a["startMs"] as? Number)?.toLong() ?: 0L
+                    val endMs = (a["endMs"] as? Number)?.toLong() ?: 0L
+                    HealthStepWriter.writeSteps(this, steps, startMs, endMs)
+                    result.success(true)
+                }
                 "toast" -> {
                     Toast.makeText(this, call.arguments as? String ?: "", Toast.LENGTH_SHORT).show()
                     result.success(true)
@@ -319,6 +418,10 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Android document provider result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == HealthStepWriter.REQUEST_CODE) {
+            channel?.invokeMethod("onPermissionResult", mapOf("requestCode" to requestCode, "granted" to true))
+            return
+        }
         if (requestCode != 41201 && requestCode != 41202) return
         val result = documentResult ?: return
         val content = documentContent
@@ -376,11 +479,15 @@ class MainActivity : FlutterActivity() {
         pendingOverlayPermission = false
         maps.forEach { it.resume() }
         if (::mock.isInitialized && !mock.active) mock.clearStaleProviders()
+        if (nfcReaderOn) configureNfcReader()
+        if (HceStore.enabled(this) && !nfcReaderOn) setNfcPreferred()
         channel?.invokeMethod("onResume", null)
     }
 
     override fun onPause() {
         maps.forEach { it.pause() }
+        nfcAdapter?.disableReaderMode(this)
+        runCatching { nfcAdapter?.let { CardEmulation.getInstance(it).unsetPreferredService(this) } }
         OverlayControlService.setAppForeground(this, false)
         super.onPause()
     }
@@ -396,6 +503,108 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+    }
+
+    private fun setNfcPreferred() {
+        val nfc = nfcAdapter ?: return
+        if (!nfc.isEnabled || !packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) return
+        runCatching {
+            CardEmulation.getInstance(nfc).setPreferredService(this, ComponentName(this, CampusHceService::class.java))
+        }
+    }
+
+    private fun configureNfcReader() {
+        val nfc = nfcAdapter ?: return
+        if (!nfc.isEnabled || !nfcReaderOn) return
+        runCatching { CardEmulation.getInstance(nfc).unsetPreferredService(this) }
+        var flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+            NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V
+        if (nfcReaderCompat) flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+        nfc.enableReaderMode(
+            this,
+            this,
+            flags,
+            Bundle().apply { putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250) },
+        )
+    }
+
+    override fun onTagDiscovered(tag: Tag) {
+        try {
+            var bytes: ByteArray? = null
+            val ndef = Ndef.get(tag)
+            if (ndef != null && !nfcReaderCompat) {
+                try {
+                    ndef.connect()
+                    bytes = ndef.ndefMessage?.toByteArray()
+                } finally {
+                    runCatching { ndef.close() }
+                }
+            } else {
+                val iso = IsoDep.get(tag)
+                if (iso != null) {
+                    try {
+                        iso.connect()
+                        iso.timeout = 5000
+                        bytes = Type4Reader.read { iso.transceive(it) }
+                    } finally {
+                        runCatching { iso.close() }
+                    }
+                }
+            }
+            if (bytes == null) throw IllegalStateException("标签没有可读取的 NDEF 内容")
+            runCatching { nfcAdapter?.ignore(tag, 1500, null, null) }
+            runOnUiThread {
+                channel?.invokeMethod(
+                    "nfcTag",
+                    mapOf(
+                        "bytes" to bytes.map { it.toInt() and 0xFF },
+                        "uid" to (tag.id?.joinToString(":") { "%02X".format(it) } ?: ""),
+                        "tech" to tag.techList.joinToString { it.substringAfterLast('.') },
+                    ),
+                )
+            }
+        } catch (e: Exception) {
+            runOnUiThread { channel?.invokeMethod("nfcError", e.message ?: "NFC 读取失败") }
+        }
+    }
+
+    /** 运行已保存 NFC 卡片的自动动作：网址用 ACTION_VIEW（含 deeplink），应用记录直接拉起应用。 */
+    private fun nfcRunActions(arg: Any?): Map<String, Any?> {
+        val list = arg as? List<*> ?: emptyList<Any>()
+        var ok = 0
+        val notes = ArrayList<String>()
+        for (item in list) {
+            val m = item as? Map<*, *> ?: continue
+            val type = m["type"] as? String ?: continue
+            val value = (m["value"] as? String)?.trim() ?: continue
+            try {
+                when (type) {
+                    "uri" -> {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(value)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (intent.resolveActivity(packageManager) == null) {
+                            notes.add("没有可处理该网址的应用：$value")
+                            continue
+                        }
+                        startActivity(intent)
+                        ok++
+                        notes.add("已打开链接")
+                    }
+                    "package" -> {
+                        val intent = packageManager.getLaunchIntentForPackage(value)
+                        if (intent == null) {
+                            notes.add("未安装对应应用：$value")
+                            continue
+                        }
+                        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        ok++
+                        notes.add("已启动应用 $value")
+                    }
+                }
+            } catch (e: Exception) {
+                notes.add(e.message ?: "跳转失败")
+            }
+        }
+        return mapOf("ok" to ok, "notes" to notes)
     }
 
     private fun searchPlaces(args: Map<*, *>, result: MethodChannel.Result) {

@@ -75,7 +75,11 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     try {
       validateRoute(next);
     } catch (_) {
-      showPrismBanner(context, '路线最多 2000 个点，请使用有效经纬度', level: BannerLevel.warning);
+      showPrismBanner(
+        context,
+        '路线最多 2000 个点，请使用有效经纬度',
+        level: BannerLevel.warning,
+      );
       return;
     }
     if (_same(next, _pts)) return;
@@ -110,8 +114,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       final agreed = await showPrismConfirmDialog(
         context,
         title: '自动获取地面海拔',
-        message:
-            '将所选路线点的坐标发送至 Open-Meteo，查询 Copernicus DEM 地形高程（约 90 米分辨率）。不会发送姓名或路线名称，查询失败可重试或改用手动海拔。',
+        message: '将所选路线点的坐标发送至 Open-Meteo，查询 Copernicus DEM 地形高程（约 90 米分辨率）。不会发送姓名或路线名称，查询失败可重试或改用手动海拔。',
         cancelLabel: '暂用手动海拔',
         confirmLabel: '同意并获取',
       );
@@ -202,14 +205,12 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
             children: [
               generateGroup([
                 for (final item in items.take(8))
-                  Card(
+                  DecorationListItem(
                     onPressed: () => Navigator.of(context).pop(item),
-                    child: ListRow(
-                      title: Text('${item['name'] ?? ''}'),
-                      subtitle: '${item['address'] ?? ''}'.isEmpty
-                          ? null
-                          : Text('${item['address']}'),
-                    ),
+                    title: Text('${item['name'] ?? ''}'),
+                    subtitle: '${item['address'] ?? ''}'.isEmpty
+                        ? null
+                        : Text('${item['address']}'),
                   ),
               ]),
             ],
@@ -288,7 +289,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
             ),
           PrismRowCard(
             title: '删除此点',
-            subtitleColor: context.colorScheme.destructive,
+            titleColor: context.colorScheme.destructive,
             onPressed: () => Navigator.of(context).pop('delete'),
           ),
         ]),
@@ -377,9 +378,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     }
     final defaultName =
         widget.initialName ??
-        (_pts.length == 1
-            ? '定点位置'
-            : '路线 ${_length.toStringAsFixed(0)}m');
+        (_pts.length == 1 ? '定点位置' : '路线 ${_length.toStringAsFixed(0)}m');
     final name = await showPrismTextDialog(
       context,
       title: '保存路线',
@@ -413,16 +412,24 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                       : _pts.length == 1
                       ? '定点模式 · 1 个点'
                       : '${_pts.length} 个点 · 约 ${_length.toStringAsFixed(0)} 米',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTextStyle.subheadline
                       .of(context, emphasized: true)
                       .copyWith(color: cs.onSurface),
                 ),
               ),
-              Text(
-                _terrainBusy ? '获取海拔…' : _terrainStatus,
-                style: AppTextStyle.caption1
-                    .of(context)
-                    .copyWith(color: cs.onSurfaceVariant),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  _terrainBusy ? '获取海拔…' : _terrainStatus,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: AppTextStyle.caption1
+                      .of(context)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
               ),
             ],
           ),
@@ -477,6 +484,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       child: PrismScaffold(
         bar: buildPrismBar(
           title: widget.initialName == null ? '地图选点' : '编辑路线',
+          rootPage: false,
           leading: AppBarActionButton(
             data: IconButtonData(
               glyph: Glyphs.chevronBack,
@@ -485,74 +493,94 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
             ),
           ),
           actions: [
-            TonalButton(
-              label: _saving ? '保存中…' : '保存',
+            FilledButton(
               onPressed: _saving ? null : _save,
+              child: Text(_saving ? '保存中…' : '保存'),
             ),
           ],
         ),
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            AmapView(
-              settings: widget.state.maps,
-              controller: _map,
-              points: _pts,
-              editable: true,
-              closed: widget.state.engine.closedRoute,
-              center: _pts.isEmpty ? _center : null,
-              onTap: (p) => _change([..._pts, p]),
-              onCamera: (c) => _center = c,
-              onMove: (i, p) {
-                if (i < 0 || i >= _pts.length) return;
-                final next = List<Coord>.of(_pts);
-                next[i] = p;
-                _change(next);
-              },
-              onPoint: _pointActions,
-              onPoi: (name, p) {
-                _change([..._pts, p]);
-                showPrismBanner(context, '已添加「$name」');
-              },
-            ),
-            Positioned(
-              top: (FloatingBarScope.of(context) ?? 0) + 8,
-              left: 14,
-              right: 14,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SearchField(
-                      controller: _search,
-                      hintText: '搜索地点（如操场、公园）',
-                      onSubmitted: _searchPlace,
-                    ),
+        body: Builder(
+          builder: (innerContext) {
+            final barTop = innerContext.appBarInset;
+            final searchField = SearchField(
+              controller: _search,
+              fill: glass ? null : SurfaceLevel.floatingOf(cs).colorOf(cs),
+              hintText: '搜索地点（如操场、公园）',
+              onSubmitted: _searchPlace,
+            );
+            final searchPill = glass
+                ? LiquidGlass(
+                    style: LiquidGlassStyle.regular(cs),
+                    child: searchField,
+                  )
+                : searchField;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                AmapView(
+                  settings: widget.state.maps,
+                  controller: _map,
+                  points: _pts,
+                  editable: true,
+                  closed: widget.state.engine.closedRoute,
+                  rounded: false,
+                  controlsTopInset: barTop + 64,
+                  center: _pts.isEmpty ? _center : null,
+                  onTap: (p) => _change([..._pts, p]),
+                  onCamera: (c) => _center = c,
+                  onMove: (i, p) {
+                    if (i < 0 || i >= _pts.length) return;
+                    final next = List<Coord>.of(_pts);
+                    next[i] = p;
+                    _change(next);
+                  },
+                  onPoint: _pointActions,
+                  onPoi: (name, p) {
+                    _change([..._pts, p]);
+                    showPrismBanner(context, '已添加「$name」');
+                  },
+                ),
+                Positioned(
+                  top: barTop + 8,
+                  left: 14,
+                  right: 14,
+                  child: Row(
+                    children: [
+                      Expanded(child: searchPill),
+                      const SizedBox(width: 8),
+                      TonalButtonTheme(
+                        glass: glass,
+                        size: TonalButtonSize.bar,
+                        child: ElasticPress(
+                          enabled: !_searching,
+                          child: FilledButton(
+                            onPressed: _searching ? null : _searchPlace,
+                            child: Text(_searching ? '搜索中' : '搜索'),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  TonalButton(
-                    label: _searching ? '搜索中' : '搜索',
-                    onPressed: _searching ? null : _searchPlace,
-                  ),
-                ],
-              ),
-            ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: glass
-                  ? LiquidGlass(
-                      style: LiquidGlassStyle.regular(cs),
-                      borderRadius: AppRadius.xl,
-                      child: panelChild,
-                    )
-                  : Surface(
-                      color: SurfaceLevel.floatingOf(cs).colorOf(cs),
-                      shape: AppShape.xl,
-                      child: panelChild,
-                    ),
-            ),
-          ],
+                ),
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 12,
+                  child: glass
+                      ? LiquidGlass(
+                          style: LiquidGlassStyle.regular(cs),
+                          borderRadius: AppRadius.xl,
+                          child: panelChild,
+                        )
+                      : Surface(
+                          color: SurfaceLevel.floatingOf(cs).colorOf(cs),
+                          shape: AppShape.xl,
+                          child: panelChild,
+                        ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

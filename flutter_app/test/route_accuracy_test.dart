@@ -13,25 +13,22 @@ void main() {
       Geo.wgsToGcj(const Coord(31.2344, 121.4787)),
     ]);
 
-  test(
-    'system output stays strictly on the selected map path without pauses or detour',
-    () {
-      var now = 1000000;
-      final e = route(() => now);
-      e.start(now);
-      for (var i = 0; i < 500; i++) {
-        now += 250;
-        e.tick(now);
-        final location = e.makeLocation();
-        final mapOutput = Geo.wgsToGcj(Coord(location.lat, location.lng));
-        expect(
-          Geo.distance(mapOutput, e.currentCoordinate()),
-          lessThan(.05),
-          reason: 'a mock sample must match the visible route cursor',
-        );
-      }
-    },
-  );
+  test('system output stays strictly on the selected map path without pauses or detour', () {
+    var now = 1000000;
+    final e = route(() => now);
+    e.start(now);
+    for (var i = 0; i < 500; i++) {
+      now += 250;
+      e.tick(now);
+      final location = e.makeLocation();
+      final mapOutput = Geo.wgsToGcj(Coord(location.lat, location.lng));
+      expect(
+        Geo.distance(mapOutput, e.currentCoordinate()),
+        lessThan(.05),
+        reason: 'a mock sample must match the visible route cursor',
+      );
+    }
+  });
 
   test('a suspended route resumes without a multi-second catch-up jump', () {
     var now = 1000000;

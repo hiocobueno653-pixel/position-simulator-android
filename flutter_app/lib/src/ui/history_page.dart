@@ -16,12 +16,12 @@ class HistoryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final bottomInset = BottomInsetScope.of(context);
     final summary = state.runSummary;
     final km = (summary.totalDistance / 1000).toStringAsFixed(2);
     return PrismScaffold(
       bar: buildPrismBar(
         title: '记录',
+        groupActions: true,
         actions: [
           if (state.records.isNotEmpty)
             AppBarActionButton(
@@ -41,108 +41,87 @@ class HistoryPage extends StatelessWidget {
             ),
         ],
       ),
-      body: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              (FloatingBarScope.of(context) ?? 0) + 6,
-              16,
-              bottomInset + 20,
-            ),
-            sliver: SliverList.list(
+      body: PrismScrollBody(
+        children: [
+          Card(
+            inert: true,
+            radius: AppCorner.xl,
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Card(
-                  inert: true,
-                  radius: AppCorner.xl,
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '总里程 · 公里',
-                        style: AppTextStyle.caption1
-                            .of(context, emphasized: true)
-                            .copyWith(color: cs.onSurfaceVariant),
+                Text(
+                  '总里程 · 公里',
+                  style: AppTextStyle.caption1
+                      .of(context, emphasized: true)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  km,
+                  style: AppTextStyle.display
+                      .of(context, emphasized: true)
+                      .copyWith(
+                        color: cs.primary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        km,
-                        style: AppTextStyle.display
-                            .of(context, emphasized: true)
-                            .copyWith(
-                              color: cs.primary,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          PrismMetricTile(
-                            label: '次数',
-                            value: '${summary.totalSessions}',
-                            unit: '次',
-                          ),
-                          PrismMetricTile(
-                            label: '步数',
-                            value: '${summary.totalSteps}',
-                            unit: '步',
-                          ),
-                          PrismMetricTile(
-                            label: '时长',
-                            value: state.durationText(
-                              summary.totalDurationSeconds,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
                 ),
                 const SizedBox(height: 14),
-                if (state.records.isEmpty)
-                  Card(
-                    inert: true,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 30,
+                Row(
+                  children: [
+                    PrismMetricTile(
+                      label: '次数',
+                      value: '${summary.totalSessions}',
+                      unit: '次',
                     ),
-                    child: Column(
-                      children: [
-                        const PrismGlyphBadge(
-                          glyph: AppGlyphs.historyClock,
-                          tone: PrismGlyphTone.data,
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          '暂无运行记录',
-                          style: AppTextStyle.headline.of(context),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '每次模拟结束后会自动在本机记录里程、步数、圈数与耗时。',
-                          textAlign: TextAlign.center,
-                          style: AppTextStyle.footnote
-                              .of(context)
-                              .copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ],
+                    PrismMetricTile(
+                      label: '步数',
+                      value: '${summary.totalSteps}',
+                      unit: '步',
                     ),
-                  )
-                else
-                  generateSection(
-                    title: '历史明细（${state.records.length}）',
-                    footer: '记录仅保存在本机，支持导出标准 CSV 表格。',
-                    items: [
-                      for (final r in state.records) _recordCard(context, r),
-                    ],
-                  ),
+                    PrismMetricTile(
+                      label: '时长',
+                      value: state.durationText(summary.totalDurationSeconds),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
+          const SizedBox(height: 14),
+          if (state.records.isEmpty)
+            Card(
+              inert: true,
+              radius: AppCorner.xl,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 30),
+              child: SizedBox(
+                width: double.infinity,
+                child: Column(
+                  children: [
+                    const PrismGlyphBadge(
+                      glyph: AppGlyphs.historyClock,
+                      tone: PrismGlyphTone.data,
+                    ),
+                    const SizedBox(height: 10),
+                    Text('暂无运行记录', style: AppTextStyle.headline.of(context)),
+                    const SizedBox(height: 4),
+                    Text(
+                      '每次模拟结束后会自动在本机记录里程、步数、圈数与耗时。',
+                      textAlign: TextAlign.center,
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            generateSection(
+              title: '历史明细（${state.records.length}）',
+              footer: '记录仅保存在本机，支持导出标准 CSV 表格。',
+              items: [for (final r in state.records) _recordCard(context, r)],
+            ),
         ],
       ),
     );
@@ -159,8 +138,7 @@ class HistoryPage extends StatelessWidget {
       'cycle' => '骑行',
       _ => '跑步',
     };
-    return Card(
-      inert: true,
+    return PrismGroupedCard(
       padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

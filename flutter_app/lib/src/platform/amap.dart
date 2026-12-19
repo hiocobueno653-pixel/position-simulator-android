@@ -88,6 +88,8 @@ class AmapView extends StatefulWidget {
   final List<Coord> points;
   final Coord? position, center;
   final bool editable, closed;
+  final double controlsTopInset;
+  final bool rounded;
   final ValueChanged<Coord>? onTap, onLongPress, onCamera;
   final void Function(int, Coord)? onMove;
   final ValueChanged<int>? onPoint;
@@ -101,6 +103,8 @@ class AmapView extends StatefulWidget {
     this.center,
     this.editable = false,
     this.closed = true,
+    this.controlsTopInset = 10.0,
+    this.rounded = true,
     this.onTap,
     this.onLongPress,
     this.onCamera,
@@ -240,44 +244,47 @@ class _AmapViewState extends State<AmapView> {
         final settings = widget.settings;
         if (!settings.ready) {
           return Surface(
-            color: cs.surfaceContainerHigh,
-            shape: AppShape.xl,
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const PrismGlyphBadge(
-                      glyph: AppGlyphs.map,
-                      tone: PrismGlyphTone.connection,
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      settings.consent ? '请填写高德地图 Key' : '启用高德真实地图',
-                      style: AppTextStyle.headline
-                          .of(context)
-                          .copyWith(color: cs.onSurface),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      settings.consent
-                          ? '本应用不内置 Key，请填写你自己的高德 Android SDK Key'
-                          : '标准地图、卫星影像与地点搜索',
-                      textAlign: TextAlign.center,
-                      style: AppTextStyle.footnote
-                          .of(context)
-                          .copyWith(color: cs.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: 14),
-                    TonalButton(
-                      label: settings.consent ? '填写高德 Key' : '阅读说明并启用',
-                      glyph: AppGlyphs.map,
-                      onPressed: () => settings.consent
-                          ? showAmapSettings(context, settings)
-                          : requestMapConsent(context, settings),
-                    ),
-                  ],
+            color: SurfaceLevel.card.colorOf(cs),
+            shape: widget.rounded ? AppShape.xl : AppShape.none,
+            child: SurfaceScope(
+              level: SurfaceLevel.card,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const PrismGlyphBadge(
+                        glyph: AppGlyphs.map,
+                        tone: PrismGlyphTone.connection,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        settings.consent ? '请填写高德地图 Key' : '启用高德真实地图',
+                        style: AppTextStyle.headline
+                            .of(context)
+                            .copyWith(color: cs.onSurface),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        settings.consent
+                            ? '本应用不内置 Key，请填写你自己的高德 Android SDK Key'
+                            : '标准地图、卫星影像与地点搜索',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 14),
+                      TonalButton(
+                        label: settings.consent ? '填写高德 Key' : '阅读说明并启用',
+                        glyph: AppGlyphs.map,
+                        onPressed: () => settings.consent
+                            ? showAmapSettings(context, settings)
+                            : requestMapConsent(context, settings),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -285,11 +292,14 @@ class _AmapViewState extends State<AmapView> {
         }
 
         Widget mapToggle = SizedBox(
-          width: 112,
-          child: SegmentedControl<bool>(
-            segments: const [(false, '标准'), (true, '卫星')],
-            value: settings.satellite,
-            onChanged: settings.setSatellite,
+          width: 124,
+          child: SurfaceScope(
+            level: SurfaceLevel.page,
+            child: SegmentedControl<bool>(
+              segments: const [(false, '标准'), (true, '卫星')],
+              value: settings.satellite,
+              onChanged: settings.setSatellite,
+            ),
           ),
         );
 
@@ -329,54 +339,62 @@ class _AmapViewState extends State<AmapView> {
           ),
         );
 
+        final mapStack = Stack(
+          children: [
+            Positioned.fill(
+              child: AndroidView(
+                key: ValueKey(settings.revision),
+                viewType: 'position_simulator/amap',
+                creationParams: _data(),
+                creationParamsCodec: const StandardMessageCodec(),
+                onPlatformViewCreated: _created,
+                gestureRecognizers: {
+                  Factory<OneSequenceGestureRecognizer>(
+                    () => EagerGestureRecognizer(),
+                  ),
+                },
+              ),
+            ),
+            Positioned(
+              top: widget.controlsTopInset,
+              right: 12,
+              child: mapToggle,
+            ),
+            Positioned(
+              top: widget.controlsTopInset,
+              left: 12,
+              child: settingsBtn,
+            ),
+            if (_error != null)
+              Positioned(
+                bottom: 36,
+                left: 10,
+                right: 10,
+                child: Surface(
+                  color: cs.errorContainer,
+                  shape: AppShape.md,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      _error!,
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(color: cs.onErrorContainer),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
         return Semantics(
           container: true,
           label: '高德真实地图',
-          child: ClipRSuperellipse(
-            borderRadius: AppRadius.xl,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: AndroidView(
-                    key: ValueKey(settings.revision),
-                    viewType: 'position_simulator/amap',
-                    creationParams: _data(),
-                    creationParamsCodec: const StandardMessageCodec(),
-                    onPlatformViewCreated: _created,
-                    gestureRecognizers: {
-                      Factory<OneSequenceGestureRecognizer>(
-                        () => EagerGestureRecognizer(),
-                      ),
-                    },
-                  ),
-                ),
-                Positioned(top: 10, right: 10, child: mapToggle),
-                Positioned(top: 10, left: 10, child: settingsBtn),
-                if (_error != null)
-                  Positioned(
-                    bottom: 36,
-                    left: 10,
-                    right: 10,
-                    child: Surface(
-                      color: cs.errorContainer,
-                      shape: AppShape.md,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        child: Text(
-                          _error!,
-                          style: AppTextStyle.caption1
-                              .of(context)
-                              .copyWith(color: cs.onErrorContainer),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          child: widget.rounded
+              ? ClipRSuperellipse(borderRadius: AppRadius.xl, child: mapStack)
+              : mapStack,
         );
       },
     );
@@ -465,7 +483,7 @@ Future<void> showAmapSettings(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Surface(
-                color: cs.surfaceContainerHigh,
+                color: ctx.raisedSurfaceLevel.colorOf(cs),
                 shape: AppShape.md,
                 child: Padding(
                   padding: const EdgeInsets.all(10),
@@ -479,9 +497,7 @@ Future<void> showAmapSettings(
                         style: AppTextStyle.footnote
                             .of(ctx, emphasized: true)
                             .copyWith(
-                              color: settings.hasKey
-                                  ? cs.success
-                                  : cs.warning,
+                              color: settings.hasKey ? cs.success : cs.warning,
                             ),
                       ),
                       const SizedBox(height: 4),

@@ -108,53 +108,50 @@ void main() {
     expect(e.lastStopReason, '已跑满设定圈数');
   });
 
-  test(
-    'running pace varies smoothly, regenerates each lap, and keeps configured lap average',
-    () {
-      var now = 0;
-      const configuredSpeed = 2.49;
-      final e = CampusRunEngine(nowProvider: () => now, random: math.Random(42))
-        ..speed = configuredSpeed
-        ..loopCount = 2;
-      e.replaceRoute([
-        const Coord(31.2300, 121.4730),
-        const Coord(31.2300, 121.4740),
-        const Coord(31.2310, 121.4740),
-        const Coord(31.2310, 121.4730),
-      ]);
-      expect(e.start(0), isTrue);
-      final lap1Profile = List<double>.of(e.currentPaceProfile);
-      List<double>? lap2Profile;
+  test('running pace varies smoothly, regenerates each lap, and keeps configured lap average', () {
+    var now = 0;
+    const configuredSpeed = 2.49;
+    final e = CampusRunEngine(nowProvider: () => now, random: math.Random(42))
+      ..speed = configuredSpeed
+      ..loopCount = 2;
+    e.replaceRoute([
+      const Coord(31.2300, 121.4730),
+      const Coord(31.2300, 121.4740),
+      const Coord(31.2310, 121.4740),
+      const Coord(31.2310, 121.4730),
+    ]);
+    expect(e.start(0), isTrue);
+    final lap1Profile = List<double>.of(e.currentPaceProfile);
+    List<double>? lap2Profile;
 
-      var minSpeed = double.infinity;
-      var maxSpeed = 0.0;
-      var maxChangePerSample = 0.0;
-      var previousSpeed = e.sampleSpeed();
-      for (var i = 0; i < 8000 && e.running; i++) {
-        now += 250;
-        e.tick(now);
-        if (e.laps == 1 && lap2Profile == null) {
-          lap2Profile = List<double>.of(e.currentPaceProfile);
-        }
-        final speed = e.sampleSpeed();
-        minSpeed = math.min(minSpeed, speed);
-        maxSpeed = math.max(maxSpeed, speed);
-        maxChangePerSample = math.max(
-          maxChangePerSample,
-          (speed - previousSpeed).abs(),
-        );
-        previousSpeed = speed;
+    var minSpeed = double.infinity;
+    var maxSpeed = 0.0;
+    var maxChangePerSample = 0.0;
+    var previousSpeed = e.sampleSpeed();
+    for (var i = 0; i < 8000 && e.running; i++) {
+      now += 250;
+      e.tick(now);
+      if (e.laps == 1 && lap2Profile == null) {
+        lap2Profile = List<double>.of(e.currentPaceProfile);
       }
+      final speed = e.sampleSpeed();
+      minSpeed = math.min(minSpeed, speed);
+      maxSpeed = math.max(maxSpeed, speed);
+      maxChangePerSample = math.max(
+        maxChangePerSample,
+        (speed - previousSpeed).abs(),
+      );
+      previousSpeed = speed;
+    }
 
-      final averageSpeed = e.totalDistance / (e.elapsedMillis / 1000);
-      expect(e.lastStopReason, '已跑满设定圈数');
-      expect(lap2Profile, isNotNull);
-      expect(lap2Profile, isNot(equals(lap1Profile)));
-      expect(maxSpeed - minSpeed, greaterThan(configuredSpeed * 0.08));
-      expect(maxChangePerSample, lessThan(0.12));
-      expect(averageSpeed, closeTo(configuredSpeed, 0.05));
-    },
-  );
+    final averageSpeed = e.totalDistance / (e.elapsedMillis / 1000);
+    expect(e.lastStopReason, '已跑满设定圈数');
+    expect(lap2Profile, isNotNull);
+    expect(lap2Profile, isNot(equals(lap1Profile)));
+    expect(maxSpeed - minSpeed, greaterThan(configuredSpeed * 0.08));
+    expect(maxChangePerSample, lessThan(0.12));
+    expect(averageSpeed, closeTo(configuredSpeed, 0.05));
+  });
 
   test('syncFromBackground advances progress and stops when laps finish', () {
     var now = 0;
@@ -198,12 +195,10 @@ void main() {
       }
 
       var now = 0;
-      final e = CampusRunEngine(
-        nowProvider: () => now,
-        random: math.Random(7),
-      )
+      final e = CampusRunEngine(nowProvider: () => now, random: math.Random(7))
         ..speed = 2.8
-        ..cadence = 60.0 // below floor: must clamp to 100
+        ..cadence =
+            60.0 // below floor: must clamp to 100
         ..loopCount = 2;
       expect(e.cadence, 100.0);
       e.buildDefaultRouteAround(const Coord(31.230416, 121.473701), 60.0);

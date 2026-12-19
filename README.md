@@ -12,6 +12,8 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基�
 - WGS-84、GCJ-02、BD-09 坐标输入。地图内部使用 GCJ-02，Android 系统输出使用 WGS-84。
 - 定点、闭合循环、单程与往返路线；两段式启动（首次点按仅模拟起点，再次点按开始路线）；无打卡点停顿与横向偏移。
 - 跑步闭合路线自然变速与真实步频模拟：每圈随机安排平缓加减速段并校正单圈均速；步频最低严格达标 100 步/分，结合配速变化、多频自然节律与 1.2s 生物力学惯性平滑波动。
+- NFC 卡片：读取 NFC 标签的 NDEF 信息后可保存为卡片，下次无需再贴卡——点击卡片即可自动运行其中的网址（deeplink 应用跳转）或 Android Application Record 直接拉起应用；已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签）。
+- 步频模拟跨应用共享：运行中把累计步数按步频写入 Health Connect 的 StepsRecord（Android 14+ 内置），并开放 `content://com.positionsimulator.steps/current` 只读 ContentProvider 与 `com.positionsimulator.STEP_SNAPSHOT` 广播，其他应用可直接读取 steps / cadence / distance_m / running / updated_at。
 - 后台持续生效：独立前台定位服务（`FOREGROUND_SERVICE_TYPE_LOCATION` + `HandlerThread` + `PARTIAL_WAKE_LOCK`）在应用退到后台时沿 WGS-84 路线持续推进并投递位置。
 - 可拖动悬浮控制窗与前台通知控制：应用内显示 Liquid Glass 气泡、切到后台自动切换为系统贴边图标悬浮窗，点按直接在后台控制模拟，不会跳回应用。
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
@@ -19,7 +21,7 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基�
 - 路线库（收藏、搜索、备注、复制、翻转）、GPX 文件导入／导出（含海拔）、本地运行记录与 CSV 导出。
 - Prism UI 风格界面：基于 `prism_ui` 的 `PrismApp` / `PrismScaffold` / 超椭圆分组卡片 / 弹性按压 / 居中悬浮弹窗 / 横幅通知与 GLSL 液态玻璃 `NavigationDock`，支持浅色／深色／跟随系统、4 套色彩风格（鲜明／浸染／柔和／纯净）与多款主题主色。
 
-步频、计步和传感器预览仅供本应用统计，不修改其他应用的传感器数据。
+步频模拟通过 Health Connect、ContentProvider 与广播向其他应用公开（见 `docs/STEP_BRIDGE.md`）；应用内传感器波形预览不写入硬件 SensorManager（Android 不允许普通应用直接改写硬件传感器）。NFC 卡片说明见 `docs/NFC.md`。
 
 ## 开始使用
 

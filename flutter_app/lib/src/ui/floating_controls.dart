@@ -39,6 +39,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
     final cs = context.colorScheme;
     final glass = LiquidGlassScope.of(context);
     final bottomReserve = NavigationDock.insetOf(context) + 18;
+    final minTop = MediaQuery.paddingOf(context).top + 12;
     return LayoutBuilder(
       builder: (context, constraints) {
         final isOpen = _expanded && !_tucked;
@@ -52,10 +53,10 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
             ? (_nearLeft ? -_bubble / 2 : constraints.maxWidth - _bubble / 2)
             : initialLeft.clamp(0.0, maxLeft);
         final maxTop = (constraints.maxHeight - _bubble - bottomReserve).clamp(
-          16.0,
+          minTop,
           double.infinity,
         );
-        final top = _top.clamp(16.0, maxTop);
+        final top = _top.clamp(minTop, maxTop);
 
         final s = widget.state;
         final e = s.engine;
@@ -104,10 +105,23 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
           ],
         );
 
+        final innerRow = ClipRect(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            child: SizedBox(
+              width: (isOpen ? _expandedWidth : _bubble) - 12,
+              child: row,
+            ),
+          ),
+        );
         final panel = glass
             ? LiquidGlass(
                 style: LiquidGlassStyle.regular(cs),
-                child: Padding(padding: const EdgeInsets.all(6), child: row),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: innerRow,
+                ),
               )
             : DecoratedBox(
                 decoration: ShapeDecoration(
@@ -121,7 +135,10 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
                     ),
                   ],
                 ),
-                child: Padding(padding: const EdgeInsets.all(6), child: row),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: innerRow,
+                ),
               );
 
         return Stack(
@@ -142,9 +159,12 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
                       _left ?? (constraints.maxWidth - _bubble - 14);
                   _left = (currentLeft + details.delta.dx).clamp(
                     0.0,
-                    (constraints.maxWidth - _bubble).clamp(0.0, double.infinity),
+                    (constraints.maxWidth - _bubble).clamp(
+                      0.0,
+                      double.infinity,
+                    ),
                   );
-                  _top = (_top + details.delta.dy).clamp(16.0, maxTop);
+                  _top = (_top + details.delta.dy).clamp(minTop, maxTop);
                 }),
                 onPanEnd: (_) => _snapAndHide(constraints),
                 child: panel,
@@ -205,7 +225,9 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
           onTap: onTap,
           child: SizedBox(
             height: 44,
-            child: Center(child: GlyphIcon(glyph, size: 20, fill: 1, color: color)),
+            child: Center(
+              child: GlyphIcon(glyph, size: 20, fill: 1, color: color),
+            ),
           ),
         ),
       ),

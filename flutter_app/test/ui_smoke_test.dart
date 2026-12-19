@@ -106,6 +106,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(state.running, isFalse);
 
+      // Tuning lives on level-2 pages reached from Home, not stacked on it
+      expect(find.text('速度'), findsNothing);
+      expect(find.text('循环次数'), findsNothing);
+      await tester.ensureVisible(find.text('运动参数'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('运动参数'));
+      await tester.pumpAndSettle();
+      expect(find.text('速度'), findsOneWidget);
+      expect(find.text('循环次数'), findsOneWidget);
+      expect(find.text('路线模式'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('定位输出与海拔'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('定位输出与海拔'));
+      await tester.pumpAndSettle();
+      expect(find.text('报告精度'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('权限与定位环境'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('权限与定位环境'));
+      await tester.pumpAndSettle();
+      expect(find.text('精确定位权限'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+
       // Switch to Routes tab via NavigationDock
       await tester.tap(find.text('路线').last);
       await tester.pumpAndSettle();
@@ -118,10 +147,35 @@ void main() {
       expect(find.text('总里程 · 公里'), findsOneWidget);
       expect(find.text('已完成往返设定趟数 · 正常结束'), findsOneWidget);
 
-      // Switch to Settings tab: verify Prism theme controls & no NFC tool
+      // Switch to Settings tab: it is a hub of level-2 entries, not a dumping ground
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
       expect(find.text('NFC 工具'), findsNothing);
+      expect(find.text('外观与主题'), findsOneWidget);
+      expect(find.text('高德地图设置'), findsOneWidget);
+      expect(find.text('地形海拔数据'), findsOneWidget);
+      expect(find.text('外观模式'), findsNothing);
+
+      // NFC 卡片入口 → 二级 NFC 页面
+      expect(find.text('NFC 卡片'), findsOneWidget);
+      await tester.ensureVisible(find.text('NFC 卡片'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NFC 卡片'));
+      await tester.pumpAndSettle();
+      expect(find.text('读取 NFC 标签'), findsOneWidget);
+      expect(find.text('还没有保存的 NFC 卡片'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+
+      // Drill into the level-2 appearance page
+      await tester.scrollUntilVisible(
+        find.text('外观与主题'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('外观与主题'));
+      await tester.pumpAndSettle();
       expect(find.text('外观模式'), findsOneWidget);
       expect(find.text('色彩风格'), findsOneWidget);
       expect(find.text('主题主色'), findsOneWidget);

@@ -11,12 +11,24 @@ const double kSegmentedOverhang = 10.0;
 enum PrismGlyphTone { connection, data, settings, system }
 
 extension AppStatusColors on ColorScheme {
-  Color get okFill =>
-      brightness == Brightness.dark ? const Color(0xFF30D158) : const Color(0xFF34C759);
+  Color get okFill => brightness == Brightness.dark
+      ? const Color(0xFF30D158)
+      : const Color(0xFF34C759);
   Color get onOkFill => Colors.white;
-  Color get warnFill =>
-      brightness == Brightness.dark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
+  Color get warnFill => brightness == Brightness.dark
+      ? const Color(0xFFFF9F0A)
+      : const Color(0xFFFF9500);
+  Color get systemFill => brightness == Brightness.dark
+      ? const Color(0xFF5E5CE6)
+      : const Color(0xFF5856D6);
   Color get onDangerFill => Colors.white;
+}
+
+bool _isMonochromeColor(Color color) {
+  final r = (color.r * 255).round();
+  final g = (color.g * 255).round();
+  final b = (color.b * 255).round();
+  return (r - g).abs() <= 4 && (g - b).abs() <= 4 && (r - b).abs() <= 4;
 }
 
 /// 仿 iOS 设置页圆角底板图标徽章，自动适配 `prism_ui` 动态配色与明暗模式。
@@ -28,19 +40,23 @@ class PrismGlyphBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final (Color plate, Color ink) = switch (tone) {
-      PrismGlyphTone.connection => (cs.primary, cs.onPrimary),
-      PrismGlyphTone.data => (cs.okFill, cs.onOkFill),
-      PrismGlyphTone.settings => (cs.warnFill, Colors.white),
-      PrismGlyphTone.system => (cs.secondary, cs.onPrimary),
-    };
+    final mono = _isMonochromeColor(cs.primary);
+    final (Color plate, Color ink) = mono
+        ? switch (tone) {
+            PrismGlyphTone.connection => (cs.primary, cs.onPrimary),
+            _ => (cs.surfaceContainerHighest, cs.onSurface),
+          }
+        : switch (tone) {
+            PrismGlyphTone.connection => (cs.primary, cs.onPrimary),
+            PrismGlyphTone.data => (cs.okFill, cs.onOkFill),
+            PrismGlyphTone.settings => (cs.warnFill, Colors.white),
+            PrismGlyphTone.system => (cs.systemFill, Colors.white),
+          };
     return DecoratedBox(
       decoration: ShapeDecoration(color: plate, shape: AppShape.sm),
       child: SizedBox.square(
         dimension: 30,
-        child: Center(
-          child: GlyphIcon(glyph, size: 17, color: ink, fill: 1),
-        ),
+        child: Center(child: GlyphIcon(glyph, size: 17, color: ink, fill: 1)),
       ),
     );
   }
@@ -69,17 +85,38 @@ ColorStyle colorStyleOfIndex(int index) => switch (index) {
   _ => ColorStyle.vivid,
 };
 
+String themeModeLabel(int index) => switch (index) {
+  1 => '浅色',
+  2 => '深色',
+  _ => '跟随系统',
+};
+
+String colorStyleLabel(int index) => switch (index) {
+  1 => '浸染',
+  2 => '柔和',
+  3 => '纯净',
+  _ => '鲜明',
+};
+
+String seedColorLabel(int colorValue) => kPrismSeedColors
+    .firstWhere(
+      (p) => p.color == colorValue,
+      orElse: () => kPrismSeedColors.first,
+    )
+    .name;
+
 ThemeData buildPrismTheme({
   required Color seedColor,
   required Brightness brightness,
   required ColorStyle style,
-}) => ThemeData(
-  colorScheme: ColorScheme.fromSeed(
+}) {
+  final scheme = ColorScheme.fromSeed(
     seedColor: seedColor,
     brightness: brightness,
     style: style,
-  ),
-);
+  );
+  return ThemeData(colorScheme: scheme, elevatedColorScheme: scheme.elevated);
+}
 
 /// 全局顶部 iOS 风格通知横幅（替代 Material SnackBar）。
 void showPrismBanner(
@@ -105,10 +142,14 @@ Future<T?> pushPrismPage<T>(BuildContext context, Widget page) =>
     Navigator.of(context).push<T>(CardPageRoute<T>(builder: (_) => page));
 
 /// 通用顶部静态 `ScaffoldBar` 构造器。
+/// 自动使用 `prism_ui` 的 `TonalButtonTheme(glass: ...)`、`TonalButtonGroup`、`genActions`
+/// 与 `AppTextStyle.pageTitle`，确保顶栏按钮呈现原生液态玻璃胶囊并带有规范边距。
 ScaffoldBar buildPrismBar({
   required String title,
   Widget? leading,
   List<Widget> actions = const [],
+  bool groupActions = false,
+  bool rootPage = true,
   bool centerTitle = false,
   Color? backgroundColor,
 }) => ScaffoldBar(
@@ -116,13 +157,182 @@ ScaffoldBar buildPrismBar({
   listenable: const _StaticListenable(),
   loading: const _StaticBoolListenable(false),
   backgroundColor: backgroundColor,
-  builder: (_) => AppBar(
-    leading: leading,
-    title: Text(title),
-    actions: actions,
-    centerTitle: centerTitle,
-  ),
+  builder: (context) {
+    final glass = LiquidGlassScope.of(context);
+    final cs = context.colorScheme;
+    final barLeading = leading == null
+        ? null
+        : Center(
+            child: TonalButtonTheme(
+              glass: glass,
+              size: TonalButtonSize.bar,
+              child: ElasticPress(child: leading),
+            ),
+          );
+    final List<Widget> barActions;
+    if (actions.isEmpty) {
+      barActions = const [];
+    } else if (groupActions && actions.length > 1) {
+      barActions = genActions([
+        TonalButtonTheme(
+          glass: glass,
+          size: TonalButtonSize.bar,
+          child: TonalButtonGroup(size: TonalButtonSize.bar, children: actions),
+        ),
+      ], edge: AppBarActionEdge.container);
+    } else {
+      barActions = genActions([
+        for (final action in actions)
+          TonalButtonTheme(
+            glass: glass,
+            size: TonalButtonSize.bar,
+            child: ElasticPress(child: action),
+          ),
+      ], edge: AppBarActionEdge.container);
+    }
+    return AppBar(
+      leading: barLeading,
+      title: Text(title),
+      titleTextStyle: rootPage
+          ? AppTextStyle.pageTitle
+                .of(context, emphasized: true)
+                .copyWith(color: cs.onSurface)
+          : AppTextStyle.title3
+                .of(context, emphasized: true)
+                .copyWith(color: cs.onSurface),
+      titleSpacing: leading == null ? 16 : 0,
+      actions: barActions,
+      centerTitle: centerTitle,
+    );
+  },
 );
+
+/// 供 `PrismScaffold.body` 使用的标准滚动容器：
+/// 在 `PrismScaffold` 子树内读取 `contentTopPadding` / `sectionsTopPadding` 与 `BottomInsetScope`，
+/// 避免内容与悬浮顶栏或底部液态玻璃导航栏重叠，并在宽屏设备自动居中。
+class PrismScrollBody extends StatelessWidget {
+  final List<Widget> children;
+  final bool startsWithSection;
+  final bool includeDockInset;
+  final ScrollController? controller;
+
+  const PrismScrollBody({
+    super.key,
+    required this.children,
+    this.startsWithSection = false,
+    this.includeDockInset = true,
+    this.controller,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final topPad = startsWithSection
+        ? context.sectionsTopPadding
+        : context.contentTopPadding;
+    final bottomPad = includeDockInset
+        ? BottomInsetScope.of(context) + 20
+        : MediaQuery.paddingOf(context).bottom + 24;
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontal = width >= 720 ? (width - 680) / 2 : 16.0;
+    return CustomScrollView(
+      controller: controller,
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            horizontal,
+            topPad,
+            horizontal,
+            bottomPad,
+          ),
+          sliver: SliverList.list(children: children),
+        ),
+      ],
+    );
+  }
+}
+
+/// 兼容 `generateSection` / `generateGroup` 分组圆角与细分割线的自定义卡片容器。
+/// 当位于分组内部时自动采用首尾 `AppCorner.xl`、中间直角的超椭圆连接，并在非末项绘制像素对齐分割线。
+class PrismGroupedCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsets? padding;
+  final bool inert;
+  final bool isSelected;
+  final VoidCallback? onPressed;
+  final double separatorIndent;
+
+  const PrismGroupedCard({
+    super.key,
+    required this.child,
+    this.padding,
+    this.inert = true,
+    this.isSelected = false,
+    this.onPressed,
+    this.separatorIndent = 16.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final position = ItemPositionProvider.of(context)?.position;
+    final radius = position == null ? AppRadius.xl : listItemRadiusOf(position);
+    final showSeparator =
+        position != null &&
+        position != ItemPosition.end &&
+        position != ItemPosition.startAndEnd;
+    final card = Card(
+      inert: inert && onPressed == null,
+      isSelected: isSelected,
+      onPressed: onPressed,
+      shape: AppShape.of(radius),
+      padding: padding,
+      child: SizedBox(width: double.infinity, child: child),
+    );
+    if (!showSeparator) return card;
+    return CustomPaint(
+      foregroundPainter: _GroupSeparatorPainter(
+        color: Divider.colorOf(context),
+        startIndent: separatorIndent,
+        endIndent: 14.0,
+        devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+      ),
+      child: card,
+    );
+  }
+}
+
+class _GroupSeparatorPainter extends CustomPainter {
+  final Color color;
+  final double startIndent;
+  final double endIndent;
+  final double devicePixelRatio;
+
+  const _GroupSeparatorPainter({
+    required this.color,
+    required this.startIndent,
+    required this.endIndent,
+    required this.devicePixelRatio,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final thickness = devicePixelRatio > 0 ? 1.0 / devicePixelRatio : 0.5;
+    final left = startIndent.clamp(0.0, size.width);
+    final right = (size.width - endIndent).clamp(left, size.width);
+    if (right <= left) return;
+    canvas.drawRect(
+      Rect.fromLTRB(left, size.height - thickness, right, size.height),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GroupSeparatorPainter oldDelegate) =>
+      color != oldDelegate.color ||
+      startIndent != oldDelegate.startIndent ||
+      endIndent != oldDelegate.endIndent ||
+      devicePixelRatio != oldDelegate.devicePixelRatio;
+}
 
 /// 导航栏返回按钮。
 Widget prismBackButton(BuildContext context) => AppBarActionButton(
@@ -260,18 +470,23 @@ class PrismActionButton extends StatelessWidget {
     final fg = foregroundColor ?? cs.onPrimary;
     final style = ButtonStyle(
       minimumSize: const Size(0, 50),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
       backgroundColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.disabled)
-            ? cs.onSurface.opacity12
-            : bg,
+        (states) =>
+            states.contains(WidgetState.disabled) ? cs.onSurface.opacity12 : bg,
       ),
       foregroundColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.disabled)
-            ? cs.onSurface.opacity38
-            : fg,
+        (states) =>
+            states.contains(WidgetState.disabled) ? cs.onSurface.opacity38 : fg,
       ),
       shape: AppShape.full,
       textStyle: AppTextStyle.headline.of(context, emphasized: true),
+    );
+    final labelWidget = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      softWrap: false,
     );
     return ElasticPress(
       enabled: !loading && onPressed != null,
@@ -279,19 +494,26 @@ class PrismActionButton extends StatelessWidget {
           ? FilledButton(
               onPressed: null,
               style: style,
-              child: const Text('启动中…'),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ActivityIndicator(size: 16, color: cs.onSurface.opacity38),
+                  const SizedBox(width: 8),
+                  const Text(
+                    '启动中…',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             )
           : glyph == null
-          ? FilledButton(
-              onPressed: onPressed,
-              style: style,
-              child: Text(label),
-            )
+          ? FilledButton(onPressed: onPressed, style: style, child: labelWidget)
           : FilledButton.icon(
               onPressed: onPressed,
               style: style,
               icon: GlyphIcon(glyph!, size: 19, fill: 1),
-              label: Text(label),
+              label: labelWidget,
             ),
     );
   }
@@ -361,25 +583,35 @@ class PrismMetricTile extends StatelessWidget {
 }
 
 /// 单行带右侧文字值或箭头的 `prism_ui` 分组列表项。
+/// 可点击行使用原生 `DecorationListItem`（自带首尾超椭圆与按压隐藏分割线）；
+/// 静态/开关行使用 `PrismGroupedCard` + `ListRow` 保持启用态文字对比度与一致分组外观。
 class PrismRowCard extends StatelessWidget {
   final Widget? leading;
   final String title;
+  final Color? titleColor;
   final String? subtitle;
   final Color? subtitleColor;
   final String? valueText;
+  final Color? valueColor;
+  final double valueMaxWidth;
   final Widget? trailing;
   final bool showChevron;
+  final bool isSelected;
   final VoidCallback? onPressed;
 
   const PrismRowCard({
     super.key,
     this.leading,
     required this.title,
+    this.titleColor,
     this.subtitle,
     this.subtitleColor,
     this.valueText,
+    this.valueColor,
+    this.valueMaxWidth = 196,
     this.trailing,
     this.showChevron = false,
+    this.isSelected = false,
     this.onPressed,
   });
 
@@ -393,14 +625,14 @@ class PrismRowCard extends StatelessWidget {
         children: [
           if (valueText != null)
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
+              constraints: BoxConstraints(maxWidth: valueMaxWidth),
               child: Text(
                 valueText!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppTextStyle.subheadline
                     .of(context)
-                    .copyWith(color: cs.onSurfaceVariant),
+                    .copyWith(color: valueColor ?? cs.onSurfaceVariant),
               ),
             ),
           if (showChevron) ...[
@@ -414,20 +646,36 @@ class PrismRowCard extends StatelessWidget {
         ],
       );
     }
-    return Card(
-      inert: onPressed == null,
-      onPressed: onPressed,
+    final titleWidget = Text(
+      title,
+      style: titleColor == null ? null : TextStyle(color: titleColor),
+    );
+    final subtitleWidget = subtitle == null
+        ? null
+        : Text(
+            subtitle!,
+            style: subtitleColor == null
+                ? null
+                : TextStyle(color: subtitleColor),
+          );
+    if (onPressed != null) {
+      return DecorationListItem(
+        leading: leading,
+        title: titleWidget,
+        subtitle: subtitleWidget,
+        trailing: right,
+        isSelected: isSelected,
+        onPressed: onPressed,
+      );
+    }
+    return PrismGroupedCard(
+      inert: true,
+      isSelected: isSelected,
+      separatorIndent: leading != null ? 62.0 : 16.0,
       child: ListRow(
         leading: leading,
-        title: Text(title),
-        subtitle: subtitle == null
-            ? null
-            : Text(
-                subtitle!,
-                style: subtitleColor == null
-                    ? null
-                    : TextStyle(color: subtitleColor),
-              ),
+        title: titleWidget,
+        subtitle: subtitleWidget,
         trailing: right,
       ),
     );
@@ -485,10 +733,7 @@ Future<double?> showPrismNumberDialog(
                 decimal: true,
                 signed: true,
               ),
-              decoration: InputDecoration(
-                hintText: title,
-                errorText: error,
-              ),
+              decoration: InputDecoration(hintText: title, errorText: error),
             ),
           ],
         ),

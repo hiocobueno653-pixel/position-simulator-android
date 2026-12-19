@@ -9,6 +9,7 @@ import '../core/engine.dart';
 import '../core/geo.dart';
 import '../core/models.dart';
 import '../core/motion_sim.dart';
+import '../core/nfc_card.dart';
 import '../core/route_geometry.dart';
 import '../platform/amap.dart';
 import '../platform/elevation.dart';
@@ -34,7 +35,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.3.0';
+  String appVersion = '5.4.0';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -64,6 +65,21 @@ class AppState extends ChangeNotifier {
   int themeModeIndex = 0; // 0: system, 1: light, 2: dark
   int colorStyleIndex = 0; // 0: vivid, 1: tinted, 2: soft, 3: monochrome
   int seedColorValue = 0xFF007AFF;
+  int _lastRouteId = 0;
+
+  /// NFC 卡片：读到的 NDEF 内容保存下来，点击即可自动运行（网址／应用跳转）。
+  List<NfcCard> nfcCards = [];
+  String? nfcHceCardId; // 正在被用手机模拟（HCE）的卡片 id
+  NfcReadResult? nfcLastRead;
+  int nfcReadSeq = 0;
+  String nfcError = '';
+
+  /// 是否把模拟步数写入 Health Connect（其他应用可读）。
+  bool healthWrite = false;
+  int healthStatus = 1; // Health Connect SDK 状态：1 不可用 2 需更新 3 可用
+  bool healthGranted = false;
+  int _healthLastMs = 0;
+  int _healthLastSteps = 0;
 
   // ---- persistence keys ----
   static const _kRoutes = 'position_simulator.routes.v1';
@@ -73,11 +89,15 @@ class AppState extends ChangeNotifier {
   static const _kRoute = 'position_simulator.route.v1';
   static const _kMotionEnabled = 'position_simulator.motion.enabled';
   static const _kMotionProfile = 'position_simulator.motion.profile';
-  static const _kReduceTransparency = 'position_simulator.ui.reduceTransparency';
+  static const _kReduceTransparency =
+      'position_simulator.ui.reduceTransparency';
   static const _kHapticFeedback = 'position_simulator.ui.hapticFeedback';
   static const _kThemeMode = 'position_simulator.ui.themeMode';
   static const _kColorStyle = 'position_simulator.ui.colorStyle';
   static const _kSeedColor = 'position_simulator.ui.seedColor';
+  static const _kNfcCards = 'position_simulator.nfc.cards.v1';
+  static const _kNfcHceCard = 'position_simulator.nfc.hceCard.v1';
+  static const _kHealthWrite = 'position_simulator.health.writeSteps';
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -115,6 +135,10 @@ class AppState extends ChangeNotifier {
   bool get fineLocation => native['fineLocation'] == true;
   bool get overlayAllowed => native['overlayAllowed'] == true;
   bool get overlayVisible => native['overlayVisible'] == true;
+  bool get hasNfc => native['hasNfc'] == true;
+  bool get nfcOn => native['nfcEnabled'] == true;
+  bool get hceSupported => native['hceSupported'] == true;
+  bool get hceActive => native['hceActive'] == true;
   String get lastReadback => '${native['lastReadback'] ?? ''}';
   int get lastDelivered => (native['lastDelivered'] as num?)?.toInt() ?? 0;
 
@@ -151,6 +175,12 @@ class AppState extends ChangeNotifier {
         if (initialized) unawaited(_resumeNative());
       }
       if (method == 'overlayChanged') unawaited(refreshStatus());
+      if (method == 'nfcTag') _handleNfcTag(args);
+      if (method == 'nfcError') {
+        nfcError = '${args ?? 'NFC 读取失败'}';
+        nfcReadSeq++;
+        _notify();
+      }
     };
     await refreshStatus();
     if (_disposed) return;
@@ -340,6 +370,31 @@ class AppState extends ChangeNotifier {
       colorStyleIndex = (p.getInt(_kColorStyle) ?? 0).clamp(0, 3);
       seedColorValue = p.getInt(_kSeedColor) ?? 0xFF007AFF;
     } catch (_) {}
+
+    try {
+      final rawNfc = p.getString(_kNfcCards);
+      if (rawNfc != null && rawNfc.isNotEmpty) {
+        final decoded = jsonDecode(rawNfc);
+        if (decoded is List) {
+          final restored = <NfcCard>[];
+          for (final item in decoded) {
+            if (item is! Map) continue;
+            final c = NfcCard.fromJson(Map<String, dynamic>.from(item));
+            if (c != null && c.id.isNotEmpty) restored.add(c);
+          }
+          nfcCards = restored;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final hid = p.getString(_kNfcHceCard);
+      nfcHceCardId = nfcCards.any((c) => c.id == hid) ? hid : null;
+    } catch (_) {}
+
+    try {
+      healthWrite = p.getBool(_kHealthWrite) ?? false;
+    } catch (_) {}
   }
 
   Future<void> refreshStatus() async {
@@ -347,6 +402,17 @@ class AppState extends ChangeNotifier {
       final result = await NativeBridge.getStatus();
       if (_disposed) return;
       native = result;
+      _notify();
+    } catch (_) {}
+    unawaited(refreshHealthState());
+  }
+
+  Future<void> refreshHealthState() async {
+    try {
+      final r = await NativeBridge.call('healthState');
+      if (_disposed || r is! Map) return;
+      healthStatus = (r['status'] as num?)?.toInt() ?? 1;
+      healthGranted = r['granted'] == true;
       _notify();
     } catch (_) {}
   }
@@ -478,6 +544,13 @@ class AppState extends ChangeNotifier {
     }).toList();
   }
 
+  String _nextRouteId() {
+    var next = DateTime.now().microsecondsSinceEpoch;
+    if (next <= _lastRouteId) next = _lastRouteId + 1;
+    _lastRouteId = next;
+    return '$next';
+  }
+
   SavedRoute saveRoute(
     String name,
     List<Coord> points, {
@@ -501,7 +574,7 @@ class AppState extends ChangeNotifier {
         }
       }
     }
-    final useId = id ?? '${DateTime.now().microsecondsSinceEpoch}';
+    final useId = id ?? _nextRouteId();
     final r = SavedRoute(
       id: useId,
       name: name.trim().isEmpty ? '未命名路线' : name.trim(),
@@ -654,16 +727,14 @@ class AppState extends ChangeNotifier {
 
   // ===================== simulation =====================
 
-  Map<String, Object> _mockPushPayload(
-    SimLocation loc, {
-    bool prime = false,
-  }) => {
-    ...loc.toMap(),
-    'traveled': engine.traveled,
-    'reversing': engine.reversing,
-    'laps': engine.laps,
-    if (prime) 'prime': true,
-  };
+  Map<String, Object> _mockPushPayload(SimLocation loc, {bool prime = false}) =>
+      {
+        ...loc.toMap(),
+        'traveled': engine.traveled,
+        'reversing': engine.reversing,
+        'laps': engine.laps,
+        if (prime) 'prime': true,
+      };
 
   Map<String, Object> _nativeRoutePayload() {
     if (engine.fixedMode || engine.routeSize < 2) {
@@ -934,6 +1005,7 @@ class AppState extends ChangeNotifier {
         speed: engine.currentEffectiveSpeed(),
       );
       _tickCount++;
+      if (_tickCount % 4 == 0) _publishStepBridge();
       if (_tickCount % 20 == 0 && engine.running) saveSettings();
       if (!engine.running) await _finishRun();
       _notify();
@@ -1019,6 +1091,16 @@ class AppState extends ChangeNotifier {
       _saveRecords();
     }
     await refreshStatus();
+    _healthLastMs = 0;
+    _healthLastSteps = 0;
+    unawaited(
+      NativeBridge.tryCall('stepBridgeUpdate', {
+        'steps': engine.totalStepsIntValue(),
+        'cadence': 0.0,
+        'distance': engine.totalDistance,
+        'running': false,
+      }),
+    );
     await NativeBridge.tryCall('overlayState', {
       'paused': false,
       'waitingRoute': false,
@@ -1075,6 +1157,183 @@ class AppState extends ChangeNotifier {
   }
 
   // ===================== summaries =====================
+
+  // ===================== NFC 卡片 =====================
+
+  NfcCard? get nfcHceCard {
+    for (final c in nfcCards) {
+      if (c.id == nfcHceCardId) return c;
+    }
+    return null;
+  }
+
+  void _saveNfcCards() {
+    _prefs?.setString(
+      _kNfcCards,
+      jsonEncode([for (final c in nfcCards) c.toJson()]),
+    );
+    if (nfcHceCardId == null) {
+      _prefs?.remove(_kNfcHceCard);
+    } else {
+      _prefs?.setString(_kNfcHceCard, nfcHceCardId!);
+    }
+  }
+
+  void _handleNfcTag(dynamic args) {
+    try {
+      final a = Map<String, dynamic>.from(args as Map);
+      final bytes = (a['bytes'] as List)
+          .map((e) => (e as num).toInt())
+          .toList();
+      nfcLastRead = NfcReadResult(
+        bytes: bytes,
+        records: NdefCodec.decode(Uint8List.fromList(bytes)),
+        uid: '${a['uid'] ?? ''}',
+        tech: '${a['tech'] ?? ''}',
+      );
+      nfcError = '';
+    } catch (e) {
+      nfcLastRead = null;
+      nfcError = 'NFC 内容无法解码：$e';
+    }
+    nfcReadSeq++;
+    _notify();
+  }
+
+  Future<bool> nfcStartReader({bool compat = false}) async {
+    try {
+      final r = await NativeBridge.call('nfcStartReader', {'compat': compat});
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> nfcStopReader() async {
+    await NativeBridge.tryCall('nfcStopReader');
+  }
+
+  NfcCard addNfcCard({
+    required String name,
+    required List<int> bytes,
+    required List<NdefRecordView> records,
+    String uid = '',
+    String tech = '',
+  }) {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final card = NfcCard(
+      id: 'nfc_$now',
+      name: name.trim().isEmpty ? 'NFC 卡片' : name.trim(),
+      bytes: List<int>.unmodifiable(bytes),
+      records: List<NdefRecordView>.unmodifiable(records),
+      uid: uid,
+      tech: tech,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    nfcCards.insert(0, card);
+    _saveNfcCards();
+    _notify();
+    return card;
+  }
+
+  void renameNfcCard(String id, String name) {
+    for (final c in nfcCards) {
+      if (c.id == id) c.name = name.trim().isEmpty ? 'NFC 卡片' : name.trim();
+    }
+    _saveNfcCards();
+    _notify();
+  }
+
+  void deleteNfcCard(String id) {
+    nfcCards.removeWhere((c) => c.id == id);
+    if (nfcHceCardId == id) {
+      nfcHceCardId = null;
+      unawaited(NativeBridge.tryCall('nfcSetHce', null));
+    }
+    _saveNfcCards();
+    _notify();
+  }
+
+  /// 运行已保存 NFC 卡片的自动动作（网址 → ACTION_VIEW 含 deeplink；应用记录 → 拉起应用）。
+  Future<Map<String, dynamic>> runNfcCard(NfcCard card) async {
+    final actions = card.autoActions;
+    if (actions.isEmpty) return {'ok': 0, 'notes': <String>[]};
+    try {
+      final r = await NativeBridge.call('nfcRunActions', actions);
+      return r is Map
+          ? Map<String, dynamic>.from(r)
+          : {'ok': 0, 'notes': <String>[]};
+    } catch (e) {
+      return {
+        'ok': 0,
+        'notes': <String>['$e'],
+      };
+    }
+  }
+
+  Future<Map<String, dynamic>> setNfcHceCard(NfcCard? card) async {
+    try {
+      final r = await NativeBridge.call(
+        'nfcSetHce',
+        card == null ? null : {'bytes': card.bytes},
+      );
+      final m = r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+      if (m['ok'] == true) {
+        nfcHceCardId = card?.id;
+        _saveNfcCards();
+        _notify();
+      }
+      return m;
+    } catch (e) {
+      return {'ok': false, 'error': '$e'};
+    }
+  }
+
+  void setHealthWrite(bool value) {
+    healthWrite = value;
+    _prefs?.setBool(_kHealthWrite, value);
+    _healthLastMs = 0;
+    _healthLastSteps = 0;
+    _notify();
+  }
+
+  Future<void> requestHealthPermission() async {
+    await NativeBridge.tryCall('healthRequestPermission');
+    await refreshStatus();
+    await refreshHealthState();
+  }
+
+  void _publishStepBridge() {
+    final steps = engine.totalStepsIntValue();
+    final cadence = engine.effectiveCadence();
+    unawaited(
+      NativeBridge.tryCall('stepBridgeUpdate', {
+        'steps': steps,
+        'cadence': cadence,
+        'distance': engine.totalDistance,
+        'running': engine.running,
+      }),
+    );
+    if (!healthWrite || !healthGranted) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (_healthLastMs == 0) {
+      _healthLastMs = now;
+      _healthLastSteps = steps;
+      return;
+    }
+    final delta = steps - _healthLastSteps;
+    if (delta > 0 && now > _healthLastMs) {
+      unawaited(
+        NativeBridge.tryCall('healthWriteSteps', {
+          'steps': delta,
+          'startMs': _healthLastMs,
+          'endMs': now,
+        }),
+      );
+      _healthLastMs = now;
+      _healthLastSteps = steps;
+    }
+  }
 
   String get statusLabel {
     if (message != null && message!.isNotEmpty && !engine.running) {

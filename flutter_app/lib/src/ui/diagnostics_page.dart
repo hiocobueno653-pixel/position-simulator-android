@@ -16,6 +16,7 @@ class DiagnosticsPage extends StatelessWidget {
     return PrismScaffold(
       bar: buildPrismBar(
         title: '模拟定位诊断',
+        rootPage: false,
         leading: prismBackButton(context),
         actions: [
           AppBarActionButton(
@@ -42,7 +43,10 @@ class DiagnosticsPage extends StatelessWidget {
               '已安装 providers',
               (n['activeProviders'] as List?)?.join(', ') ?? '',
             ],
-            ['最后投递', '${n['lastDelivered'] ?? 0} 通道 · ${n['lastPushedAt'] ?? 0}'],
+            [
+              '最后投递',
+              '${n['lastDelivered'] ?? 0} 通道 · ${n['lastPushedAt'] ?? 0}',
+            ],
             ['系统回读', '${n['lastReadback'] ?? ''}'],
             ['系统回读海拔', '${n['lastReadbackAltitude'] ?? '—'} 米'],
             [
@@ -56,73 +60,62 @@ class DiagnosticsPage extends StatelessWidget {
             ['lastWarning', '${n['lastWarning'] ?? ''}'],
             ['悬浮窗权限', n['overlayAllowed'] == true ? '已允许' : '未允许'],
           ];
-          return CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  (FloatingBarScope.of(context) ?? 0) + 6,
-                  16,
-                  MediaQuery.paddingOf(context).bottom + 24,
-                ),
-                sliver: SliverList.list(
-                  children: [
-                    generateSection(
-                      title: '当前状态',
-                      footer:
-                          '正常情况下「已安装 providers」至少包含 gps / network / fused，「最后投递」等于通道数且「系统回读」等于当前坐标。若回读为空，说明厂商系统忽略了 TestProvider。',
-                      items: [
-                        for (final r in rows)
-                          PrismRowCard(
-                            title: r[0],
-                            valueText: r[1].isEmpty ? '—' : r[1],
-                          ),
-                      ],
+          return PrismScrollBody(
+            startsWithSection: true,
+            includeDockInset: false,
+            children: [
+              generateSection(
+                title: '当前状态',
+                footer: '正常情况下「已安装 providers」至少包含 gps / network / fused，「最后投递」等于通道数且「系统回读」等于当前坐标。若回读为空，说明厂商系统忽略了 TestProvider。',
+                items: [
+                  for (final r in rows)
+                    PrismRowCard(
+                      title: r[0],
+                      subtitle: r[1].length > 18 ? r[1] : null,
+                      valueText: r[1].length > 18
+                          ? null
+                          : (r[1].isEmpty ? '—' : r[1]),
                     ),
-                    const SizedBox(height: 16),
-                    PrismActionButton(
-                      label: '刷新状态',
-                      glyph: AppGlyphs.refresh,
-                      onPressed: state.refreshStatus,
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        TonalButton(
-                          glyph: AppGlyphs.copy,
-                          label: '复制诊断',
-                          onPressed: () {
-                            Clipboard.setData(
-                              ClipboardData(
-                                text: rows.map((r) => '${r[0]}: ${r[1]}').join('\n'),
-                              ),
-                            );
-                            showPrismBanner(
-                              context,
-                              '诊断信息已复制',
-                              level: BannerLevel.success,
-                            );
-                          },
+                ],
+              ),
+              const SizedBox(height: 16),
+              PrismActionButton(
+                label: '刷新状态',
+                glyph: AppGlyphs.refresh,
+                onPressed: state.refreshStatus,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TonalButton(
+                    glyph: AppGlyphs.copy,
+                    label: '复制诊断',
+                    onPressed: () {
+                      Clipboard.setData(
+                        ClipboardData(
+                          text: rows.map((r) => '${r[0]}: ${r[1]}').join('\n'),
                         ),
-                        TonalButton(
-                          glyph: AppGlyphs.phone,
-                          label: '开发者选项',
-                          onPressed: () =>
-                              state.callNative('openDeveloperSettings'),
-                        ),
-                        TonalButton(
-                          glyph: AppGlyphs.homePin,
-                          label: '系统定位设置',
-                          onPressed: () =>
-                              state.callNative('openLocationSettings'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                      );
+                      showPrismBanner(
+                        context,
+                        '诊断信息已复制',
+                        level: BannerLevel.success,
+                      );
+                    },
+                  ),
+                  TonalButton(
+                    glyph: AppGlyphs.phone,
+                    label: '开发者选项',
+                    onPressed: () => state.callNative('openDeveloperSettings'),
+                  ),
+                  TonalButton(
+                    glyph: AppGlyphs.homePin,
+                    label: '系统定位设置',
+                    onPressed: () => state.callNative('openLocationSettings'),
+                  ),
+                ],
               ),
             ],
           );

@@ -20,10 +20,9 @@
 | 后台服务 | location 类型前台服务、运行通知、单调时钟、运行期间续期唤醒锁 |
 | 悬浮窗 | 可选，拖动／暂停继续／停止／收起 |
 | 权限 | 精确定位必需、通知建议、悬浮窗可选、模拟位置由系统开发者选项选择 |
-| 传感器 | 仅本应用的模拟数据预览，不跨应用替换 |
-| NFC 读取 | 标准 NDEF 文字／网址与 ISO-DEP 手机标签兼容读取；显示 UID、技术与内容，不自动打开网址 |
-| NFC 写入 | 明确确认、可写／容量检查、NDEF 写入读回核验；可格式化标签提示重新贴靠验证 |
-| NFC 手机模拟 | 显式开启只读 Type 4 NDEF 文字／网址；有状态 APDU、分段读取、会话快照；无硬件禁用 |
+| 步频跨应用共享 | Health Connect StepsRecord（授权后写入）；content://com.positionsimulator.steps/current 只读查询；STEP_SNAPSHOT 广播 |
+| NFC 卡片 | 读取 NDEF（文字／网址／应用记录／MIME）→ 保存 → 点击自动运行（网址 ACTION_VIEW / 应用记录直接拉起）；ISO-DEP 手机标签兼容读取 |
+| NFC 手机模拟（HCE） | 已保存卡片可设为只读 Type 4 NDEF 标签（AID D2760000850101）；有状态 APDU、分段读取、会话快照；无硬件禁用 |
 | 卡密／授权服务器／公告 | 已删除，不构成运行前置条件 |
 | 视觉与适配 | 浅色 Apple Liquid Glass 风格、玻璃导航、自绘图标、大字体、宽屏侧栏、减少透明效果 |
 | Android | minSdk 26，target／compileSdk 36；Insets API 按版本分支 |

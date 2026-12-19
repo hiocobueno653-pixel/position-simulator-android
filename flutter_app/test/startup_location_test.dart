@@ -119,94 +119,88 @@ void main() {
       s.dispose();
     },
   );
-  test(
-    'overlay startSimulation triggers two-stage start in place without relaunching app',
-    () async {
-      final s = AppState(autoLocate: false);
-      await s.init();
-      await settle();
-      s.selectRoute(
-        s.saveRoute('two-stage', [
-          Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
-          Geo.wgsToGcj(const Coord(31.2300, 121.4740)),
-          Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
-        ]),
-      );
-      calls.clear();
-      // 首次点按悬浮窗：仅在起点开启定点模拟
-      NativeBridge.onEvent?.call('startSimulation', null);
-      await settle();
-      expect(s.running, isTrue);
-      expect(s.engine.fixedMode, isTrue);
-      expect(s.waitingRouteStart, isTrue);
-      expect(calls, isNot(contains('takeOverlayStart')));
-
-      // 再次点按悬浮窗：开始沿路线移动并同步路线到后台原生引擎
-      NativeBridge.onEvent?.call('startSimulation', null);
-      await settle();
-      expect(s.running, isTrue);
-      expect(s.engine.fixedMode, isFalse);
-      expect(s.waitingRouteStart, isFalse);
-      expect(calls, contains('mockSetRoute'));
-
-      // 切回前台时吸收后台服务推进的里程
-      bgProgress = {
-        'advanced': 85.0,
-        'traveled': 85.0,
-        'reversing': false,
-        'laps': 0,
-      };
-      NativeBridge.onEvent?.call('onResume', null);
-      await settle();
-      expect(s.engine.traveled, greaterThanOrEqualTo(85.0));
-
-      await s.stopSimulation();
-      s.dispose();
-    },
-  );
-  test(
-    'startPointSimulation immediately primes exact start point and cancels late real fix',
-    () async {
-      realFix = Completer<dynamic>();
-      final s = AppState();
-      await s.init();
-      await settle();
-      final startWgs = const Coord(31.2300, 121.4730);
-      final startMap = Geo.wgsToGcj(startWgs);
-      s.engine.replaceRoute([
-        startMap,
+  test('overlay startSimulation triggers two-stage start in place without relaunching app', () async {
+    final s = AppState(autoLocate: false);
+    await s.init();
+    await settle();
+    s.selectRoute(
+      s.saveRoute('two-stage', [
+        Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+        Geo.wgsToGcj(const Coord(31.2300, 121.4740)),
         Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
-      ]);
-      // 模拟刚启动时仍处于真实定位展示态，且真实定位请求尚未返回
-      s.previewSelectedRoute = false;
-      calls.clear();
-      pushArgs.clear();
+      ]),
+    );
+    calls.clear();
+    // 首次点按悬浮窗：仅在起点开启定点模拟
+    NativeBridge.onEvent?.call('startSimulation', null);
+    await settle();
+    expect(s.running, isTrue);
+    expect(s.engine.fixedMode, isTrue);
+    expect(s.waitingRouteStart, isTrue);
+    expect(calls, isNot(contains('takeOverlayStart')));
 
-      final ok = await s.startPointSimulation();
-      // 模拟真实定位回调在点击模拟起点后迟到返回
-      realFix!.complete({'lat': 39.9042, 'lng': 116.4074, 'accuracy': 3});
-      await settle();
+    // 再次点按悬浮窗：开始沿路线移动并同步路线到后台原生引擎
+    NativeBridge.onEvent?.call('startSimulation', null);
+    await settle();
+    expect(s.running, isTrue);
+    expect(s.engine.fixedMode, isFalse);
+    expect(s.waitingRouteStart, isFalse);
+    expect(calls, contains('mockSetRoute'));
 
-      expect(ok, isTrue);
-      expect(s.running, isTrue);
-      expect(s.showingTarget, isTrue);
-      expect(s.waitingRouteStart, isTrue);
-      expect(s.realLocation, isNull);
-      expect(calls, contains('cancelRealLocation'));
-      expect(pushArgs, isNotEmpty);
-      expect(pushArgs.first['prime'], isTrue);
-      expect(
-        Geo.distance(
-          startWgs,
-          Coord(
-            (pushArgs.first['lat'] as num).toDouble(),
-            (pushArgs.first['lng'] as num).toDouble(),
-          ),
+    // 切回前台时吸收后台服务推进的里程
+    bgProgress = {
+      'advanced': 85.0,
+      'traveled': 85.0,
+      'reversing': false,
+      'laps': 0,
+    };
+    NativeBridge.onEvent?.call('onResume', null);
+    await settle();
+    expect(s.engine.traveled, greaterThanOrEqualTo(85.0));
+
+    await s.stopSimulation();
+    s.dispose();
+  });
+  test('startPointSimulation immediately primes exact start point and cancels late real fix', () async {
+    realFix = Completer<dynamic>();
+    final s = AppState();
+    await s.init();
+    await settle();
+    final startWgs = const Coord(31.2300, 121.4730);
+    final startMap = Geo.wgsToGcj(startWgs);
+    s.engine.replaceRoute([
+      startMap,
+      Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+    ]);
+    // 模拟刚启动时仍处于真实定位展示态，且真实定位请求尚未返回
+    s.previewSelectedRoute = false;
+    calls.clear();
+    pushArgs.clear();
+
+    final ok = await s.startPointSimulation();
+    // 模拟真实定位回调在点击模拟起点后迟到返回
+    realFix!.complete({'lat': 39.9042, 'lng': 116.4074, 'accuracy': 3});
+    await settle();
+
+    expect(ok, isTrue);
+    expect(s.running, isTrue);
+    expect(s.showingTarget, isTrue);
+    expect(s.waitingRouteStart, isTrue);
+    expect(s.realLocation, isNull);
+    expect(calls, contains('cancelRealLocation'));
+    expect(pushArgs, isNotEmpty);
+    expect(pushArgs.first['prime'], isTrue);
+    expect(
+      Geo.distance(
+        startWgs,
+        Coord(
+          (pushArgs.first['lat'] as num).toDouble(),
+          (pushArgs.first['lng'] as num).toDouble(),
         ),
-        lessThan(0.5),
-      );
-      await s.stopSimulation();
-      s.dispose();
-    },
-  );
+      ),
+      lessThan(0.5),
+    );
+    await s.stopSimulation();
+    s.dispose();
+  });
 }

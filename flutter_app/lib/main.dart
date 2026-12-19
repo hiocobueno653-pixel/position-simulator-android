@@ -41,6 +41,7 @@ class PositionSimulatorApp extends StatelessWidget {
           liquidGlass: state.reduceTransparency
               ? null
               : LiquidGlassQuality.standard,
+          bannerTopInset: bannerBarClearance,
           localizationsDelegates: const [AppUiLocalizations.delegate],
           supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
           builder: (context, child) {

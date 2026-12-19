@@ -59,17 +59,29 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         return Surface(
           color: SurfaceLevel.page.colorOf(cs),
           child: BottomInsetScope(
-            inset: dockInset + 12,
+            inset: dockInset,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 IndexedStack(
                   index: _index,
                   children: [
-                    HomePage(state: s),
-                    RoutesPage(state: s),
-                    HistoryPage(state: s),
-                    SettingsPage(state: s),
+                    PageActivityScope(
+                      isActive: _index == 0,
+                      child: HomePage(state: s),
+                    ),
+                    PageActivityScope(
+                      isActive: _index == 1,
+                      child: RoutesPage(state: s),
+                    ),
+                    PageActivityScope(
+                      isActive: _index == 2,
+                      child: HistoryPage(state: s),
+                    ),
+                    PageActivityScope(
+                      isActive: _index == 3,
+                      child: SettingsPage(state: s),
+                    ),
                   ],
                 ),
                 if (s.overlayVisible) InAppFloatingControls(state: s),

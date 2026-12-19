@@ -26,41 +26,44 @@ void main() {
             Geo.wgsToGcj(const Coord(31.2304, 121.4747)), // ~95m east
           ]);
 
-    test('ping-pong traverses forward, reverses course, and finishes target trips', () {
-      var now = 10000;
-      final e = makeLinearEngine(() => now);
-      final leg = e.routeLength;
-      expect(leg, greaterThan(80));
-      expect(e.routeMode, RouteMode.pingPong);
-      expect(e.start(now), isTrue);
+    test(
+      'ping-pong traverses forward, reverses course, and finishes target trips',
+      () {
+        var now = 10000;
+        final e = makeLinearEngine(() => now);
+        final leg = e.routeLength;
+        expect(leg, greaterThan(80));
+        expect(e.routeMode, RouteMode.pingPong);
+        expect(e.start(now), isTrue);
 
-      now += 1000;
-      e.tick(now);
-      final forwardCourse = e.systemCourse();
-      expect(e.reversing, isFalse);
-      expect(forwardCourse, closeTo(90.0, 2.0));
-      expect(e.progress, greaterThan(0.0));
-      expect(e.progress, lessThan(0.5));
-      expect(e.remainingDistance, closeTo(2 * leg - e.totalDistance, 0.5));
-      expect(e.estimatedRemainingSeconds, greaterThan(0));
-
-      var sawReversing = false;
-      double? reverseCourse;
-      for (var i = 0; i < 100 && e.running; i++) {
         now += 1000;
         e.tick(now);
-        if (e.reversing && e.traveled > 5 && e.traveled < leg - 5) {
-          sawReversing = true;
-          reverseCourse ??= e.systemCourse();
+        final forwardCourse = e.systemCourse();
+        expect(e.reversing, isFalse);
+        expect(forwardCourse, closeTo(90.0, 2.0));
+        expect(e.progress, greaterThan(0.0));
+        expect(e.progress, lessThan(0.5));
+        expect(e.remainingDistance, closeTo(2 * leg - e.totalDistance, 0.5));
+        expect(e.estimatedRemainingSeconds, greaterThan(0));
+
+        var sawReversing = false;
+        double? reverseCourse;
+        for (var i = 0; i < 100 && e.running; i++) {
+          now += 1000;
+          e.tick(now);
+          if (e.reversing && e.traveled > 5 && e.traveled < leg - 5) {
+            sawReversing = true;
+            reverseCourse ??= e.systemCourse();
+          }
         }
-      }
-      expect(sawReversing, isTrue);
-      expect(reverseCourse, closeTo(270.0, 2.0));
-      expect(e.running, isFalse);
-      expect(e.laps, 1);
-      expect(e.lastStopReason, '已完成往返设定趟数');
-      expect(e.totalDistance, closeTo(2 * leg, 0.5));
-    });
+        expect(sawReversing, isTrue);
+        expect(reverseCourse, closeTo(270.0, 2.0));
+        expect(e.running, isFalse);
+        expect(e.laps, 1);
+        expect(e.lastStopReason, '已完成往返设定趟数');
+        expect(e.totalDistance, closeTo(2 * leg, 0.5));
+      },
+    );
 
     test('user pause freezes elapsedMillis and resumes cleanly', () {
       var now = 100000;
@@ -114,7 +117,9 @@ void main() {
       final e = CampusRunEngine(nowProvider: () => now)
         ..fixedMode = true
         ..speed = 4.0
-        ..replaceRoute([Geo.wgsToGcj(const Coord(31.2304, 121.4737, altitude: 15.0))]);
+        ..replaceRoute([
+          Geo.wgsToGcj(const Coord(31.2304, 121.4737, altitude: 15.0)),
+        ]);
       expect(e.start(now), isTrue);
       final origin = e.currentCoordinate();
 
@@ -131,38 +136,44 @@ void main() {
       expect(e.makeLocation().speed, 0.0);
     });
 
-    test('addPoint validates altitude and max point cap; ring validates radius', () {
-      final e = CampusRunEngine();
-      expect(
-        () => e.addPoint(const Coord(31, 121, altitude: double.nan)),
-        throwsArgumentError,
-      );
-      expect(
-        () => e.buildDefaultRouteAround(const Coord(31, 121), double.nan),
-        throwsArgumentError,
-      );
-      expect(
-        () => e.buildDefaultRouteAround(const Coord(31, 121), -10),
-        throwsArgumentError,
-      );
-    });
+    test(
+      'addPoint validates altitude and max point cap; ring validates radius',
+      () {
+        final e = CampusRunEngine();
+        expect(
+          () => e.addPoint(const Coord(31, 121, altitude: double.nan)),
+          throwsArgumentError,
+        );
+        expect(
+          () => e.buildDefaultRouteAround(const Coord(31, 121), double.nan),
+          throwsArgumentError,
+        );
+        expect(
+          () => e.buildDefaultRouteAround(const Coord(31, 121), -10),
+          throwsArgumentError,
+        );
+      },
+    );
   });
 
   group('Geo, RouteGeometry, GPX & MotionSimulator robustness', () {
-    test('Geo.parseCoordinatePair parses decimal, full-width minus and DMS', () {
-      final a = Geo.parseCoordinatePair('31.230416, 121.473701');
-      expect(a, const Coord(31.230416, 121.473701));
+    test(
+      'Geo.parseCoordinatePair parses decimal, full-width minus and DMS',
+      () {
+        final a = Geo.parseCoordinatePair('31.230416, 121.473701');
+        expect(a, const Coord(31.230416, 121.473701));
 
-      final b = Geo.parseCoordinatePair('−33.8688，151.2093');
-      expect(b, const Coord(-33.8688, 151.2093));
+        final b = Geo.parseCoordinatePair('−33.8688，151.2093');
+        expect(b, const Coord(-33.8688, 151.2093));
 
-      final c = Geo.parseCoordinatePair('31°13\'49.5"N 121°28\'25.3"E');
-      expect(c, isNotNull);
-      expect(c!.lat, closeTo(31.230417, 1e-4));
-      expect(c.lng, closeTo(121.473694, 1e-4));
+        final c = Geo.parseCoordinatePair('31°13\'49.5"N 121°28\'25.3"E');
+        expect(c, isNotNull);
+        expect(c!.lat, closeTo(31.230417, 1e-4));
+        expect(c.lng, closeTo(121.473694, 1e-4));
 
-      expect(Geo.parseCoordinatePair('999, 121'), isNull);
-    });
+        expect(Geo.parseCoordinatePair('999, 121'), isNull);
+      },
+    );
 
     test('Geo.offset clamps latitude and wraps antimeridian longitude', () {
       final north = Geo.offset(const Coord(84.99, 179.99), 100000, 100000);
@@ -177,13 +188,16 @@ void main() {
       expect(Geo.gcjToWgs(pt).lat, closeTo(-12.345, 1e-4));
     });
 
-    test('Geo cooldown recommendations scale monotonically with jump distance', () {
-      expect(Geo.recommendedCooldownSeconds(500), 0);
-      expect(Geo.recommendedCooldownSeconds(3000), 120);
-      expect(Geo.recommendedCooldownSeconds(2000000), 7200);
-      expect(Geo.formatCooldown(0), '无需等待');
-      expect(Geo.formatCooldown(3660), '1 小时 1 分钟');
-    });
+    test(
+      'Geo cooldown recommendations scale monotonically with jump distance',
+      () {
+        expect(Geo.recommendedCooldownSeconds(500), 0);
+        expect(Geo.recommendedCooldownSeconds(3000), 120);
+        expect(Geo.recommendedCooldownSeconds(2000000), 7200);
+        expect(Geo.formatCooldown(0), '无需等待');
+        expect(Geo.formatCooldown(3660), '1 小时 1 分钟');
+      },
+    );
 
     test('RouteGeometry handles NaN distance, duplicate points, simplify and elevationStats', () {
       final pts = [
@@ -238,7 +252,9 @@ void main() {
         ..enabled = true
         ..profile = 3;
       m.tick(0.25, 110, speed: 1.2);
-      final walkAmp = m.acceleration.map((v) => v.abs()).reduce((a, b) => a > b ? a : b);
+      final walkAmp = m.acceleration
+          .map((v) => v.abs())
+          .reduce((a, b) => a > b ? a : b);
       m.phase = 1.57;
       m.tick(0.0, 180, speed: 5.0);
       m.tick(0.25, 180, speed: 5.0);
@@ -297,7 +313,10 @@ void main() {
                   'locationEnabled': true,
                 };
               case 'mockStart':
-                return {'ok': true, 'providers': ['gps', 'fused']};
+                return {
+                  'ok': true,
+                  'providers': ['gps', 'fused'],
+                };
               case 'mockPush':
                 if (mockPushGate != null) return mockPushGate!.future;
                 return {'ok': true, 'delivered': 2};
@@ -312,20 +331,24 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    test('corrupt single prefs section does not wipe other valid sections', () async {
-      SharedPreferences.setMockInitialValues({
-        'position_simulator.routes.v1': '{NOT_VALID_JSON',
-        'position_simulator.config.v1': '{"speed":4.2,"roundTrip":true,"closedRoute":false}',
-        'position_simulator.ui.reduceTransparency': true,
-      });
-      final s = AppState(autoLocate: false);
-      await s.init();
-      expect(s.routes, isEmpty);
-      expect(s.engine.speed, 4.2);
-      expect(s.engine.routeMode, RouteMode.pingPong);
-      expect(s.reduceTransparency, isTrue);
-      s.dispose();
-    });
+    test(
+      'corrupt single prefs section does not wipe other valid sections',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'position_simulator.routes.v1': '{NOT_VALID_JSON',
+          'position_simulator.config.v1':
+              '{"speed":4.2,"roundTrip":true,"closedRoute":false}',
+          'position_simulator.ui.reduceTransparency': true,
+        });
+        final s = AppState(autoLocate: false);
+        await s.init();
+        expect(s.routes, isEmpty);
+        expect(s.engine.speed, 4.2);
+        expect(s.engine.routeMode, RouteMode.pingPong);
+        expect(s.reduceTransparency, isTrue);
+        s.dispose();
+      },
+    );
 
     test('cancelling startup during initial mockPush rolls back cleanly with no zombie timer', () async {
       final s = AppState(autoLocate: false);
@@ -397,49 +420,52 @@ void main() {
       s.dispose();
     });
 
-    test('speed presets, UI prefs, motion auto-save and safe CSV export', () async {
-      final s = AppState(autoLocate: false);
-      await s.init();
-      s.applySpeedPreset(SpeedPreset.bike);
-      expect(s.activeSpeedPreset, SpeedPreset.bike);
-      expect(s.engine.speed, SpeedPreset.bike.speedMps);
+    test(
+      'speed presets, UI prefs, motion auto-save and safe CSV export',
+      () async {
+        final s = AppState(autoLocate: false);
+        await s.init();
+        s.applySpeedPreset(SpeedPreset.bike);
+        expect(s.activeSpeedPreset, SpeedPreset.bike);
+        expect(s.engine.speed, SpeedPreset.bike.speedMps);
 
-      s.setReduceTransparency(true);
-      s.setHapticFeedback(false);
-      s.motion.enabled = true;
-      s.motion.profile = 2;
-      s.touch();
+        s.setReduceTransparency(true);
+        s.setHapticFeedback(false);
+        s.motion.enabled = true;
+        s.motion.profile = 2;
+        s.touch();
 
-      // Reload into fresh AppState
-      final s2 = AppState(autoLocate: false);
-      await s2.init();
-      expect(s2.reduceTransparency, isTrue);
-      expect(s2.hapticFeedback, isFalse);
-      expect(s2.motion.enabled, isTrue);
-      expect(s2.motion.profile, 2);
+        // Reload into fresh AppState
+        final s2 = AppState(autoLocate: false);
+        await s2.init();
+        expect(s2.reduceTransparency, isTrue);
+        expect(s2.hapticFeedback, isFalse);
+        expect(s2.motion.enabled, isTrue);
+        expect(s2.motion.profile, 2);
 
-      // Safe CSV formula neutralization & summary
-      s2.records = [
-        const RunRecord(
-          id: 1,
-          endedAt: 1700000000000,
-          routeName: '=CMD("calc")',
-          distance: 500,
-          steps: 650,
-          laps: 2,
-          duration: 200,
-          reason: '手动停止',
-        ),
-      ];
-      expect(s2.runSummary.totalDistance, 500);
-      expect(s2.runSummary.averageSpeedMps, closeTo(2.5, 0.01));
-      final csv = s2.exportRecordsCsv();
-      expect(csv, contains('"\'=CMD(""calc"")"'));
-      s2.deleteRecord(1);
-      expect(s2.records, isEmpty);
+        // Safe CSV formula neutralization & summary
+        s2.records = [
+          const RunRecord(
+            id: 1,
+            endedAt: 1700000000000,
+            routeName: '=CMD("calc")',
+            distance: 500,
+            steps: 650,
+            laps: 2,
+            duration: 200,
+            reason: '手动停止',
+          ),
+        ];
+        expect(s2.runSummary.totalDistance, 500);
+        expect(s2.runSummary.averageSpeedMps, closeTo(2.5, 0.01));
+        final csv = s2.exportRecordsCsv();
+        expect(csv, contains('"\'=CMD(""calc"")"'));
+        s2.deleteRecord(1);
+        expect(s2.records, isEmpty);
 
-      s.dispose();
-      s2.dispose();
-    });
+        s.dispose();
+        s2.dispose();
+      },
+    );
   });
 }

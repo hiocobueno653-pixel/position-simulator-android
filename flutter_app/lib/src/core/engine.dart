@@ -376,7 +376,9 @@ class CampusRunEngine {
     int? now,
   }) {
     if (!_running || fixedMode || userPaused || routeLength <= 0) return;
-    if (!traveledMeters.isFinite || !addedDistance.isFinite || addedDistance <= 0) {
+    if (!traveledMeters.isFinite ||
+        !addedDistance.isFinite ||
+        addedDistance <= 0) {
       return;
     }
     final oldLaps = laps;
@@ -683,7 +685,10 @@ class CampusRunEngine {
   // ===================== natural pace variation =====================
 
   void _createPaceProfile() {
-    if (_activityMode != 'run' || !_closedRoute || fixedMode || routeLength <= 0) {
+    if (_activityMode != 'run' ||
+        !_closedRoute ||
+        fixedMode ||
+        routeLength <= 0) {
       _paceProfile = const [1.0, 1.0];
       return;
     }
@@ -732,8 +737,9 @@ class CampusRunEngine {
       for (var i = 0; i <= samples; i++) {
         final progress = i / samples;
         final sinVal = math.sin(math.pi * progress);
-        final raw = (1.0 + 0.12 * shapeAt(progress) + correction * sinVal * sinVal)
-            .clamp(0.4, 2.0);
+        final raw =
+            (1.0 + 0.12 * shapeAt(progress) + correction * sinVal * sinVal)
+                .clamp(0.4, 2.0);
         total += 1.0 / raw;
       }
       return total / (samples + 1);
@@ -901,7 +907,7 @@ class CampusRunEngine {
       return '当前踏频 ${cadenceEff.toStringAsFixed(0)} 转/分';
     }
     if (!_running || userPaused || (fixedMode && _joystickSpeed <= 0)) {
-      return '设定步频 ${_cadence.toStringAsFixed(0)} 步/分 · 仅在本应用统计';
+      return '设定步频 ${_cadence.toStringAsFixed(0)} 步/分';
     }
     final liveSpeed = currentEffectiveSpeed();
     if (liveSpeed >= 6.5) {
