@@ -6,7 +6,7 @@ import '../state/app_state.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 二级页：Prism 外观与液态玻璃主题设置（深浅主题、4 套 HCT 色彩风格、主题主色、透明度与触感反馈）。
+/// 二级页：Prism 外观与液态玻璃主题工作室（明暗模式、纯黑 OLED、4 套 HCT 色彩风格、8 款主色与玻璃精度）。
 class AppearancePage extends StatelessWidget {
   final AppState state;
   const AppearancePage({super.key, required this.state});
@@ -25,22 +25,24 @@ class AppearancePage extends StatelessWidget {
           final cs = context.colorScheme;
           final glass = LiquidGlassScope.of(context);
           final activeSeedName = seedColorLabel(state.seedColorValue);
+          final glassDesc = !glass
+              ? '纯色浮层模式'
+              : (state.ultraGlass ? '超精细液态玻璃' : '标准液态玻璃');
           return PrismScrollBody(
             includeDockInset: false,
             children: [
-              // 实时主题与液态玻璃预览卡
               Card(
                 inert: true,
                 radius: AppCorner.xl,
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        const PrismGlyphBadge(
+                        const GlyphBadge(
                           glyph: AppGlyphs.palette,
-                          tone: PrismGlyphTone.connection,
+                          tone: GlyphTone.connection,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -52,7 +54,7 @@ class AppearancePage extends StatelessWidget {
                                 style: AppTextStyle.headline.of(context),
                               ),
                               Text(
-                                '${themeModeLabel(state.themeModeIndex)} · ${colorStyleLabel(state.colorStyleIndex)} · ${glass ? '液态玻璃已启用' : '纯色浮层模式'}',
+                                '${themeModeLabel(state.themeModeIndex)} · ${colorStyleLabel(state.colorStyleIndex)} · $glassDesc',
                                 style: AppTextStyle.caption1
                                     .of(context)
                                     .copyWith(color: cs.onSurfaceVariant),
@@ -66,6 +68,52 @@ class AppearancePage extends StatelessWidget {
                           foregroundColor: cs.onPrimaryContainer,
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 14),
+                    Surface(
+                      color: SurfaceLevel.block.colorOf(cs),
+                      shape: AppShape.lg,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const GlyphBadge(
+                              glyph: AppGlyphs.homePin,
+                              tone: GlyphTone.connection,
+                            ),
+                            const GlyphBadge(
+                              glyph: AppGlyphs.routePath,
+                              tone: GlyphTone.data,
+                            ),
+                            const GlyphBadge(
+                              glyph: AppGlyphs.sensors,
+                              tone: GlyphTone.settings,
+                            ),
+                            const GlyphBadge(
+                              glyph: AppGlyphs.diagnostics,
+                              tone: GlyphTone.system,
+                            ),
+                            PrismGlassPill(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              child: Text(
+                                glass ? 'Liquid Glass' : 'Solid',
+                                style: AppTextStyle.caption2
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: cs.onSurface),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -107,16 +155,16 @@ class AppearancePage extends StatelessWidget {
                         ),
                         Expanded(
                           child: Surface(
-                            color: SurfaceLevel.block.colorOf(cs),
+                            color: cs.successFill,
                             shape: AppShape.full,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 8),
                               child: Center(
                                 child: Text(
-                                  '浮层表面',
+                                  '状态色',
                                   style: AppTextStyle.caption1
                                       .of(context, emphasized: true)
-                                      .copyWith(color: cs.onSurface),
+                                      .copyWith(color: cs.onSuccessFill),
                                 ),
                               ),
                             ),
@@ -131,7 +179,12 @@ class AppearancePage extends StatelessWidget {
                 title: '色彩与明暗',
                 items: [
                   PrismGroupedCard(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    padding: EdgeInsets.fromLTRB(
+                      context.listInsets.leading,
+                      12,
+                      context.listInsets.leading,
+                      12,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -139,7 +192,7 @@ class AppearancePage extends StatelessWidget {
                         const SizedBox(height: 10),
                         Padding(
                           padding: const EdgeInsets.symmetric(
-                            vertical: kSegmentedOverhang / 2,
+                            vertical: segmentedControlOverhangY / 2,
                           ),
                           child: SegmentedControl<int>(
                             segments: const [(0, '跟随系统'), (1, '浅色'), (2, '深色')],
@@ -153,8 +206,28 @@ class AppearancePage extends StatelessWidget {
                       ],
                     ),
                   ),
+                  PrismRowCard(
+                    leading: const GlyphBadge(
+                      glyph: AppGlyphs.moon,
+                      tone: GlyphTone.system,
+                    ),
+                    title: '纯黑深色背景',
+                    subtitle: '在深色模式下启用 OLED 纯黑底色以提升对比度',
+                    trailing: Switch(
+                      value: state.pureBlackDark,
+                      onChanged: (v) {
+                        triggerPrismHaptic(state);
+                        state.setPureBlackDark(v);
+                      },
+                    ),
+                  ),
                   PrismGroupedCard(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    padding: EdgeInsets.fromLTRB(
+                      context.listInsets.leading,
+                      12,
+                      context.listInsets.leading,
+                      12,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -162,7 +235,7 @@ class AppearancePage extends StatelessWidget {
                         const SizedBox(height: 10),
                         Padding(
                           padding: const EdgeInsets.symmetric(
-                            vertical: kSegmentedOverhang / 2,
+                            vertical: segmentedControlOverhangY / 2,
                           ),
                           child: SegmentedControl<int>(
                             segments: const [
@@ -182,7 +255,12 @@ class AppearancePage extends StatelessWidget {
                     ),
                   ),
                   PrismGroupedCard(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                    padding: EdgeInsets.fromLTRB(
+                      context.listInsets.leading,
+                      12,
+                      context.listInsets.leading,
+                      14,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -222,15 +300,16 @@ class AppearancePage extends StatelessWidget {
               ),
               generateSection(
                 title: '材质与交互',
-                footer: '关闭透明效果后，底部导航、顶部按钮和浮层弹窗将切换为纯色材质以提升低配设备帧率或对比度。',
+                last: true,
+                footer: '关闭「减少透明效果」时，底部导航栏、顶栏胶囊、分段滑块、弹窗与悬浮窗将启用 Prism UI 实时 GLSL 液态玻璃折射。',
                 items: [
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.glass,
-                      tone: PrismGlyphTone.connection,
+                      tone: GlyphTone.connection,
                     ),
                     title: '减少透明效果',
-                    subtitle: '关闭 Liquid Glass 折射材质，改用纯色浮层',
+                    subtitle: '关闭实时液态玻璃折射，改用高对比纯色浮层表面',
                     trailing: Switch(
                       value: state.reduceTransparency,
                       onChanged: (v) {
@@ -239,13 +318,56 @@ class AppearancePage extends StatelessWidget {
                       },
                     ),
                   ),
+                  if (!state.reduceTransparency)
+                    PrismGroupedCard(
+                      padding: EdgeInsets.fromLTRB(
+                        context.listInsets.leading,
+                        12,
+                        context.listInsets.leading,
+                        12,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                '玻璃渲染精度',
+                                style: AppTextStyle.headline.of(context),
+                              ),
+                              const Spacer(),
+                              Text(
+                                state.ultraGlass ? '超精细' : '标准',
+                                style: AppTextStyle.footnote
+                                    .of(context)
+                                    .copyWith(color: cs.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: segmentedControlOverhangY / 2,
+                            ),
+                            child: SegmentedControl<bool>(
+                              segments: const [(false, '标准'), (true, '超精细')],
+                              value: state.ultraGlass,
+                              onChanged: (v) {
+                                triggerPrismHaptic(state);
+                                state.setUltraGlass(v);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.haptic,
-                      tone: PrismGlyphTone.settings,
+                      tone: GlyphTone.settings,
                     ),
                     title: '触感反馈',
-                    subtitle: '点按与切换时提供轻震动',
+                    subtitle: '切换标签、选择预设、按压主操作按钮时触发细腻震动',
                     trailing: Switch(
                       value: state.hapticFeedback,
                       onChanged: (v) {
@@ -271,21 +393,32 @@ class AppearancePage extends StatelessWidget {
   }) {
     final cs = context.colorScheme;
     final swatch = Color(colorValue);
-    return Tooltip(
-      message: name,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '主题色 $name',
       child: ElasticPress(
         child: PressRegion(
+          shape: AppShape.circle,
           onTap: () {
             triggerPrismHaptic(state);
             state.setSeedColorValue(colorValue);
           },
-          child: SizedBox(
-            width: 38,
-            height: 38,
-            child: DecoratedBox(
+          child: Tooltip(
+            message: name,
+            child: AnimatedContainer(
+              duration: context.motionDuration(
+                const Duration(milliseconds: 220),
+              ),
+              curve: Easing.standard,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: selected ? Border.all(color: swatch, width: 2.2) : null,
+                border: Border.all(
+                  color: selected ? swatch : Colors.transparent,
+                  width: 2.4,
+                ),
               ),
               child: Padding(
                 padding: EdgeInsets.all(selected ? 3.5 : 2.0),

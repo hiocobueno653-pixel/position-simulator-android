@@ -2,7 +2,7 @@
 
 [![Flutter APK](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml/badge.svg)](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml)
 
-Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基于 [prism_ui](https://github.com/chen08209/prism_ui) 重构，采用纯 Flutter + GLSL 液态玻璃底部导航（`NavigationDock`）与 4 套 HCT 动态色彩风格／明暗主题，内置高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
+Android 8.0+ 位置模拟与 NFC 工具（包名 `com.positionsimulator`，当前 5.5.0）。整站基于最新 [prism_ui](https://github.com/chen08209/prism_ui)（上游提交 `56c7cde`）重做，采用纯 Flutter + GLSL 液态玻璃底部导航（`NavigationDock`）、宽屏自适应 `NavigationSidebar`、4 套 HCT 动态色彩风格、纯黑深色与超精细玻璃，内置高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
 
 **[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [iOS 原生 UI 与流体玻璃重构](docs/UI_REFACTOR.md)
 
@@ -12,7 +12,7 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基�
 - WGS-84、GCJ-02、BD-09 坐标输入。地图内部使用 GCJ-02，Android 系统输出使用 WGS-84。
 - 定点、闭合循环、单程与往返路线；两段式启动（首次点按仅模拟起点，再次点按开始路线）；无打卡点停顿与横向偏移。
 - 跑步闭合路线自然变速与真实步频模拟：每圈随机安排平缓加减速段并校正单圈均速；步频最低严格达标 100 步/分，结合配速变化、多频自然节律与 1.2s 生物力学惯性平滑波动。
-- NFC 卡片：读取 NFC 标签的 NDEF 信息后可保存为卡片，下次无需再贴卡——点击卡片即可自动运行其中的网址（deeplink 应用跳转）或 Android Application Record 直接拉起应用；已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签）。
+- NFC 普通标签读写：支持文字、HTTP(S) 网址、应用自定义 Scheme、Android `intent://` 深链读取与写入，写入前检查只读／容量并读回核验；已保存卡片点击时优先直达应用内对应页面（App Link / Scheme / Intent URI），链接全部不可用时才启动应用首页兜底，并明确提示是否命中页面入口。已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签）。
 - 步频模拟跨应用共享：运行中把累计步数按步频写入 Health Connect 的 StepsRecord（Android 14+ 内置），并开放 `content://com.positionsimulator.steps/current` 只读 ContentProvider 与 `com.positionsimulator.STEP_SNAPSHOT` 广播，其他应用可直接读取 steps / cadence / distance_m / running / updated_at。
 - 内置 LSPosed 步频传感器注入模块：在 LSPosed 启用「位置模拟」并勾选目标 App 作用域后，直接改写目标 App 的加速度计 / 步数传感器回调为按步频的模拟波形（`StepSensorHook`，见 `docs/STEP_BRIDGE.md`）。
 - 后台持续生效：独立前台定位服务（`FOREGROUND_SERVICE_TYPE_LOCATION` + `HandlerThread` + `PARTIAL_WAKE_LOCK`）在应用退到后台时沿 WGS-84 路线持续推进并投递位置。
@@ -20,7 +20,7 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基�
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
 - 选点自动查询地面海拔，路线中插值；可手动覆盖。查询失败会明确提示，保留手动值。
 - 路线库（收藏、搜索、备注、复制、翻转）、GPX 文件导入／导出（含海拔）、本地运行记录与 CSV 导出。
-- Prism UI 风格界面：基于 `prism_ui` 的 `PrismApp` / `PrismScaffold` / 超椭圆分组卡片 / 弹性按压 / 居中悬浮弹窗 / 横幅通知与 GLSL 液态玻璃 `NavigationDock`，支持浅色／深色／跟随系统、4 套色彩风格（鲜明／浸染／柔和／纯净）与多款主题主色。
+- Prism UI 风格界面：基于最新 `prism_ui` 的 `PrismApp` / `PrismScaffold` / `NavigationDock` / `NavigationSidebar` / `ConnectedButtonGroup` / `ProportionBar` / `LineChart` / `EmptyIllustration` / `showFormSheet` / `ContextMenuRegion` / `GlyphBadge` / `GlyphTone` 色板与 GLSL 液态玻璃，支持浅色／深色／跟随系统、纯黑 OLED、4 套色彩风格（鲜明／浸染／柔和／纯净）、8 款主题主色与玻璃渲染精度切换。
 
 步频模拟通过 Health Connect、ContentProvider 与广播向其他应用公开（见 `docs/STEP_BRIDGE.md`）；应用内传感器波形预览不写入硬件 SensorManager（Android 不允许普通应用直接改写硬件传感器）。NFC 卡片说明见 `docs/NFC.md`。
 

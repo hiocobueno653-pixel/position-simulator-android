@@ -11,34 +11,38 @@ import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'sensors_page.dart';
 
-/// 一级页「设置」：只做分类入口，具体配置全部下钻二级页。
+/// 一级页「设置」：标准 iOS 27 分组入口，全部详细配置下钻至二级页面或表单抽屉。
 class SettingsPage extends StatelessWidget {
   final AppState state;
   const SettingsPage({super.key, required this.state});
 
   @override
   Widget build(BuildContext context) {
-    final cs = context.colorScheme;
     return PrismScaffold(
       bar: buildPrismBar(title: '设置'),
       body: AppStateListener(
         state: state,
         builder: (context) {
+          final cs = context.colorScheme;
+          final glassLabel = state.reduceTransparency
+              ? '纯色浮层'
+              : (state.ultraGlass ? '超精细玻璃' : '液态玻璃');
           return PrismScrollBody(
             startsWithSection: true,
             children: [
               generateSection(
                 title: '外观',
+                atTop: true,
                 items: [
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.palette,
-                      tone: PrismGlyphTone.connection,
+                      tone: GlyphTone.connection,
                     ),
                     title: '外观与主题',
                     subtitle:
                         '${themeModeLabel(state.themeModeIndex)} · ${colorStyleLabel(state.colorStyleIndex)} · ${seedColorLabel(state.seedColorValue)}',
-                    valueText: state.reduceTransparency ? '纯色浮层' : '液态玻璃',
+                    valueText: glassLabel,
                     showChevron: true,
                     onPressed: () =>
                         pushPrismPage(context, AppearancePage(state: state)),
@@ -49,9 +53,9 @@ class SettingsPage extends StatelessWidget {
                 title: '工具',
                 items: [
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.nfc,
-                      tone: PrismGlyphTone.connection,
+                      tone: GlyphTone.connection,
                     ),
                     title: 'NFC 卡片',
                     subtitle: state.nfcCards.isEmpty
@@ -62,9 +66,9 @@ class SettingsPage extends StatelessWidget {
                         pushPrismPage(context, NfcPage(state: state)),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.map,
-                      tone: PrismGlyphTone.connection,
+                      tone: GlyphTone.connection,
                     ),
                     title: '高德地图设置',
                     subtitle: state.maps.hasKey
@@ -74,9 +78,9 @@ class SettingsPage extends StatelessWidget {
                     onPressed: () => showAmapSettings(context, state.maps),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.terrain,
-                      tone: PrismGlyphTone.data,
+                      tone: GlyphTone.data,
                     ),
                     title: '地形海拔数据',
                     subtitle: state.elevationConsent
@@ -89,20 +93,20 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.sensors,
-                      tone: PrismGlyphTone.settings,
+                      tone: GlyphTone.settings,
                     ),
                     title: '传感器与计步预览',
-                    subtitle: '步频模拟 · 跨应用步数共享与传感器预览',
+                    subtitle: '实时波形图表 · 跨应用步数共享与 LSPosed 说明',
                     showChevron: true,
                     onPressed: () =>
                         pushPrismPage(context, SensorsPage(state: state)),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.diagnostics,
-                      tone: PrismGlyphTone.system,
+                      tone: GlyphTone.system,
                     ),
                     title: '模拟定位诊断',
                     subtitle: '通道 / 回读 / 速度 / 权限 / 版本',
@@ -114,33 +118,34 @@ class SettingsPage extends StatelessWidget {
               ),
               generateSection(
                 title: '系统设置入口',
+                last: true,
                 footer:
                     '位置模拟 ${state.appVersion}（com.positionsimulator）\n'
                     '高德真实标准／卫星地图，支持二段式起点与路线模拟、跑步自然变速及后台持续定位。'
                     '路线和记录保存在本机；无卡密、无账号、无授权服务器。',
                 items: [
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.phone,
-                      tone: PrismGlyphTone.system,
+                      tone: GlyphTone.system,
                     ),
                     title: '开发者选项 · 模拟位置',
                     showChevron: true,
                     onPressed: () => state.callNative('openDeveloperSettings'),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.homePin,
-                      tone: PrismGlyphTone.connection,
+                      tone: GlyphTone.connection,
                     ),
                     title: '系统定位设置',
                     showChevron: true,
                     onPressed: () => state.callNative('openLocationSettings'),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.info,
-                      tone: PrismGlyphTone.settings,
+                      tone: GlyphTone.settings,
                     ),
                     title: '应用信息',
                     showChevron: true,
@@ -148,7 +153,7 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Center(
                 child: Text(
                   'UI 驱动：Prism UI · 液态玻璃与动态色彩引擎',

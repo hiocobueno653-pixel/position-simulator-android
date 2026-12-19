@@ -35,8 +35,10 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.4.5';
+  String appVersion = '5.5.0';
   final MotionSimulator motion = MotionSimulator();
+  final List<double> sensorWaveSamples = <double>[];
+  int sensorWaveRevision = 0;
   SharedPreferences? _prefs;
 
   List<SavedRoute> routes = [];
@@ -65,6 +67,8 @@ class AppState extends ChangeNotifier {
   int themeModeIndex = 0; // 0: system, 1: light, 2: dark
   int colorStyleIndex = 0; // 0: vivid, 1: tinted, 2: soft, 3: monochrome
   int seedColorValue = 0xFF007AFF;
+  bool pureBlackDark = false;
+  bool ultraGlass = false;
   int _lastRouteId = 0;
 
   /// NFC 卡片：读到的 NDEF 内容保存下来，点击即可自动运行（网址／应用跳转）。
@@ -73,6 +77,8 @@ class AppState extends ChangeNotifier {
   NfcReadResult? nfcLastRead;
   int nfcReadSeq = 0;
   String nfcError = '';
+  bool nfcWriting = false;
+  String nfcWriteStatus = '';
 
   /// 是否把模拟步数写入 Health Connect（其他应用可读）。
   bool healthWrite = false;
@@ -95,6 +101,8 @@ class AppState extends ChangeNotifier {
   static const _kThemeMode = 'position_simulator.ui.themeMode';
   static const _kColorStyle = 'position_simulator.ui.colorStyle';
   static const _kSeedColor = 'position_simulator.ui.seedColor';
+  static const _kPureBlackDark = 'position_simulator.ui.pureBlackDark';
+  static const _kUltraGlass = 'position_simulator.ui.ultraGlass';
   static const _kNfcCards = 'position_simulator.nfc.cards.v1';
   static const _kNfcHceCard = 'position_simulator.nfc.hceCard.v1';
   static const _kHealthWrite = 'position_simulator.health.writeSteps';
@@ -179,6 +187,12 @@ class AppState extends ChangeNotifier {
       if (method == 'nfcError') {
         nfcError = '${args ?? 'NFC 读取失败'}';
         nfcReadSeq++;
+        _notify();
+      }
+      if (method == 'nfcWriteResult' && args is Map) {
+        nfcWriting = false;
+        nfcWriteStatus =
+            '${args['message'] ?? (args['ok'] == true ? '写入成功' : '写入失败')}';
         _notify();
       }
     };
@@ -369,6 +383,8 @@ class AppState extends ChangeNotifier {
       themeModeIndex = (p.getInt(_kThemeMode) ?? 0).clamp(0, 2);
       colorStyleIndex = (p.getInt(_kColorStyle) ?? 0).clamp(0, 3);
       seedColorValue = p.getInt(_kSeedColor) ?? 0xFF007AFF;
+      pureBlackDark = p.getBool(_kPureBlackDark) ?? false;
+      ultraGlass = p.getBool(_kUltraGlass) ?? false;
     } catch (_) {}
 
     try {
@@ -488,6 +504,20 @@ class AppState extends ChangeNotifier {
     if (seedColorValue == value) return;
     seedColorValue = value;
     _prefs?.setInt(_kSeedColor, value);
+    _notify();
+  }
+
+  void setPureBlackDark(bool value) {
+    if (pureBlackDark == value) return;
+    pureBlackDark = value;
+    _prefs?.setBool(_kPureBlackDark, value);
+    _notify();
+  }
+
+  void setUltraGlass(bool value) {
+    if (ultraGlass == value) return;
+    ultraGlass = value;
+    _prefs?.setBool(_kUltraGlass, value);
     _notify();
   }
 
@@ -1004,6 +1034,15 @@ class AppState extends ChangeNotifier {
         engine.effectiveCadence(),
         speed: engine.currentEffectiveSpeed(),
       );
+      final acc = motion.acceleration;
+      final mag = motion.enabled
+          ? math.sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2])
+          : 0.0;
+      sensorWaveSamples.add(mag);
+      if (sensorWaveSamples.length > 40) {
+        sensorWaveSamples.removeRange(0, sensorWaveSamples.length - 40);
+      }
+      sensorWaveRevision++;
       _tickCount++;
       if (_tickCount % 4 == 0) _publishStepBridge();
       if (_tickCount % 20 == 0 && engine.running) saveSettings();
@@ -1212,6 +1251,49 @@ class AppState extends ChangeNotifier {
 
   Future<void> nfcStopReader() async {
     await NativeBridge.tryCall('nfcStopReader');
+  }
+
+  Future<Map<String, dynamic>> nfcWriteTag({
+    required String content,
+    required bool uriMode,
+  }) async {
+    if (!hasNfc) {
+      return {'ok': false, 'error': '此设备没有 NFC 硬件'};
+    }
+    if (!nfcOn) {
+      return {'ok': false, 'error': '请先在系统设置中开启 NFC'};
+    }
+    try {
+      final text = content.trim();
+      if (text.isEmpty) return {'ok': false, 'error': '写入内容不能为空'};
+      final bytes = uriMode ? NdefCodec.uri(text) : NdefCodec.text(text);
+      if (bytes.isEmpty || bytes.length > 4096) {
+        return {'ok': false, 'error': '标签内容需在 1～4096 字节之间'};
+      }
+      final r = await NativeBridge.call('nfcPrepareWrite', bytes);
+      if (r is Map && r['ok'] == true) {
+        nfcWriting = true;
+        nfcWriteStatus = '等待标签贴近手机背面…';
+        _notify();
+        return {'ok': true};
+      }
+      final err = r is Map ? '${r['error'] ?? '无法进入写入模式'}' : '无法进入写入模式';
+      nfcWriteStatus = err;
+      _notify();
+      return {'ok': false, 'error': err};
+    } catch (e) {
+      final err = e.toString().replaceFirst('Invalid argument(s): ', '');
+      nfcWriteStatus = err;
+      _notify();
+      return {'ok': false, 'error': err};
+    }
+  }
+
+  Future<void> nfcCancelWrite() async {
+    nfcWriting = false;
+    nfcWriteStatus = '已取消写入';
+    await NativeBridge.tryCall('nfcCancelWrite');
+    _notify();
   }
 
   NfcCard addNfcCard({

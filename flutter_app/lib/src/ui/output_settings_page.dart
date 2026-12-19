@@ -7,7 +7,7 @@ import 'map_elevation_settings_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 二级页：定位输出与海拔设置（手动海拔、自动地形海拔、报告精度、轨迹贴合、实时系统回读），并下钻三级诊断/数据源页。
+/// 二级页：定位输出与海拔（手动海拔、自动地形海拔、精度、轨迹贴合、实时系统回读）。
 class OutputSettingsPage extends StatelessWidget {
   final AppState state;
   const OutputSettingsPage({super.key, required this.state});
@@ -33,6 +33,7 @@ class OutputSettingsPage extends StatelessWidget {
             children: [
               generateSection(
                 title: '海拔配置',
+                atTop: true,
                 items: [
                   PrismRowCard(
                     title: '海拔',
@@ -71,9 +72,9 @@ class OutputSettingsPage extends StatelessWidget {
                     ),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.terrain,
-                      tone: PrismGlyphTone.data,
+                      tone: GlyphTone.data,
                     ),
                     title: '地形海拔数据与隐私',
                     subtitle: state.elevationConsent
@@ -89,8 +90,10 @@ class OutputSettingsPage extends StatelessWidget {
               ),
               generateSection(
                 title: '输出质量与轨迹',
+                last: true,
                 footer:
-                    '实际系统位置：${state.lastReadback.isEmpty ? '—' : state.lastReadback} · 已投递 ${state.lastDelivered} 通道\n系统模拟位置保留标准 Mock 标记；第三方应用可能使用自身定位策略。',
+                    '实际系统位置：${state.lastReadback.isEmpty ? '—' : state.lastReadback} · 已投递 ${state.lastDelivered} 通道\n'
+                    '系统模拟位置保留标准 Mock 标记；第三方应用可能使用自身定位策略。',
                 items: [
                   PrismRowCard(
                     title: '报告精度',
@@ -112,22 +115,18 @@ class OutputSettingsPage extends StatelessWidget {
                       }
                     },
                   ),
-                  const PrismRowCard(
-                    title: '轨迹贴合',
-                    subtitle: '已移除打卡点停顿与横向微扰，输出严格贴合所选路线',
-                  ),
-                ],
-              ),
-              generateSection(
-                title: '通道排查',
-                items: [
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    title: '轨迹贴合',
+                    subtitle: '严格按设定路线推进，不做横向偏移',
+                    valueText: '精确贴线',
+                  ),
+                  PrismRowCard(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.diagnostics,
-                      tone: PrismGlyphTone.system,
+                      tone: GlyphTone.system,
                     ),
-                    title: '模拟定位诊断',
-                    subtitle: '查看已安装 providers、实时回读海拔/速度与错误日志',
+                    title: '查看模拟定位诊断',
+                    subtitle: '检查已安装 Provider、回读速度与通道状态',
                     showChevron: true,
                     onPressed: () =>
                         pushPrismPage(context, DiagnosticsPage(state: state)),

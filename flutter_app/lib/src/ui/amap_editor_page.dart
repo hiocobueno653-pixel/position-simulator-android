@@ -420,6 +420,10 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                 ),
               ),
               const SizedBox(width: 10),
+              if (_terrainBusy) ...[
+                ActivityIndicator(size: 12, color: cs.primary),
+                const SizedBox(width: 5),
+              ],
               Flexible(
                 child: Text(
                   _terrainBusy ? '获取海拔…' : _terrainStatus,
@@ -462,6 +466,17 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                       : () {
                           _redo.add(List.of(_pts));
                           setState(() => _pts = _undo.removeLast());
+                        },
+                ),
+                TonalButton(
+                  glyph: AppGlyphs.redo,
+                  label: '重做',
+                  onPressed: _redo.isEmpty
+                      ? null
+                      : () {
+                          _undo.add(List.of(_pts));
+                          if (_undo.length > 40) _undo.removeAt(0);
+                          setState(() => _pts = _redo.removeLast());
                         },
                 ),
                 TonalButton(
@@ -514,71 +529,73 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                     child: searchField,
                   )
                 : searchField;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                AmapView(
-                  settings: widget.state.maps,
-                  controller: _map,
-                  points: _pts,
-                  editable: true,
-                  closed: widget.state.engine.closedRoute,
-                  rounded: false,
-                  controlsTopInset: barTop + 64,
-                  center: _pts.isEmpty ? _center : null,
-                  onTap: (p) => _change([..._pts, p]),
-                  onCamera: (c) => _center = c,
-                  onMove: (i, p) {
-                    if (i < 0 || i >= _pts.length) return;
-                    final next = List<Coord>.of(_pts);
-                    next[i] = p;
-                    _change(next);
-                  },
-                  onPoint: _pointActions,
-                  onPoi: (name, p) {
-                    _change([..._pts, p]);
-                    showPrismBanner(context, '已添加「$name」');
-                  },
-                ),
-                Positioned(
-                  top: barTop + 8,
-                  left: 14,
-                  right: 14,
-                  child: Row(
-                    children: [
-                      Expanded(child: searchPill),
-                      const SizedBox(width: 8),
-                      TonalButtonTheme(
-                        glass: glass,
-                        size: TonalButtonSize.bar,
-                        child: ElasticPress(
-                          enabled: !_searching,
-                          child: FilledButton(
-                            onPressed: _searching ? null : _searchPlace,
-                            child: Text(_searching ? '搜索中' : '搜索'),
+            return LiquidGlassGroup(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  AmapView(
+                    settings: widget.state.maps,
+                    controller: _map,
+                    points: _pts,
+                    editable: true,
+                    closed: widget.state.engine.closedRoute,
+                    rounded: false,
+                    controlsTopInset: barTop + 64,
+                    center: _pts.isEmpty ? _center : null,
+                    onTap: (p) => _change([..._pts, p]),
+                    onCamera: (c) => _center = c,
+                    onMove: (i, p) {
+                      if (i < 0 || i >= _pts.length) return;
+                      final next = List<Coord>.of(_pts);
+                      next[i] = p;
+                      _change(next);
+                    },
+                    onPoint: _pointActions,
+                    onPoi: (name, p) {
+                      _change([..._pts, p]);
+                      showPrismBanner(context, '已添加「$name」');
+                    },
+                  ),
+                  Positioned(
+                    top: barTop + 8,
+                    left: 14,
+                    right: 14,
+                    child: Row(
+                      children: [
+                        Expanded(child: searchPill),
+                        const SizedBox(width: 8),
+                        TonalButtonTheme(
+                          glass: glass,
+                          size: TonalButtonSize.bar,
+                          child: ElasticPress(
+                            enabled: !_searching,
+                            child: FilledButton(
+                              onPressed: _searching ? null : _searchPlace,
+                              child: Text(_searching ? '搜索中' : '搜索'),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 12,
-                  child: glass
-                      ? LiquidGlass(
-                          style: LiquidGlassStyle.regular(cs),
-                          borderRadius: AppRadius.xl,
-                          child: panelChild,
-                        )
-                      : Surface(
-                          color: SurfaceLevel.floatingOf(cs).colorOf(cs),
-                          shape: AppShape.xl,
-                          child: panelChild,
-                        ),
-                ),
-              ],
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 12,
+                    child: glass
+                        ? LiquidGlass(
+                            style: LiquidGlassStyle.regular(cs),
+                            borderRadius: AppRadius.xl,
+                            child: panelChild,
+                          )
+                        : Surface(
+                            color: SurfaceLevel.floatingOf(cs).colorOf(cs),
+                            shape: AppShape.xl,
+                            child: panelChild,
+                          ),
+                  ),
+                ],
+              ),
             );
           },
         ),

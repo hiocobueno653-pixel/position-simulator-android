@@ -13,7 +13,7 @@ import 'coordinate_dialog.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 路线库页面：纯 `prism_ui` `PrismScaffold` + `SearchField` + `SegmentedControl` + `PopupAnchor` 液态玻璃菜单。
+/// 路线库页面：原生 `SearchField` + `SegmentedControl` + `ContextMenuRegion` + `EmptyIllustration`。
 class RoutesPage extends StatefulWidget {
   final AppState state;
   const RoutesPage({super.key, required this.state});
@@ -33,14 +33,55 @@ class _RoutesPageState extends State<RoutesPage> {
     super.dispose();
   }
 
+  List<PopupMenuItem> _menuItemsFor(BuildContext context, SavedRoute r) => [
+    PopupMenuItem(
+      label: '地图编辑',
+      glyph: AppGlyphs.map,
+      onPressed: () => _editMap(context, r),
+    ),
+    PopupMenuItem(
+      label: '重命名',
+      glyph: AppGlyphs.edit,
+      onPressed: () => _renameRoute(context, r),
+    ),
+    PopupMenuItem(
+      label: '编辑备注',
+      glyph: AppGlyphs.compass,
+      onPressed: () => _editNote(context, r),
+    ),
+    PopupMenuItem(
+      label: r.favorite ? '取消收藏' : '设为收藏',
+      glyph: AppGlyphs.star,
+      onPressed: () => state.toggleFavoriteRoute(r.id),
+    ),
+    PopupMenuItem(
+      label: '复制路线',
+      glyph: AppGlyphs.copy,
+      section: const PopupMenuSection(),
+      onPressed: () => _duplicateRoute(context, r),
+    ),
+    if (!r.isFixedPoint)
+      PopupMenuItem(
+        label: '翻转路线顺序',
+        glyph: AppGlyphs.swap,
+        onPressed: () => _reverseRoute(context, r),
+      ),
+    PopupMenuItem(
+      label: '导出 GPX',
+      glyph: AppGlyphs.exportDoc,
+      onPressed: () => _exportGpx(context, r),
+    ),
+    PopupMenuItem(
+      label: '删除路线',
+      glyph: AppGlyphs.trash,
+      danger: true,
+      section: const PopupMenuSection(),
+      onPressed: () => _deleteRoute(context, r),
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final cs = context.colorScheme;
-    final routes = state.filterRoutes(
-      _search.text,
-      favoritesOnly: _filter == 1,
-      fixedOnly: _filter == 3 ? true : (_filter == 2 ? false : null),
-    );
     return PrismScaffold(
       bar: buildPrismBar(
         title: '路线',
@@ -50,106 +91,119 @@ class _RoutesPageState extends State<RoutesPage> {
               glyph: AppGlyphs.add,
               tooltip: '新建路线',
               onPressed: () => _newMap(context),
+              menuItems: () => [
+                PopupMenuItem(
+                  label: '地图新建路线',
+                  glyph: AppGlyphs.map,
+                  onPressed: () => _newMap(context),
+                ),
+                PopupMenuItem(
+                  label: '坐标新建定点',
+                  glyph: AppGlyphs.compass,
+                  onPressed: () => _newByCoord(context),
+                ),
+                PopupMenuItem(
+                  label: '导入 GPX 文件',
+                  glyph: AppGlyphs.importDoc,
+                  section: const PopupMenuSection(),
+                  onPressed: () => _importGpx(context),
+                ),
+              ],
             ),
           ),
         ],
       ),
       body: AppStateListener(
         state: state,
-        builder: (context) => PrismScrollBody(
-          children: [
-            Text(
-              '在地图上选点保存为可复用的路线；单个点保存为定点位置。',
-              style: AppTextStyle.footnote
-                  .of(context)
-                  .copyWith(color: cs.onSurfaceVariant),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                TonalButton(
-                  glyph: AppGlyphs.map,
-                  label: '地图新建',
-                  onPressed: () => _newMap(context),
-                ),
-                TonalButton(
-                  glyph: AppGlyphs.compass,
-                  label: '坐标新建',
-                  onPressed: () => _newByCoord(context),
-                ),
-                TonalButton(
-                  glyph: AppGlyphs.importDoc,
-                  label: '导入 GPX',
-                  onPressed: () => _importGpx(context),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            SearchField(
-              controller: _search,
-              fill: SurfaceLevel.card.colorOf(cs),
-              hintText: '搜索路线名称或备注',
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                vertical: kSegmentedOverhang / 2,
+        builder: (context) {
+          final cs = context.colorScheme;
+          final routes = state.filterRoutes(
+            _search.text,
+            favoritesOnly: _filter == 1,
+            fixedOnly: _filter == 3 ? true : (_filter == 2 ? false : null),
+          );
+          final isFiltering = _search.text.trim().isNotEmpty || _filter != 0;
+          return PrismScrollBody(
+            children: [
+              SearchField(
+                controller: _search,
+                fill: SurfaceLevel.card.colorOf(cs),
+                hintText: '搜索路线名称或备注',
+                onChanged: (_) => setState(() {}),
               ),
-              child: SegmentedControl<int>(
-                segments: const [(0, '全部'), (1, '收藏'), (2, '路线'), (3, '定点')],
-                value: _filter,
-                onChanged: (v) {
-                  triggerPrismHaptic(state);
-                  setState(() => _filter = v);
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (routes.isEmpty)
-              Card(
-                inert: true,
-                radius: AppCorner.xl,
+              const SizedBox(height: 10),
+              Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 28,
+                  vertical: segmentedControlOverhangY / 2,
                 ),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Column(
-                    children: [
-                      const PrismGlyphBadge(
-                        glyph: AppGlyphs.routePath,
-                        tone: PrismGlyphTone.data,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        state.routes.isEmpty ? '还没有保存的路线' : '没有匹配的路线',
-                        style: AppTextStyle.headline.of(context),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        state.routes.isEmpty
-                            ? '点击上方「地图新建」或「导入 GPX」添加首条路线。'
-                            : '尝试更换关键词或切换筛选条件。',
-                        textAlign: TextAlign.center,
-                        style: AppTextStyle.footnote
-                            .of(context)
-                            .copyWith(color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
+                child: SegmentedControl<int>(
+                  segments: const [(0, '全部'), (1, '收藏'), (2, '路线'), (3, '定点')],
+                  value: _filter,
+                  onChanged: (v) {
+                    triggerPrismHaptic(state);
+                    setState(() => _filter = v);
+                  },
                 ),
-              )
-            else
-              generateSection(
-                title: '已保存（${routes.length}）',
-                items: [for (final r in routes) _routeRow(context, r)],
               ),
-          ],
-        ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    TonalButton(
+                      glyph: AppGlyphs.map,
+                      label: '地图新建',
+                      onPressed: () => _newMap(context),
+                    ),
+                    TonalButton(
+                      glyph: AppGlyphs.compass,
+                      label: '坐标新建',
+                      onPressed: () => _newByCoord(context),
+                    ),
+                    TonalButton(
+                      glyph: AppGlyphs.importDoc,
+                      label: '导入 GPX',
+                      onPressed: () => _importGpx(context),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (routes.isEmpty)
+                PrismEmptyCard(
+                  illustration: isFiltering
+                      ? Illustration.search
+                      : AppIllustration.route,
+                  title: isFiltering ? '没有匹配的路线' : '暂无已保存路线',
+                  description: isFiltering
+                      ? '试试清空搜索关键词或切换其他筛选分类。'
+                      : '在地图上点选路径可保存为循环路线，单个点位自动保存为定点位置。',
+                  action: isFiltering
+                      ? TonalButton(
+                          label: '重置筛选',
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _filter = 0);
+                          },
+                        )
+                      : TonalButton(
+                          glyph: AppGlyphs.map,
+                          label: '地图新建',
+                          onPressed: () => _newMap(context),
+                        ),
+                )
+              else
+                generateSection(
+                  title: '已保存（${routes.length}）',
+                  atTop: true,
+                  last: true,
+                  footer: '点按切换当前模拟目标；长按或点右侧菜单可编辑、翻转顺序、导出 GPX 或删除。',
+                  items: [for (final r in routes) _routeRow(context, r)],
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -157,130 +211,82 @@ class _RoutesPageState extends State<RoutesPage> {
   Widget _routeRow(BuildContext context, SavedRoute r) {
     final cs = context.colorScheme;
     final selected = r.id == state.selectedId;
-    final length = r.isFixedPoint
+    final len = r.isFixedPoint
         ? 0.0
         : RouteGeometry.build(
             r.points,
             closed: state.engine.closedRoute,
           ).length;
     final meta = r.isFixedPoint
-        ? '定点位置 · ${Geo.mapToSystem(r.points.first)}'
-        : '${r.points.length} 个点 · 约 ${length.toStringAsFixed(0)} 米';
-    return DecorationListItem(
-      isSelected: selected,
-      onPressed: () {
-        triggerPrismHaptic(state);
-        try {
+        ? '定点 · ${r.points.first}'
+        : '${r.points.length} 点 · ${len.toStringAsFixed(0)} 米';
+    return ContextMenuRegion(
+      menuBuilder: (ctx) => _menuItemsFor(ctx, r),
+      child: DecorationListItem(
+        isSelected: selected,
+        onPressed: () {
+          if (state.busy) {
+            showPrismBanner(context, '请先停止模拟再切换路线', level: BannerLevel.warning);
+            return;
+          }
+          triggerPrismHaptic(state);
           state.selectRoute(r);
           showPrismBanner(
             context,
             '已选择「${r.name}」',
             level: BannerLevel.success,
           );
-        } catch (err) {
-          showPrismBanner(context, '$err', level: BannerLevel.warning);
-        }
-      },
-      leading: PrismGlyphBadge(
-        glyph: r.isFixedPoint ? AppGlyphs.homePin : AppGlyphs.routePath,
-        tone: selected ? PrismGlyphTone.connection : PrismGlyphTone.data,
-      ),
-      title: Row(
-        children: [
-          Expanded(
-            child: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-          if (selected) ...[
-            const SizedBox(width: 6),
-            TonalChip(
-              label: '当前',
-              color: cs.primaryContainer,
-              foregroundColor: cs.onPrimaryContainer,
+        },
+        leading: GlyphBadge(
+          glyph: r.isFixedPoint ? AppGlyphs.homePin : AppGlyphs.routePath,
+          tone: selected ? GlyphTone.connection : GlyphTone.data,
+        ),
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
+            if (selected) ...[
+              const SizedBox(width: 6),
+              const SelectionBadge(size: 18, tonal: true),
+            ],
           ],
-        ],
-      ),
-      subtitle: Text(
-        r.note.isEmpty ? meta : '${r.note} · $meta',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            tooltip: r.favorite ? '取消收藏' : '收藏',
-            onPressed: () {
-              triggerPrismHaptic(state);
-              state.toggleFavoriteRoute(r.id);
-            },
-            icon: GlyphIcon(
-              AppGlyphs.star,
-              size: 19,
-              fill: r.favorite ? 1 : 0,
-              color: r.favorite ? cs.warnFill : cs.onSurfaceVariant,
-            ),
-          ),
-          PopupAnchor(
-            targetBuilder: (open) => IconButton(
-              tooltip: '更多',
-              onPressed: open,
+        ),
+        subtitle: Text(
+          r.note.isEmpty ? meta : '${r.note} · $meta',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: r.favorite ? '取消收藏' : '收藏',
+              onPressed: () {
+                triggerPrismHaptic(state);
+                state.toggleFavoriteRoute(r.id);
+              },
               icon: GlyphIcon(
-                Glyphs.more,
+                AppGlyphs.star,
                 size: 19,
-                color: cs.onSurfaceVariant,
+                fill: r.favorite ? 1 : 0,
+                color: r.favorite ? cs.warningFill : cs.onSurfaceVariant,
               ),
             ),
-            popupBuilder: (ctx) => PopupMenu(
-              items: [
-                PopupMenuItem(
-                  label: '地图编辑',
-                  glyph: AppGlyphs.map,
-                  onPressed: () => _editMap(context, r),
+            PopupAnchor(
+              targetBuilder: (open) => IconButton(
+                tooltip: '更多',
+                onPressed: open,
+                icon: GlyphIcon(
+                  Glyphs.more,
+                  size: 19,
+                  color: cs.onSurfaceVariant,
                 ),
-                PopupMenuItem(
-                  label: '重命名',
-                  glyph: AppGlyphs.edit,
-                  onPressed: () => _renameRoute(context, r),
-                ),
-                PopupMenuItem(
-                  label: '编辑备注',
-                  glyph: AppGlyphs.compass,
-                  onPressed: () => _editNote(context, r),
-                ),
-                PopupMenuItem(
-                  label: r.favorite ? '取消收藏' : '设为收藏',
-                  glyph: AppGlyphs.star,
-                  onPressed: () => state.toggleFavoriteRoute(r.id),
-                ),
-                PopupMenuItem(
-                  label: '复制路线',
-                  glyph: AppGlyphs.copy,
-                  section: const PopupMenuSection(),
-                  onPressed: () => _duplicateRoute(context, r),
-                ),
-                if (!r.isFixedPoint)
-                  PopupMenuItem(
-                    label: '翻转路线顺序',
-                    glyph: AppGlyphs.swap,
-                    onPressed: () => _reverseRoute(context, r),
-                  ),
-                PopupMenuItem(
-                  label: '导出 GPX',
-                  glyph: AppGlyphs.exportDoc,
-                  onPressed: () => _exportGpx(context, r),
-                ),
-                PopupMenuItem(
-                  label: '删除路线',
-                  glyph: AppGlyphs.trash,
-                  danger: true,
-                  section: const PopupMenuSection(),
-                  onPressed: () => _deleteRoute(context, r),
-                ),
-              ],
+              ),
+              popupBuilder: (ctx) => PopupMenu(items: _menuItemsFor(ctx, r)),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -339,19 +345,19 @@ class _RoutesPageState extends State<RoutesPage> {
 
   Future<void> _newByCoord(BuildContext context) async {
     if (state.busy) {
-      showPrismBanner(context, '请先停止模拟再新建定位', level: BannerLevel.warning);
+      showPrismBanner(context, '请先停止模拟再新建定点', level: BannerLevel.warning);
       return;
     }
-    final anchor =
+    final initial =
         state.realMapCoordinate ??
         Geo.wgsToGcj(const Coord(31.230416, 121.473701));
-    final coord = await showCoordinateDialog(context, anchor);
+    final coord = await showCoordinateDialog(context, initial);
     if (coord == null || !context.mounted) return;
     final name = await showPrismTextDialog(
       context,
-      title: '保存定点',
+      title: '保存定点位置',
       initial: '定点位置',
-      hint: '输入名称',
+      hint: '输入定点名称',
     );
     if (name == null || !context.mounted) return;
     try {
@@ -359,7 +365,7 @@ class _RoutesPageState extends State<RoutesPage> {
       state.selectRoute(saved);
       showPrismBanner(
         context,
-        '已保存并选中「${saved.name}」',
+        '已保存定点「${saved.name}」',
         level: BannerLevel.success,
       );
     } catch (e) {

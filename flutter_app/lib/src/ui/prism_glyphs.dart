@@ -454,4 +454,24 @@ abstract final class AppGlyphs {
     ], role: GlyphRole.line),
     GlyphCircle(12, 13.5, 1.6, solid: true),
   ]);
+
+  /// 重做
+  static const redo = Glyph([
+    GlyphPath(
+      'M16.5 9.2 H9.5 C6.5 9.2 4.5 11.2 4.5 14 C4.5 16.8 6.5 18.8 9.5 18.8 H14',
+      role: GlyphRole.line,
+    ),
+    GlyphPolyline([
+      GlyphVertex(13.2, 5.8),
+      GlyphVertex(16.8, 9.2, 0.3),
+      GlyphVertex(13.2, 12.6),
+    ], role: GlyphRole.line),
+  ]);
+
+  /// 纯黑深色 / 月亮
+  static const moon = Glyph([
+    GlyphPath(
+      'M18.8 14.4 C17.6 15.1 16.2 15.4 14.7 15.4 C10.8 15.4 7.7 12.3 7.7 8.4 C7.7 6.9 8.1 5.5 8.8 4.4 C6 5.5 4.2 8.2 4.2 11.4 C4.2 15.6 7.6 19 11.8 19 C15 19 17.7 17.1 18.8 14.4 Z',
+    ),
+  ]);
 }

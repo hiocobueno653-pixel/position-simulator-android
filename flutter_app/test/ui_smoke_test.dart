@@ -179,6 +179,12 @@ void main() {
       expect(find.text('外观模式'), findsOneWidget);
       expect(find.text('色彩风格'), findsOneWidget);
       expect(find.text('主题主色'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('减少透明效果'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('减少透明效果'), findsOneWidget);
 
       state.setThemeModeIndex(2); // dark mode

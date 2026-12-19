@@ -16,6 +16,7 @@ import android.nfc.Tag
 import android.nfc.cardemulation.CardEmulation
 import android.nfc.tech.IsoDep
 import android.nfc.tech.Ndef
+import android.nfc.tech.NdefFormatable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -60,6 +61,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private var nfcAdapter: NfcAdapter? = null
     private var nfcReaderOn = false
     private var nfcReaderCompat = false
+    private var pendingWrite: ByteArray? = null
 
     private val runControls = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -327,6 +329,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 }
                 "nfcStartReader" -> {
                     val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    pendingWrite = null
                     nfcReaderCompat = a["compat"] == true
                     val nfc = nfcAdapter
                     if (nfc == null || !nfc.isEnabled) {
@@ -338,11 +341,41 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     result.success(true)
                 }
                 "nfcStopReader" -> {
+                    pendingWrite = null
                     nfcAdapter?.disableReaderMode(this)
                     nfcReaderOn = false
+                    if (HceStore.enabled(this)) setNfcPreferred()
+                    result.success(true)
+                }
+                "nfcPrepareWrite" -> {
+                    val raw = call.arguments as? List<*> ?: emptyList<Any>()
+                    val bytes = raw.map { (it as Number).toInt().toByte() }.toByteArray()
+                    require(bytes.isNotEmpty() && bytes.size <= 4096) { "NFC 写入内容必须在 1～4096 字节之间" }
+                    NdefMessage(bytes)
+                    val nfc = nfcAdapter
+                    if (nfc == null) {
+                        result.success(mapOf("ok" to false, "error" to "此设备没有 NFC 硬件"))
+                        return
+                    }
+                    if (!nfc.isEnabled) {
+                        result.success(mapOf("ok" to false, "error" to "请先在系统设置中开启 NFC"))
+                        return
+                    }
+                    pendingWrite = bytes
+                    nfcReaderCompat = false
+                    nfcReaderOn = true
+                    configureNfcReader()
+                    result.success(mapOf("ok" to true))
+                }
+                "nfcCancelWrite" -> {
+                    pendingWrite = null
+                    nfcAdapter?.disableReaderMode(this)
+                    nfcReaderOn = false
+                    if (HceStore.enabled(this)) setNfcPreferred()
                     result.success(true)
                 }
                 "nfcSetHce" -> {
+                    pendingWrite = null
                     val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                     val raw = a["bytes"] as? List<*>
                     if (raw == null) {
@@ -486,6 +519,14 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
 
     override fun onPause() {
         maps.forEach { it.pause() }
+        if (pendingWrite != null) {
+            pendingWrite = null
+            nfcReaderOn = false
+            channel?.invokeMethod(
+                "nfcWriteResult",
+                mapOf("ok" to false, "message" to "应用已离开前台，写入已取消"),
+            )
+        }
         nfcAdapter?.disableReaderMode(this)
         runCatching { nfcAdapter?.let { CardEmulation.getInstance(it).unsetPreferredService(this) } }
         OverlayControlService.setAppForeground(this, false)
@@ -529,6 +570,12 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     }
 
     override fun onTagDiscovered(tag: Tag) {
+        val payload = pendingWrite
+        if (payload != null) {
+            runCatching { nfcAdapter?.ignore(tag, 1500, null, null) }
+            writeTag(tag, payload)
+            return
+        }
         try {
             var bytes: ByteArray? = null
             val ndef = Ndef.get(tag)
@@ -568,7 +615,201 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         }
     }
 
-    /** 运行已保存 NFC 卡片的自动动作：网址用 ACTION_VIEW（含 deeplink），应用记录直接拉起应用。 */
+    private fun writeTag(tag: Tag, payload: ByteArray) {
+        try {
+            var verified = false
+            val ndef = Ndef.get(tag)
+            if (ndef != null) {
+                try {
+                    ndef.connect()
+                    if (!ndef.isWritable) throw IllegalStateException("标签为只读，无法写入")
+                    if (ndef.maxSize < payload.size) {
+                        throw IllegalStateException("标签容量不足：${ndef.maxSize} 字节 < ${payload.size} 字节")
+                    }
+                    ndef.writeNdefMessage(NdefMessage(payload))
+                    val readback = ndef.ndefMessage?.toByteArray()
+                    if (readback == null || !readback.contentEquals(payload)) {
+                        throw IllegalStateException("写入后读回内容不一致")
+                    }
+                    verified = true
+                } finally {
+                    runCatching { ndef.close() }
+                }
+            } else {
+                val formatable = NdefFormatable.get(tag)
+                    ?: throw IllegalStateException("标签不支持 NDEF 写入或格式化")
+                try {
+                    formatable.connect()
+                    formatable.format(NdefMessage(payload))
+                } finally {
+                    runCatching { formatable.close() }
+                }
+                val formatted = Ndef.get(tag)
+                if (formatted != null) {
+                    try {
+                        formatted.connect()
+                        val readback = formatted.ndefMessage?.toByteArray()
+                        if (readback == null || !readback.contentEquals(payload)) {
+                            throw IllegalStateException("格式化后读回内容不一致")
+                        }
+                        verified = true
+                    } finally {
+                        runCatching { formatted.close() }
+                    }
+                }
+            }
+            pendingWrite = null
+            nfcReaderOn = false
+            runCatching { nfcAdapter?.disableReaderMode(this) }
+            if (HceStore.enabled(this)) setNfcPreferred()
+            runOnUiThread {
+                channel?.invokeMethod(
+                    "nfcWriteResult",
+                    mapOf(
+                        "ok" to true,
+                        "message" to if (verified) "写入成功，已读回核验" else "写入并格式化成功",
+                    ),
+                )
+            }
+        } catch (e: Exception) {
+            pendingWrite = null
+            nfcReaderOn = false
+            runCatching { nfcAdapter?.disableReaderMode(this) }
+            if (HceStore.enabled(this)) setNfcPreferred()
+            runOnUiThread {
+                channel?.invokeMethod(
+                    "nfcWriteResult",
+                    mapOf("ok" to false, "message" to (e.message ?: "写入失败")),
+                )
+            }
+        }
+    }
+
+    private fun isAllowedLaunchUri(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme.isEmpty()) return false
+        if (scheme in setOf("file", "content", "javascript", "data", "blob", "about", "android.resource")) return false
+        if (scheme == "http" || scheme == "https") return !uri.host.isNullOrBlank()
+        if (scheme == "intent") return uri.toString().lowercase().endsWith(";end")
+        return Regex("^[a-z][a-z0-9+.-]*$").matches(scheme)
+    }
+
+    private fun startSafely(intent: Intent): Exception? = try {
+        startActivity(intent)
+        null
+    } catch (e: Exception) {
+        e
+    }
+
+    private fun launchUriAction(uri: Uri, packageHint: String): Map<String, Any?> {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val errors = ArrayList<String>()
+        if (scheme == "intent") {
+            val parsed = try {
+                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+            } catch (e: Exception) {
+                return mapOf("ok" to 0, "notes" to listOf("Android Intent 链接格式无效：${e.message ?: e.javaClass.simpleName}"))
+            }
+            parsed.flags = 0
+            parsed.selector = null
+            parsed.clipData = null
+            if (parsed.`package`.isNullOrEmpty() && parsed.component == null && packageHint.isNotEmpty()) {
+                parsed.setPackage(packageHint)
+            }
+            val err = startSafely(parsed)
+            if (err == null) {
+                return mapOf(
+                    "ok" to 1,
+                    "exact" to true,
+                    "launchedBy" to "intent-uri",
+                    "package" to (parsed.`package` ?: packageHint),
+                    "note" to "已打开应用内指定页面",
+                )
+            }
+            errors.add("Intent 页面跳转失败：${err.javaClass.simpleName} ${err.message.orEmpty()}".trim())
+            val fallbackUrl = parsed.getStringExtra("browser_fallback_url")?.trim().orEmpty()
+            if (fallbackUrl.isNotEmpty()) {
+                val fallbackUri = Uri.parse(fallbackUrl)
+                if (isAllowedLaunchUri(fallbackUri)) {
+                    val fallbackIntent = Intent(Intent.ACTION_VIEW, fallbackUri)
+                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                    val fallbackErr = startSafely(fallbackIntent)
+                    if (fallbackErr == null) {
+                        return mapOf(
+                            "ok" to 1,
+                            "exact" to false,
+                            "launchedBy" to "web",
+                            "note" to "目标应用未安装或不支持该页面，已打开网页兜底链接",
+                        )
+                    }
+                    errors.add("Intent 网页兜底失败：${fallbackErr.javaClass.simpleName}")
+                }
+            }
+        }
+
+        // 先直接尝试限定包名的 ACTION_VIEW，不依赖 queryIntentActivities：
+        // Android 11+ 包可见性受限时 query 可能为空，但 startActivity 仍可直达对应页面。
+        if (packageHint.isNotEmpty()) {
+            for (category in listOf(Intent.CATEGORY_BROWSABLE, null)) {
+                val intent = Intent(Intent.ACTION_VIEW, uri).setPackage(packageHint)
+                if (category != null) intent.addCategory(category)
+                val err = startSafely(intent)
+                if (err == null) {
+                    return mapOf(
+                        "ok" to 1,
+                        "exact" to true,
+                        "launchedBy" to "deeplink",
+                        "package" to packageHint,
+                        "note" to "已打开目标应用内页面",
+                    )
+                }
+                errors.add("${category ?: "默认"}页面入口不可用：${err.javaClass.simpleName}")
+            }
+        }
+
+        // 未提供包名或目标应用不接受该 Scheme 时，尝试由系统选择能处理此 URI 的应用/浏览器。
+        for (category in listOf(Intent.CATEGORY_BROWSABLE, null)) {
+            val intent = Intent(Intent.ACTION_VIEW, uri)
+            if (category != null) intent.addCategory(category)
+            val err = startSafely(intent)
+            if (err == null) {
+                val isWeb = scheme == "http" || scheme == "https"
+                return mapOf(
+                    "ok" to 1,
+                    "exact" to (!isWeb || packageHint.isEmpty()),
+                    "launchedBy" to if (isWeb) "web" else "scheme",
+                    "note" to when {
+                        !isWeb -> "已打开链接对应的应用页面"
+                        packageHint.isNotEmpty() -> "目标应用不支持该页面直达，已改用系统链接打开"
+                        else -> "已打开链接页面"
+                    },
+                )
+            }
+            errors.add("${category ?: "默认"}通用链接不可用：${err.javaClass.simpleName}")
+        }
+        return mapOf("ok" to 0, "notes" to errors)
+    }
+
+    private fun launchPackageAction(packageName: String): Map<String, Any?> {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(packageName)
+        val err = startSafely(launch)
+        return if (err == null) {
+            mapOf(
+                "ok" to 1,
+                "exact" to false,
+                "launchedBy" to "package",
+                "package" to packageName,
+                "note" to "未匹配到具体页面，已启动应用 $packageName",
+            )
+        } else {
+            mapOf("ok" to 0, "notes" to listOf("未安装或无法启动应用：$packageName"))
+        }
+    }
+
+    /** 运行已保存 NFC 卡片的自动动作：应用内页面直达优先，应用首页启动只作最后兜底。 */
     private fun nfcRunActions(arg: Any?): Map<String, Any?> {
         val list = arg as? List<*> ?: emptyList<Any>()
         val errors = ArrayList<String>()
@@ -576,65 +817,28 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             val m = item as? Map<*, *> ?: continue
             val type = m["type"] as? String ?: continue
             val value = (m["value"] as? String)?.trim() ?: continue
+            val pkgHint = (m["package"] as? String)?.trim().orEmpty()
             try {
                 when (type) {
                     "uri" -> {
                         val uri = Uri.parse(value)
-                        val pkg = (m["package"] as? String)?.trim().orEmpty()
-                        // 1) 有同卡的应用包名时：先把 Intent 限定到该包（如支付宝的 alipay://nfc/app）
-                        if (pkg.isNotEmpty()) {
-                            val targeted = Intent(Intent.ACTION_VIEW, uri)
-                                .addCategory(Intent.CATEGORY_BROWSABLE)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                .setPackage(pkg)
-                            val canTarget = packageManager.queryIntentActivities(targeted, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
-                            if (canTarget) {
-                                try {
-                                    startActivity(targeted)
-                                    return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
-                                } catch (e: Exception) {
-                                    errors.add("深链失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
-                                }
-                            } else {
-                                errors.add("该应用不支持深链：$value")
-                            }
+                        if (!isAllowedLaunchUri(uri)) {
+                            errors.add("不支持的链接类型：$value")
+                            continue
                         }
-                        // 2) 通用解析（Manifest 的 <queries> 已声明 https/http/alipay，query 可信）。
-                        val intent = Intent(Intent.ACTION_VIEW, uri)
-                            .addCategory(Intent.CATEGORY_BROWSABLE)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        if (packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()) {
-                            try {
-                                startActivity(intent)
-                                return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
-                            } catch (e: Exception) {
-                                errors.add("链接解析失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
-                            }
-                        } else {
-                            errors.add("没有可处理该链接的应用：$value")
-                        }
+                        val outcome = launchUriAction(uri, pkgHint)
+                        if (outcome["ok"] == 1) return outcome
+                        errors.addAll((outcome["notes"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList())
                     }
                     "package" -> {
-                        val intent = packageManager.getLaunchIntentForPackage(value)
-                        if (intent != null) {
-                            try {
-                                startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                return mapOf("ok" to 1, "notes" to listOf("已启动应用 $value"))
-                            } catch (e: Exception) {
-                                errors.add("启动应用失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
-                            }
+                        val outcome = launchPackageAction(value)
+                        if (outcome["ok"] == 1) {
+                            val previous = errors.lastOrNull()
+                            return if (previous != null) {
+                                outcome + mapOf("fallbackReason" to previous)
+                            } else outcome
                         }
-                        // 包可见性受限时退回显式 LAUNCHER intent 并直接尝试，不再先 resolveActivity。
-                        val launch = Intent(Intent.ACTION_MAIN)
-                            .addCategory(Intent.CATEGORY_LAUNCHER)
-                            .setPackage(value)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        try {
-                            startActivity(launch)
-                            return mapOf("ok" to 1, "notes" to listOf("已启动应用 $value"))
-                        } catch (_: Exception) {
-                            errors.add("未安装或无法启动应用：$value")
-                        }
+                        errors.addAll((outcome["notes"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList())
                     }
                 }
             } catch (e: Exception) {

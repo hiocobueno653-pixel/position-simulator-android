@@ -6,7 +6,7 @@ import '../state/app_state.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 模拟定位诊断页（纯 `prism_ui`）。
+/// 模拟定位诊断页：实时通道摘要卡 + 分组明细 + 快捷复制与系统跳转。
 class DiagnosticsPage extends StatelessWidget {
   final AppState state;
   const DiagnosticsPage({super.key, required this.state});
@@ -31,39 +31,81 @@ class DiagnosticsPage extends StatelessWidget {
       body: AppStateListener(
         state: state,
         builder: (context) {
+          final cs = context.colorScheme;
           final n = state.native;
+          final mockActive = n['mockActive'] == true;
+          final providers = (n['activeProviders'] as List?) ?? const [];
+          final delivered = (n['lastDelivered'] as num?)?.toInt() ?? 0;
+          final speedStr =
+              n['lastReadbackHasSpeed'] == true && n['lastReadbackSpeed'] is num
+              ? '${(n['lastReadbackSpeed'] as num).toStringAsFixed(2)} m/s'
+              : '—';
           final rows = <List<String>>[
             ['SDK', '${n['sdkInt'] ?? '-'}'],
             ['设备', '${n['manufacturer'] ?? ''} ${n['model'] ?? ''}'.trim()],
             ['模拟位置应用', n['mockAllowed'] == true ? '是' : '否'],
             ['系统定位服务', n['locationEnabled'] == true ? '开' : '关'],
             ['精确定位权限', n['fineLocation'] == true ? '已允许' : '未允许'],
-            ['模拟通道 active', n['mockActive'] == true ? '是' : '否'],
-            [
-              '已安装 providers',
-              (n['activeProviders'] as List?)?.join(', ') ?? '',
-            ],
-            [
-              '最后投递',
-              '${n['lastDelivered'] ?? 0} 通道 · ${n['lastPushedAt'] ?? 0}',
-            ],
+            ['模拟通道 active', mockActive ? '是' : '否'],
+            ['已安装 providers', providers.join(', ')],
+            ['最后投递', '$delivered 通道 · ${n['lastPushedAt'] ?? 0}'],
             ['系统回读', '${n['lastReadback'] ?? ''}'],
             ['系统回读海拔', '${n['lastReadbackAltitude'] ?? '—'} 米'],
-            [
-              '系统回读速度',
-              n['lastReadbackHasSpeed'] == true && n['lastReadbackSpeed'] is num
-                  ? '${(n['lastReadbackSpeed'] as num).toStringAsFixed(2)} m/s'
-                  : '—',
-            ],
+            ['系统回读速度', speedStr],
             ['海拔来源', state.engine.terrainAltitude ? '地形高程／缺失时手动值' : '手动设定'],
             ['lastError', '${n['lastError'] ?? ''}'],
             ['lastWarning', '${n['lastWarning'] ?? ''}'],
             ['悬浮窗权限', n['overlayAllowed'] == true ? '已允许' : '未允许'],
           ];
           return PrismScrollBody(
-            startsWithSection: true,
             includeDockInset: false,
             children: [
+              Card(
+                inert: true,
+                radius: AppCorner.xl,
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        PrismStatusDot(
+                          color: mockActive ? cs.successFill : cs.primary,
+                          active: mockActive,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            mockActive ? '模拟通道运行正常' : '模拟通道待机',
+                            style: AppTextStyle.headline.of(context),
+                          ),
+                        ),
+                        TonalChip(
+                          label: 'v${state.appVersion}',
+                          color: cs.secondaryContainer,
+                          foregroundColor: cs.onSecondaryContainer,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    PrismMetricTray(
+                      tiles: [
+                        PrismMetricTile(
+                          label: '已安装通道',
+                          value: '${providers.length}',
+                          unit: '个',
+                        ),
+                        PrismMetricTile(
+                          label: '最后投递',
+                          value: '$delivered',
+                          unit: '路',
+                        ),
+                        PrismMetricTile(label: '回读速度', value: speedStr),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
               generateSection(
                 title: '当前状态',
                 footer: '正常情况下「已安装 providers」至少包含 gps / network / fused，「最后投递」等于通道数且「系统回读」等于当前坐标。若回读为空，说明厂商系统忽略了 TestProvider。',
@@ -84,7 +126,7 @@ class DiagnosticsPage extends StatelessWidget {
                 glyph: AppGlyphs.refresh,
                 onPressed: state.refreshStatus,
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,

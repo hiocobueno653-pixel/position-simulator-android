@@ -9,10 +9,8 @@ import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'sensors_page.dart';
 
-/// 二级页：运动参数配置（速度预设与滑块、步频/踏频、循环次数、路线模式、定点模式），并下钻三级传感器预览页。
-///
-/// 本页为 StatefulWidget：滑块拖动只走本地 setState，不依赖 AppState 的 250ms tick 通知，
-/// 避免拖动期间整页随后台 tick 重建导致滑块闪动。
+/// 二级页：运动参数配置（`ConnectedButtonGroup` 速度预设、原生带气泡滑块、步频、循环次数与路线模式）。
+/// 滑块拖动采用本地 setState，避免高频后台 tick 引发滑块闪动。
 class MotionSettingsPage extends StatefulWidget {
   final AppState state;
   const MotionSettingsPage({super.key, required this.state});
@@ -43,6 +41,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
         children: [
           generateSection(
             title: '速度与步频',
+            atTop: true,
             items: [_speedBlock(context), _cadenceBlock(context)],
           ),
           generateSection(
@@ -72,17 +71,18 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           ),
           generateSection(
             title: '扩展预览',
-            footer: '传感器与计步为应用内波形预览，不会改写系统 SensorManager。',
+            last: true,
+            footer: '步数共享通过 Health Connect、ContentProvider 与广播对外提供；传感器预览不改写系统硬件传感器。',
             items: [
               PrismRowCard(
-                leading: const PrismGlyphBadge(
+                leading: const GlyphBadge(
                   glyph: AppGlyphs.sensors,
-                  tone: PrismGlyphTone.settings,
+                  tone: GlyphTone.settings,
                 ),
                 title: '传感器与计步预览',
                 subtitle: state.motion.enabled
                     ? '已开启 · ${state.motion.profileTitle}'
-                    : '未开启 · 查看加速度与陀螺仪模拟波形',
+                    : '未开启 · 查看实时步态波形与跨应用步数共享',
                 showChevron: true,
                 onPressed: () async {
                   await pushPrismPage(context, SensorsPage(state: state));
@@ -100,8 +100,14 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
     final e = state.engine;
     final cs = context.colorScheme;
     final activePreset = state.activeSpeedPreset;
+    final presets = SpeedPreset.all;
     return PrismGroupedCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      padding: EdgeInsets.fromLTRB(
+        context.listInsets.leading,
+        14,
+        context.listInsets.leading,
+        12,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -120,33 +126,68 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          const SizedBox(height: 12),
+          ConnectedButtonGroup(
             children: [
-              for (final p in SpeedPreset.all)
-                Chip(
-                  label: '${p.label} ${p.speedKmh.toStringAsFixed(0)}km/h',
-                  selected: activePreset?.id == p.id,
-                  onPressed: () {
-                    triggerPrismHaptic(state);
-                    state.applySpeedPreset(p);
-                    _redraw();
-                  },
+              for (var i = 0; i < presets.length; i++)
+                Expanded(
+                  child: ConnectedButton(
+                    selected: activePreset?.id == presets[i].id,
+                    first: i == 0,
+                    last: i == presets.length - 1,
+                    outer: AppCorner.full,
+                    inner: AppCorner.xs,
+                    background: SurfaceLevel.block.colorOf(cs),
+                    semanticLabel:
+                        '${presets[i].label} ${presets[i].speedKmh.toStringAsFixed(0)} km/h',
+                    onTap: () {
+                      triggerPrismHaptic(state);
+                      state.applySpeedPreset(presets[i]);
+                      _redraw();
+                    },
+                    builder: (fg) => SizedBox(
+                      height: 40,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            presets[i].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.caption1
+                                .of(context, emphasized: true)
+                                .copyWith(color: fg),
+                          ),
+                          Text(
+                            '${presets[i].speedKmh.toStringAsFixed(0)}k',
+                            maxLines: 1,
+                            style: AppTextStyle.caption2
+                                .of(context)
+                                .copyWith(
+                                  color: fg.withValues(alpha: 0.8),
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Slider(
             value: e.speed.clamp(0.5, 20.0),
             min: 0.5,
             max: 20.0,
+            label: AppState.fmtSpeedKmh(e.speed),
             onChanged: (v) {
               e.speed = v;
               _redraw();
             },
-            onChangeEnd: (v) {
+            onChangeEnd: (_) {
               state.saveSettings();
               state.touch();
             },
@@ -157,19 +198,25 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                 '${e.speed.toStringAsFixed(2)} m/s',
                 style: AppTextStyle.caption1
                     .of(context)
-                    .copyWith(color: cs.onSurfaceVariant),
+                    .copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
               ),
               const Spacer(),
               Text(
                 AppState.fmtSpeedKmh(e.speed),
                 style: AppTextStyle.caption1
                     .of(context)
-                    .copyWith(color: cs.onSurfaceVariant),
+                    .copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
               ),
             ],
           ),
           if (e.activityMode == 'run' && e.closedRoute) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               '跑步闭合路线自动启用自然变速：每圈平缓加减速，单圈均速校正接近设定值',
               style: AppTextStyle.caption1
@@ -186,7 +233,12 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
     final e = state.engine;
     final cs = context.colorScheme;
     return PrismGroupedCard(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      padding: EdgeInsets.fromLTRB(
+        context.listInsets.leading,
+        12,
+        context.listInsets.leading,
+        12,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -205,7 +257,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                     textAlign: TextAlign.end,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.footnote
+                    style: AppTextStyle.caption1
                         .of(context)
                         .copyWith(color: cs.onSurfaceVariant),
                   ),
@@ -221,11 +273,12 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
             ),
             min: CampusRunEngine.minCadence,
             max: CampusRunEngine.maxCadence,
+            label: e.cadence.toStringAsFixed(0),
             onChanged: (v) {
               e.cadence = v;
               _redraw();
             },
-            onChangeEnd: (v) {
+            onChangeEnd: (_) {
               state.saveSettings();
               state.touch();
             },
@@ -242,7 +295,10 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                     overflow: TextOverflow.ellipsis,
                     style: AppTextStyle.caption1
                         .of(context)
-                        .copyWith(color: cs.onSurfaceVariant),
+                        .copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -265,14 +321,80 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
     );
   }
 
+  Widget _routeModeBlock(BuildContext context) {
+    final e = state.engine;
+    final cs = context.colorScheme;
+    return PrismGroupedCard(
+      padding: EdgeInsets.fromLTRB(
+        context.listInsets.leading,
+        12,
+        context.listInsets.leading,
+        12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text('路线模式', style: AppTextStyle.headline.of(context)),
+              const Spacer(),
+              Text(
+                e.routeMode.title,
+                style: AppTextStyle.footnote
+                    .of(context)
+                    .copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              vertical: segmentedControlOverhangY / 2,
+            ),
+            child: SegmentedControl<RouteMode>(
+              segments: const [
+                (RouteMode.closedLoop, '闭合循环'),
+                (RouteMode.oneWay, '单程路线'),
+                (RouteMode.pingPong, '往返折返'),
+              ],
+              value: e.routeMode,
+              onChanged: (mode) {
+                if (e.running) {
+                  showPrismBanner(
+                    context,
+                    '请先停止模拟再切换路线模式',
+                    level: BannerLevel.warning,
+                  );
+                  return;
+                }
+                triggerPrismHaptic(state);
+                e.routeMode = mode;
+                state.saveSettings();
+                state.touch();
+                _redraw();
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            e.routeMode.subtitle,
+            style: AppTextStyle.caption1
+                .of(context)
+                .copyWith(color: cs.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _loopStepper(BuildContext context) {
     final e = state.engine;
     final cs = context.colorScheme;
     return PrismRowCard(
       title: '循环次数',
       subtitle: e.loopCount == 0 ? '无限循环直到手动停止' : '跑满设定次数后自动停止',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
+      trailing: TonalButtonGroup(
+        size: TonalButtonSize.compact,
         children: [
           IconButton(
             tooltip: '减少',
@@ -283,16 +405,20 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               state.touch();
               _redraw();
             },
-            icon: GlyphIcon(AppGlyphs.minus, size: 18, color: cs.onSurface),
+            icon: GlyphIcon(AppGlyphs.minus, size: 17, color: cs.onSurface),
           ),
           SizedBox(
-            width: 56,
-            child: Text(
-              e.loopCount == 0 ? '无限' : '${e.loopCount} 次',
-              textAlign: TextAlign.center,
-              style: AppTextStyle.headline
-                  .of(context, emphasized: true)
-                  .copyWith(color: cs.onSurface),
+            width: 52,
+            child: Center(
+              child: Text(
+                e.loopCount == 0 ? '无限' : '${e.loopCount} 次',
+                style: AppTextStyle.subheadline
+                    .of(context, emphasized: true)
+                    .copyWith(
+                      color: cs.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+              ),
             ),
           ),
           IconButton(
@@ -304,59 +430,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               state.touch();
               _redraw();
             },
-            icon: GlyphIcon(AppGlyphs.add, size: 18, color: cs.primary),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _routeModeBlock(BuildContext context) {
-    final e = state.engine;
-    final cs = context.colorScheme;
-    return PrismGroupedCard(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('路线模式', style: AppTextStyle.headline.of(context)),
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: kSegmentedOverhang / 2,
-            ),
-            child: SegmentedControl<RouteMode>(
-              segments: const [
-                (RouteMode.closedLoop, '闭合'),
-                (RouteMode.oneWay, '单程'),
-                (RouteMode.pingPong, '往返'),
-              ],
-              value: e.routeMode,
-              onChanged: (mode) {
-                triggerPrismHaptic(state);
-                if (e.running) {
-                  showPrismBanner(
-                    context,
-                    '请先停止模拟再切换路线模式',
-                    level: BannerLevel.warning,
-                  );
-                  return;
-                }
-                try {
-                  state.setRouteMode(mode);
-                  _redraw();
-                } catch (err) {
-                  showPrismBanner(context, '$err', level: BannerLevel.error);
-                }
-              },
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            e.routeMode.subtitle,
-            style: AppTextStyle.caption1
-                .of(context)
-                .copyWith(color: cs.onSurfaceVariant),
+            icon: GlyphIcon(AppGlyphs.add, size: 17, color: cs.onSurface),
           ),
         ],
       ),

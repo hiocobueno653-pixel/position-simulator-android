@@ -38,7 +38,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
     final glass = LiquidGlassScope.of(context);
-    final bottomReserve = NavigationDock.insetOf(context) + 18;
+    final bottomReserve = BottomInsetScope.of(context) + 18;
     final minTop = MediaQuery.paddingOf(context).top + 12;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -78,7 +78,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
               _iconAction(
                 glyph: primaryGlyph,
                 tooltip: primaryTip,
-                color: s.waitingRouteStart ? cs.okFill : cs.primary,
+                color: s.waitingRouteStart ? cs.successFill : cs.primary,
                 onTap: _primaryAction,
               ),
               if (e.running)
@@ -193,7 +193,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
         },
         child: DecoratedBox(
           decoration: ShapeDecoration(
-            color: running ? cs.okFill : cs.primary,
+            color: running ? cs.successFill : cs.primary,
             shape: AppShape.full,
           ),
           child: SizedBox.square(
@@ -203,7 +203,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
                 AppGlyphs.homePin,
                 size: 22,
                 fill: 1,
-                color: running ? cs.onOkFill : cs.onPrimary,
+                color: running ? cs.onSuccessFill : cs.onPrimary,
               ),
             ),
           ),

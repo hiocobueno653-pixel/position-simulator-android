@@ -5,7 +5,7 @@ import '../state/app_state.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 三级页：地形海拔数据来源与隐私授权（Open-Meteo / Copernicus DEM）。
+/// 二级页：地形海拔数据源与授权管理（Open-Meteo / Copernicus DEM 90m）。
 class MapElevationSettingsPage extends StatelessWidget {
   final AppState state;
   const MapElevationSettingsPage({super.key, required this.state});
@@ -22,6 +22,9 @@ class MapElevationSettingsPage extends StatelessWidget {
         state: state,
         builder: (context) {
           final cs = context.colorScheme;
+          final hasCached = state.engine.snapshotRoute().any(
+            (p) => p.altitude != null,
+          );
           return PrismScrollBody(
             includeDockInset: false,
             children: [
@@ -34,9 +37,9 @@ class MapElevationSettingsPage extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        const PrismGlyphBadge(
+                        const GlyphBadge(
                           glyph: AppGlyphs.terrain,
-                          tone: PrismGlyphTone.data,
+                          tone: GlyphTone.data,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -48,10 +51,10 @@ class MapElevationSettingsPage extends StatelessWidget {
                         TonalChip(
                           label: state.elevationConsent ? '已授权' : '未授权',
                           color: state.elevationConsent
-                              ? cs.primaryContainer
+                              ? cs.successContainer
                               : cs.surfaceContainerHighest,
                           foregroundColor: state.elevationConsent
-                              ? cs.onPrimaryContainer
+                              ? cs.onSuccessContainer
                               : cs.onSurfaceVariant,
                         ),
                       ],
@@ -77,6 +80,7 @@ class MapElevationSettingsPage extends StatelessWidget {
               ),
               generateSection(
                 title: '授权控制',
+                last: true,
                 footer: '授权记录保存在本机，可随时撤回；撤回后不会再有新的高程请求发出。',
                 items: [
                   PrismRowCard(
@@ -96,18 +100,14 @@ class MapElevationSettingsPage extends StatelessWidget {
                       },
                     ),
                   ),
-                  PrismRowCard(
+                  const PrismRowCard(
                     title: '数据来源',
                     subtitle: 'Open-Meteo · Copernicus DEM GLO-90',
                   ),
                   PrismRowCard(
                     title: '已缓存的路线高程',
-                    valueText:
-                        state.engine.snapshotRoute().any(
-                          (p) => p.altitude != null,
-                        )
-                        ? '已获取'
-                        : '尚无',
+                    valueText: hasCached ? '已获取' : '尚无',
+                    valueColor: hasCached ? cs.success : cs.onSurfaceVariant,
                   ),
                 ],
               ),

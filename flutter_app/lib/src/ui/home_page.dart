@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -13,17 +14,35 @@ import 'permissions_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 一级页「位置模拟」：只保留实时状态、地图与运行控制，配置项全部下钻二级页。
+/// 一级页「位置模拟」：实时定位控制台、交互地图预览与二级配置入口。
 class HomePage extends StatelessWidget {
   final AppState state;
   const HomePage({super.key, required this.state});
 
   @override
   Widget build(BuildContext context) {
+    final busyListenable = _DerivedBoolListenable(
+      state,
+      () => state.locatingReal || state.starting,
+    );
     return PrismScaffold(
       bar: buildPrismBar(
         title: '位置模拟',
+        listenable: state,
+        loading: busyListenable,
+        groupActions: true,
         actions: [
+          AppBarActionButton(
+            data: IconButtonData(
+              glyph: AppGlyphs.layers,
+              tooltip: '悬浮控制窗',
+              isSelected: state.overlayVisible,
+              onPressed: () {
+                triggerPrismHaptic(state);
+                state.callNative('toggleOverlay');
+              },
+            ),
+          ),
           AppBarActionButton(
             data: IconButtonData(
               glyph: AppGlyphs.help,
@@ -38,6 +57,7 @@ class HomePage extends StatelessWidget {
         builder: (context) {
           final e = state.engine;
           final cs = context.colorScheme;
+          final wide = MediaQuery.sizeOf(context).width >= 780;
           final readyCount = [
             state.fineLocation,
             state.mockAllowed,
@@ -45,17 +65,30 @@ class HomePage extends StatelessWidget {
             state.overlayAllowed,
           ].where((ok) => ok).length;
           return PrismScrollBody(
+            maxWidth: wide ? 920 : 720,
             children: [
-              _heroCard(context),
-              const SizedBox(height: 14),
-              _mapCard(context),
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 16,
+                  children: [
+                    Expanded(flex: 11, child: _heroCard(context)),
+                    Expanded(flex: 10, child: _mapCard(context, height: 320)),
+                  ],
+                )
+              else ...[
+                _heroCard(context),
+                const SizedBox(height: 14),
+                _mapCard(context, height: 236),
+              ],
               generateSection(
                 title: '配置与检查',
+                last: true,
                 items: [
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.speed,
-                      tone: PrismGlyphTone.connection,
+                      tone: GlyphTone.connection,
                     ),
                     title: '运动参数',
                     subtitle: e.activityMode == 'cycle'
@@ -68,9 +101,9 @@ class HomePage extends StatelessWidget {
                     ),
                   ),
                   PrismRowCard(
-                    leading: const PrismGlyphBadge(
+                    leading: const GlyphBadge(
                       glyph: AppGlyphs.terrain,
-                      tone: PrismGlyphTone.data,
+                      tone: GlyphTone.data,
                     ),
                     title: '定位输出与海拔',
                     subtitle:
@@ -82,17 +115,17 @@ class HomePage extends StatelessWidget {
                     ),
                   ),
                   PrismRowCard(
-                    leading: PrismGlyphBadge(
+                    leading: GlyphBadge(
                       glyph: AppGlyphs.diagnostics,
                       tone: readyCount == 4
-                          ? PrismGlyphTone.data
-                          : PrismGlyphTone.settings,
+                          ? GlyphTone.data
+                          : GlyphTone.settings,
                     ),
                     title: '权限与定位环境',
                     subtitle: readyCount == 4
                         ? '4 / 4 项就绪 · 精确定位、模拟位置、定位服务与悬浮窗'
-                        : '$readyCount / 4 项就绪 · 点按查看缺失项',
-                    subtitleColor: readyCount == 4 ? cs.success : null,
+                        : '$readyCount / 4 项就绪 · 点按补齐缺失项',
+                    subtitleColor: readyCount == 4 ? cs.success : cs.warning,
                     showChevron: true,
                     onPressed: () =>
                         pushPrismPage(context, PermissionsPage(state: state)),
@@ -112,7 +145,7 @@ class HomePage extends StatelessWidget {
     final e = state.engine;
     final cs = context.colorScheme;
     final running = e.running;
-    final accent = running ? cs.okFill : cs.primary;
+    final accent = running ? cs.successFill : cs.primary;
     final progress = e.fixedMode ? 0.0 : e.progress.clamp(0.0, 1.0);
 
     final primaryLabel = !running
@@ -128,13 +161,13 @@ class HomePage extends StatelessWidget {
     final primaryBg = !running
         ? cs.primary
         : state.waitingRouteStart
-        ? cs.okFill
-        : cs.destructive;
+        ? cs.successFill
+        : cs.errorFill;
     final primaryFg = !running
         ? cs.onPrimary
         : state.waitingRouteStart
-        ? cs.onOkFill
-        : cs.onDangerFill;
+        ? cs.onSuccessFill
+        : cs.onErrorFill;
 
     return Card(
       inert: true,
@@ -150,16 +183,25 @@ class HomePage extends StatelessWidget {
               Expanded(
                 child: Text(
                   state.statusLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTextStyle.title3
                       .of(context, emphasized: true)
                       .copyWith(color: cs.onSurface),
                 ),
               ),
-              if (state.engine.running && state.engine.paceVariationActive)
+              const SizedBox(width: 8),
+              if (running && e.paceVariationActive)
                 TonalChip(
                   label: '自然变速',
                   color: cs.primaryContainer,
                   foregroundColor: cs.onPrimaryContainer,
+                )
+              else
+                TonalChip(
+                  label: e.fixedMode ? '定点' : e.activityTitle,
+                  color: cs.secondaryContainer,
+                  foregroundColor: cs.onSecondaryContainer,
                 ),
             ],
           ),
@@ -215,9 +257,9 @@ class HomePage extends StatelessWidget {
               ],
             ),
           ],
-          const SizedBox(height: 16),
-          Row(
-            children: [
+          const SizedBox(height: 14),
+          PrismMetricTray(
+            tiles: [
               PrismMetricTile(
                 label: '距离',
                 value: e.totalDistance.toStringAsFixed(0),
@@ -240,7 +282,10 @@ class HomePage extends StatelessWidget {
               '自然变速中 · 实时 ${e.sampleSpeed().toStringAsFixed(2)} m/s · 实时步频 ${e.effectiveCadence().toStringAsFixed(0)} 步/分',
               style: AppTextStyle.caption1
                   .of(context)
-                  .copyWith(color: cs.primary),
+                  .copyWith(
+                    color: cs.primary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
             ),
           ],
           if (state.lastJumpDistanceMeters != null &&
@@ -259,13 +304,15 @@ class HomePage extends StatelessWidget {
               children: [
                 GlyphIcon(
                   AppGlyphs.routePath,
-                  size: 16,
+                  size: 15,
                   color: cs.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     '待模拟：${state.currentRouteName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: AppTextStyle.caption1
                         .of(context)
                         .copyWith(color: cs.onSurfaceVariant),
@@ -356,117 +403,154 @@ class HomePage extends StatelessWidget {
 
   // ---------------- 地图卡片 ----------------
 
-  Widget _mapCard(BuildContext context) {
+  Widget _mapCard(BuildContext context, {required double height}) {
     final e = state.engine;
     final cs = context.colorScheme;
-    final glass = LiquidGlassScope.of(context);
     Widget badgePill({
       required Glyph glyph,
       required String label,
       required Color color,
       VoidCallback? onTap,
-    }) {
-      final inner = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+    }) => PrismGlassPill(
+      onTap: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GlyphIcon(glyph, size: 15, fill: 1, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: AppTextStyle.caption1
+                .of(context, emphasized: true)
+                .copyWith(color: cs.onSurface),
+          ),
+        ],
+      ),
+    );
+
+    return SizedBox(
+      height: height,
+      child: LiquidGlassGroup(
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            GlyphIcon(glyph, size: 15, fill: 1, color: color),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: AppTextStyle.caption1
-                  .of(context, emphasized: true)
-                  .copyWith(color: cs.onSurface),
+            AmapView(
+              settings: state.maps,
+              points: state.showingTarget ? e.snapshotRoute() : const [],
+              position: state.showingTarget && e.routeSize > 0
+                  ? e.currentCoordinate()
+                  : state.realMapCoordinate,
+              center: state.showingTarget ? null : state.realMapCoordinate,
+              closed: e.closedRoute,
+            ),
+            Positioned(
+              left: 12,
+              bottom: 12,
+              child: badgePill(
+                glyph: state.showingTarget
+                    ? AppGlyphs.homePin
+                    : AppGlyphs.crosshair,
+                label: state.showingTarget ? '模拟位置' : '真实位置',
+                color: state.showingTarget ? cs.primary : cs.successFill,
+              ),
+            ),
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: badgePill(
+                glyph: AppGlyphs.refresh,
+                label: state.locatingReal ? '定位中…' : '刷新定位',
+                color: cs.primary,
+                onTap: e.running || state.locatingReal
+                    ? null
+                    : () {
+                        triggerPrismHaptic(state);
+                        state.locateReal(requestPermission: true);
+                      },
+              ),
             ),
           ],
         ),
-      );
-      final body = glass
-          ? LiquidGlass(style: LiquidGlassStyle.regular(cs), child: inner)
-          : Surface(
-              color: SurfaceLevel.floatingOf(cs).colorOf(cs),
-              shape: AppShape.full,
-              child: inner,
-            );
-      if (onTap == null) return body;
-      return ElasticPress(
-        child: PressRegion(onTap: onTap, child: body),
-      );
-    }
-
-    return SizedBox(
-      height: 244,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          AmapView(
-            settings: state.maps,
-            points: state.showingTarget ? e.snapshotRoute() : const [],
-            position: state.showingTarget && e.routeSize > 0
-                ? e.currentCoordinate()
-                : state.realMapCoordinate,
-            center: state.showingTarget ? null : state.realMapCoordinate,
-            closed: e.closedRoute,
-          ),
-          Positioned(
-            left: 12,
-            bottom: 12,
-            child: badgePill(
-              glyph: state.showingTarget
-                  ? AppGlyphs.homePin
-                  : AppGlyphs.crosshair,
-              label: state.showingTarget ? '模拟位置' : '真实位置',
-              color: state.showingTarget ? cs.primary : cs.okFill,
-            ),
-          ),
-          Positioned(
-            right: 12,
-            bottom: 12,
-            child: badgePill(
-              glyph: AppGlyphs.refresh,
-              label: state.locatingReal ? '定位中…' : '刷新定位',
-              color: cs.primary,
-              onTap: e.running || state.locatingReal
-                  ? null
-                  : () {
-                      triggerPrismHaptic(state);
-                      state.locateReal(requestPermission: true);
-                    },
-            ),
-          ),
-        ],
       ),
     );
   }
 
   void _showHelp(BuildContext context) {
-    showFloatingDialog<void>(
+    showFormSheet<void>(
       context: context,
-      child: AlertDialog(
-        title: '开始使用位置模拟',
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('知道了'),
+      builder: (ctx) => PrismScaffold(
+        bar: buildPrismSheetBar(
+          title: '开始使用位置模拟',
+          actions: [prismCloseButton(ctx)],
+        ),
+        body: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            ctx.listInsets.margin,
+            ctx.sectionsTopPadding,
+            ctx.listInsets.margin,
+            MediaQuery.paddingOf(ctx).bottom + 24,
           ),
-        ],
-        child: const Text(
-          '1. 在「首页 › 权限与定位环境」中允许精确定位，并在开发者选项选择「位置模拟」。\n'
-          '2. 在「路线」中选点保存：单点为定点，多点路线需 ≥30 米。\n'
-          '3. 首页点击「模拟起点」锁定起点，确认后再次点击「开始路线」开始移动。\n'
-          '4. 速度、步频、循环圈数与路线模式在「首页 › 运动参数」中调整。\n'
-          '5. 海拔、报告精度与通道排查在「首页 › 定位输出与海拔」中调整。\n'
-          '6. 退到后台时前台定位服务持续推进；悬浮窗可在其他应用界面直接控制。\n'
-          '7. 主题色、色彩风格、深色模式与液态玻璃开关在「设置 › 外观与主题」。\n\n'
-          '第三方应用可识别标准 Mock 标记，本应用不绕过系统风控。',
+          child: generateSection(
+            atTop: true,
+            last: true,
+            footer: '悬浮控制窗可在后台随时暂停、继续或停止，且点按不会跳回本应用。',
+            items: const [
+              PrismRowCard(
+                leading: GlyphBadge(
+                  glyph: AppGlyphs.diagnostics,
+                  tone: GlyphTone.settings,
+                ),
+                title: '1. 授予权限与模拟位置',
+                subtitle: '在「权限与定位环境」允许精确定位，并在系统开发者选项中选择「位置模拟」。',
+              ),
+              PrismRowCard(
+                leading: GlyphBadge(
+                  glyph: AppGlyphs.routePath,
+                  tone: GlyphTone.connection,
+                ),
+                title: '2. 创建路线或定点',
+                subtitle: '在「路线」中选点保存：单点为定点位置，多点移动路线需不少于 30 米。',
+              ),
+              PrismRowCard(
+                leading: GlyphBadge(
+                  glyph: AppGlyphs.play,
+                  tone: GlyphTone.data,
+                ),
+                title: '3. 两段式平稳启动',
+                subtitle: '点击「模拟起点」锁定起点，确认后再次点击「开始路线」开始沿轨迹移动。',
+              ),
+              PrismRowCard(
+                leading: GlyphBadge(
+                  glyph: AppGlyphs.speed,
+                  tone: GlyphTone.system,
+                ),
+                title: '4. 速度、海拔与扩展能力',
+                subtitle: '参数可在首页下钻调整；NFC 卡片、高德 Key 与外观主题均位于「设置」。',
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// 360° 定点模式虚拟摇杆（纯 `prism_ui` 配色与超椭圆美学；安全卸载不触发同步 notifyListeners）。
+class _DerivedBoolListenable implements ValueListenable<bool> {
+  final Listenable source;
+  final bool Function() getter;
+  const _DerivedBoolListenable(this.source, this.getter);
+
+  @override
+  bool get value => getter();
+
+  @override
+  void addListener(VoidCallback listener) => source.addListener(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => source.removeListener(listener);
+}
+
+/// 360° 虚拟摇杆：配合 `ConnectedButtonGroup` 快速步进控制，精准微调定点坐标。
 class _FixedJoystick extends StatefulWidget {
   final AppState state;
   const _FixedJoystick({required this.state});
@@ -476,195 +560,192 @@ class _FixedJoystick extends StatefulWidget {
 }
 
 class _FixedJoystickState extends State<_FixedJoystick> {
-  static const double _radius = 44.0;
   Offset _knob = Offset.zero;
   bool _dragging = false;
-  int? _lastStepMs;
-  Timer? _holdTimer;
-
-  AppState get state => widget.state;
+  Timer? _timer;
+  int _lastNudge = -1;
+  static const double _radius = 38;
 
   @override
   void dispose() {
-    _holdTimer?.cancel();
-    if (_dragging) {
-      state.engine.releaseJoystick();
-    }
+    _timer?.cancel();
     super.dispose();
   }
 
-  void _onPanStart(DragStartDetails d) {
-    _holdTimer?.cancel();
+  void _update(Offset local) {
+    const center = Offset(52, 52);
+    final delta = local - center;
+    final dist = delta.distance;
+    final clamped = dist > _radius ? delta * (_radius / dist) : delta;
     setState(() {
+      _knob = clamped;
       _dragging = true;
-      _lastStepMs = DateTime.now().millisecondsSinceEpoch;
     });
-    _holdTimer = Timer.periodic(
-      const Duration(milliseconds: 200),
-      (_) => _advance(),
-    );
+    _timer ??= Timer.periodic(const Duration(milliseconds: 220), (_) {
+      final mag = _knob.distance / _radius;
+      if (mag < 0.12) return;
+      final step = math.max(0.8, widget.state.engine.speed * 0.22 * mag);
+      final nx = _knob.dx / _radius;
+      final ny = -_knob.dy / _radius;
+      widget.state.nudgePosition(ny * step, nx * step);
+    });
   }
 
-  void _onPanUpdate(DragUpdateDetails d) {
-    final next = _knob + d.delta;
-    final dist = next.distance;
-    final clamped = dist > _radius ? next / dist * _radius : next;
-    setState(() => _knob = clamped);
-    _advance();
+  void _release() {
+    _timer?.cancel();
+    _timer = null;
+    setState(() {
+      _knob = Offset.zero;
+      _dragging = false;
+    });
   }
 
-  void _onPanEnd([DragEndDetails? _]) {
-    _holdTimer?.cancel();
-    _holdTimer = null;
-    if (mounted) {
-      setState(() {
-        _dragging = false;
-        _knob = Offset.zero;
-      });
-    }
-    state.releaseJoystick();
-  }
-
-  void _advance() {
-    if (!_dragging || _knob.distance < 3) return;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final dt = _lastStepMs == null
-        ? 0.2
-        : ((now - _lastStepMs!) / 1000.0).clamp(0.05, 0.5);
-    _lastStepMs = now;
-    final bearing =
-        (math.atan2(_knob.dx, -_knob.dy) * 180 / math.pi + 360) % 360;
-    final intensity = (_knob.distance / _radius).clamp(0.0, 1.0);
-    state.applyJoystickStep(bearing, intensity, dtSeconds: dt);
+  void _nudge(int idx, double dNorth, double dEast) {
+    triggerPrismHaptic(widget.state);
+    setState(() => _lastNudge = idx);
+    widget.state.nudgePosition(dNorth, dEast);
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final blockLevel = context.raisedSurfaceLevel;
+    const dirs = [
+      (label: '北', dn: 5.0, de: 0.0),
+      (label: '南', dn: -5.0, de: 0.0),
+      (label: '东', dn: 0.0, de: 5.0),
+      (label: '西', dn: 0.0, de: -5.0),
+    ];
     return Surface(
-      color: blockLevel.colorOf(cs),
+      color: SurfaceLevel.block.colorOf(cs),
       shape: AppShape.lg,
-      child: SurfaceScope(
-        level: blockLevel,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              GestureDetector(
-                onPanStart: _onPanStart,
-                onPanUpdate: _onPanUpdate,
-                onPanEnd: _onPanEnd,
-                onPanCancel: _onPanEnd,
-                child: Container(
-                  width: _radius * 2 + 20,
-                  height: _radius * 2 + 20,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: SurfaceLevel.card.colorOf(cs),
-                    border: Border.all(
-                      color: _dragging ? cs.primary : cs.outlineVariant,
-                      width: _dragging ? 1.8 : 1.0,
-                    ),
-                  ),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Positioned(
-                        top: 6,
-                        child: Text(
-                          'N',
-                          style: AppTextStyle.caption2
-                              .of(context, emphasized: true)
-                              .copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ),
-                      Transform.translate(
-                        offset: _knob,
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: cs.primary,
-                            boxShadow: [
-                              BoxShadow(
-                                color: cs.primary.withValues(alpha: 0.32),
-                                blurRadius: 10,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: Center(
-                            child: GlyphIcon(
-                              AppGlyphs.crosshair,
-                              size: 16,
-                              fill: 1,
-                              color: cs.onPrimary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            GestureDetector(
+              onPanStart: (d) => _update(d.localPosition),
+              onPanUpdate: (d) => _update(d.localPosition),
+              onPanEnd: (_) => _release(),
+              onPanCancel: _release,
+              child: Container(
+                width: 104,
+                height: 104,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: SurfaceLevel.card.colorOf(cs),
+                  border: Border.all(
+                    color: _dragging ? cs.primary : cs.outlineVariant,
+                    width: _dragging ? 2.0 : 1.0,
                   ),
                 ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Stack(
+                  alignment: Alignment.center,
                   children: [
-                    Text(
-                      '360° 定位微调摇杆',
-                      style: AppTextStyle.headline.of(context),
+                    Container(
+                      width: 62,
+                      height: 62,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: cs.outlineVariant.withValues(alpha: 0.5),
+                          width: 0.8,
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '按住拖动可沿任意方向按设定速度平移定点；也可使用微调步进。',
-                      style: AppTextStyle.caption1
-                          .of(context)
-                          .copyWith(color: cs.onSurfaceVariant),
+                    Positioned(
+                      top: 6,
+                      child: Text(
+                        'N',
+                        style: AppTextStyle.caption2
+                            .of(context, emphasized: true)
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
                     ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        Chip(
-                          label: '北 +5m',
-                          onPressed: () {
-                            triggerPrismHaptic(state);
-                            state.nudgePosition(5, 0);
-                          },
+                    Positioned(
+                      bottom: 5,
+                      child: Text(
+                        'S',
+                        style: AppTextStyle.caption2
+                            .of(context)
+                            .copyWith(color: cs.onSurfaceVariant.opacity60),
+                      ),
+                    ),
+                    Transform.translate(
+                      offset: _knob,
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: cs.primary,
+                          boxShadow: [
+                            BoxShadow(
+                              color: cs.primary.withValues(alpha: 0.32),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
                         ),
-                        Chip(
-                          label: '南 +5m',
-                          onPressed: () {
-                            triggerPrismHaptic(state);
-                            state.nudgePosition(-5, 0);
-                          },
+                        child: Center(
+                          child: GlyphIcon(
+                            AppGlyphs.crosshair,
+                            size: 16,
+                            fill: 1,
+                            color: cs.onPrimary,
+                          ),
                         ),
-                        Chip(
-                          label: '东 +5m',
-                          onPressed: () {
-                            triggerPrismHaptic(state);
-                            state.nudgePosition(0, 5);
-                          },
-                        ),
-                        Chip(
-                          label: '西 +5m',
-                          onPressed: () {
-                            triggerPrismHaptic(state);
-                            state.nudgePosition(0, -5);
-                          },
-                        ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('360° 定位微调摇杆', style: AppTextStyle.headline.of(context)),
+                  const SizedBox(height: 3),
+                  Text(
+                    '拖动按当前速度连续平移，或点按下方步进 5 米。',
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 10),
+                  ConnectedButtonGroup(
+                    children: [
+                      for (var i = 0; i < dirs.length; i++)
+                        Expanded(
+                          child: ConnectedButton(
+                            selected: _lastNudge == i,
+                            first: i == 0,
+                            last: i == dirs.length - 1,
+                            outer: AppCorner.full,
+                            inner: AppCorner.xs,
+                            background: SurfaceLevel.card.colorOf(cs),
+                            semanticLabel: '${dirs[i].label} +5m',
+                            onTap: () => _nudge(i, dirs[i].dn, dirs[i].de),
+                            builder: (fg) => SizedBox(
+                              height: 34,
+                              child: Center(
+                                child: Text(
+                                  dirs[i].label,
+                                  style: AppTextStyle.footnote
+                                      .of(context, emphasized: true)
+                                      .copyWith(color: fg),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

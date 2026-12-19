@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:position_simulator/src/core/nfc_card.dart';
 import 'package:position_simulator/src/platform/native_bridge.dart';
@@ -24,6 +23,22 @@ void main() {
     expect(app.single.kind, 'app');
     expect(app.single.value, 'com.example.campusrun');
   });
+
+  test(
+    'URI NDEF supports custom app schemes and rejects unsafe local URIs',
+    () {
+      final bytes = NdefCodec.uri('campus://checkin?spot=gate-2');
+      expect(
+        NdefCodec.decode(bytes).single.value,
+        'campus://checkin?spot=gate-2',
+      );
+      expect(
+        () => NdefCodec.uri('file:///sdcard/private.txt'),
+        throwsArgumentError,
+      );
+      expect(() => NdefCodec.uri('javascript:alert(1)'), throwsArgumentError);
+    },
+  );
 
   test('NDEF multi-record message merges text and application records', () {
     final a = NdefCodec.text('CAMPUS-RUN');
@@ -72,12 +87,77 @@ void main() {
     expect(actions.first['value'], 'alipay://nfc/app?id=12345');
     expect(actions.first['package'], 'com.eg.android.AlipayGphone');
     expect(actions[1], {
+      'type': 'uri',
+      'value': url,
+      'package': 'com.eg.android.AlipayGphone',
+    });
+    expect(actions.last, {
       'type': 'package',
       'value': 'com.eg.android.AlipayGphone',
     });
-    expect(actions.any((a) => a['value'] == url), isTrue);
-    expect(actions.last['value'], url);
   });
+
+  test(
+    'direct custom-scheme URI is used for the in-app page before AAR launch',
+    () {
+      final card = NfcCard(
+        id: 'c-scheme',
+        name: '校园打卡标签',
+        bytes: const [],
+        records: const [
+          NdefRecordView('uri', 'campus://checkin?spot=gate-2'),
+          NdefRecordView('app', 'com.example.campus'),
+        ],
+      );
+      final actions = card.autoActions;
+      expect(actions.first, {
+        'type': 'uri',
+        'value': 'campus://checkin?spot=gate-2',
+        'package': 'com.example.campus',
+      });
+      expect(actions.last, {'type': 'package', 'value': 'com.example.campus'});
+      expect(card.actionSummary, '应用内页面 → 应用首页兜底');
+    },
+  );
+
+  test('App Link page is tried before package home fallback', () {
+    final card = NfcCard(
+      id: 'c-applink',
+      name: '操场签到',
+      bytes: const [],
+      records: const [
+        NdefRecordView('uri', 'https://campus.example.edu/checkin?place=track'),
+        NdefRecordView('app', 'com.example.campus'),
+      ],
+    );
+    final actions = card.autoActions;
+    expect(
+      actions.first['value'],
+      'https://campus.example.edu/checkin?place=track',
+    );
+    expect(actions.first['package'], 'com.example.campus');
+    expect(actions.last['type'], 'package');
+  });
+
+  test(
+    'text deep links work while dangerous local URI schemes are ignored',
+    () {
+      final card = NfcCard(
+        id: 'c-text',
+        name: '文字深链',
+        bytes: const [],
+        records: const [
+          NdefRecordView('text', 'campus://library/book/42'),
+          NdefRecordView('uri', 'file:///sdcard/private.txt'),
+          NdefRecordView('uri', 'javascript:alert(1)'),
+        ],
+      );
+      final actions = card.autoActions;
+      expect(actions, [
+        {'type': 'uri', 'value': 'campus://library/book/42'},
+      ]);
+    },
+  );
 
   test('NfcCard json roundtrip keeps bytes and records', () {
     final card = NfcCard(
@@ -125,4 +205,45 @@ void main() {
     expect(s.nfcCards, isEmpty);
     s.dispose();
   });
+
+  test(
+    'AppState starts NFC writing and reflects native write completion',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      const channel = MethodChannel('com.positionsimulator/native');
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            if (call.method == 'getStatus') {
+              return {'hasNfc': true, 'nfcEnabled': true};
+            }
+            if (call.method == 'nfcPrepareWrite') return {'ok': true};
+            return true;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      final s = AppState(autoLocate: false);
+      await s.init();
+      final res = await s.nfcWriteTag(
+        content: 'https://example.com/campus/checkin',
+        uriMode: true,
+      );
+      expect(res['ok'], isTrue);
+      expect(s.nfcWriting, isTrue);
+      expect(calls.any((c) => c.method == 'nfcPrepareWrite'), isTrue);
+      NativeBridge.onEvent?.call('nfcWriteResult', {
+        'ok': true,
+        'message': '写入成功，已读回核验',
+      });
+      expect(s.nfcWriting, isFalse);
+      expect(s.nfcWriteStatus, contains('写入成功'));
+      await s.nfcCancelWrite();
+      expect(s.nfcWriting, isFalse);
+      s.dispose();
+    },
+  );
 }

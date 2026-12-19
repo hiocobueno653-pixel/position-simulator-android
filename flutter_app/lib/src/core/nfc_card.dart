@@ -94,75 +94,153 @@ class NfcCard {
     return records.map((r) => '${r.label} · ${r.display}').join('  |  ');
   }
 
-  /// 可自动执行的动作：网址 → 打开链接（含 deeplink 应用跳转）；应用 → 直接拉起。
-  /// 顺序：真实 deeplink（带目标包名）→ 应用记录（直接拉起）→ 原 HTTPS 链接（兜底）。
+  /// 可自动执行的动作（按“最可能打开应用内指定页面”的顺序排列）：
+  /// 1. 卡片直接携带或从跳转参数中解析出的自定义 Scheme / Android intent URI；
+  /// 2. 原始 HTTP(S) App Link（附带同卡 AAR 包名，原生端先限定包名尝试直达，再回退通用浏览器）；
+  /// 3. 同卡 Android Application Record 包名，仅在链接全部不可用时启动应用首页兜底。
   List<Map<String, String>> get autoActions {
-    final deepLinks = <Map<String, String>>[];
-    final packages = <Map<String, String>>[];
-    final urls = <Map<String, String>>[];
+    final deepLinks = <String>[];
+    final urls = <String>[];
     final appPackages = [
       for (final r in records)
         if (r.kind == 'app' && r.value.trim().isNotEmpty) r.value.trim(),
     ];
+    final packageHint = appPackages.length == 1 ? appPackages.first : null;
+
+    void addUri(String raw, {required bool preferDeepLink}) {
+      final v = raw.trim();
+      if (!_isLaunchableUri(v)) return;
+      final u = Uri.tryParse(v)!;
+      final scheme = u.scheme.toLowerCase();
+      final isWeb = scheme == 'http' || scheme == 'https';
+      if (preferDeepLink || !isWeb) {
+        deepLinks.add(v);
+      } else {
+        urls.add(v);
+      }
+    }
+
+    void extractWrappedLinks(String value) {
+      final uri = Uri.tryParse(value);
+      if (uri == null) return;
+      const keys = [
+        'scheme',
+        'deeplink',
+        'deep_link',
+        'deepLink',
+        'applink',
+        'open_url',
+        'openUrl',
+        'target',
+        'url',
+        'redirect',
+        'redirect_url',
+        'redirectUrl',
+        'fallback',
+      ];
+      for (final entry in uri.queryParametersAll.entries) {
+        final key = keys.firstWhere(
+          (k) => k.toLowerCase() == entry.key.toLowerCase(),
+          orElse: () => '',
+        );
+        if (key.isEmpty) continue;
+        for (final candidate in entry.value) {
+          final trimmed = candidate.trim();
+          final parsed = Uri.tryParse(trimmed);
+          if (parsed == null || !_isLaunchableUri(trimmed)) continue;
+          final scheme = parsed.scheme.toLowerCase();
+          // 查询参数里的自定义 Scheme / intent:// 才是应用内页面入口；
+          // 同域 http(s) 链接去重后作为网页兜底。
+          if (scheme != 'http' && scheme != 'https') {
+            deepLinks.add(trimmed);
+          } else if (trimmed != value) {
+            urls.add(trimmed);
+          }
+        }
+      }
+    }
+
     for (final r in records) {
       if (r.kind == 'uri' && r.value.trim().isNotEmpty) {
         final v = r.value.trim();
-        // 支付宝等「碰一下」NFC 标签的网址带 ?scheme=alipay%3A%2F%2F...，其真实深链在 scheme 参数里。
-        // 先尝试该深链直接打开对应 App（同时带上同卡的应用包名，只让对应 App 处理）。
-        final deep = _deepLinkFromUri(v);
-        if (deep != null) {
-          deepLinks.add({
-            'type': 'uri',
-            'value': deep,
-            if (appPackages.isNotEmpty) 'package': appPackages.first,
-          });
-        }
-        urls.add({'type': 'uri', 'value': v});
-      } else if (r.kind == 'app' && r.value.trim().isNotEmpty) {
-        packages.add({'type': 'package', 'value': r.value.trim()});
+        extractWrappedLinks(v);
+        addUri(v, preferDeepLink: false);
       } else if (r.kind == 'text') {
         final v = r.value.trim();
-        final u = Uri.tryParse(v);
-        if (u != null &&
-            (u.scheme == 'http' || u.scheme == 'https') &&
-            u.host.isNotEmpty) {
-          urls.add({'type': 'uri', 'value': v});
-        }
+        if (!_isLaunchableUri(v)) continue;
+        extractWrappedLinks(v);
+        addUri(v, preferDeepLink: false);
       }
     }
-    return [...deepLinks, ...packages, ...urls];
+
+    final actions = <Map<String, String>>[];
+    final seen = <String>{};
+    void addAction(Map<String, String> action) {
+      final key =
+          '${action['type']}|${action['value']}|${action['package'] ?? ''}';
+      if (seen.add(key)) actions.add(action);
+    }
+
+    for (final link in deepLinks) {
+      addAction({'type': 'uri', 'value': link, 'package': ?packageHint});
+    }
+    for (final link in urls) {
+      addAction({'type': 'uri', 'value': link, 'package': ?packageHint});
+    }
+    for (final pkg in appPackages) {
+      addAction({'type': 'package', 'value': pkg});
+    }
+    return actions;
   }
 
-  static String? _deepLinkFromUri(String value) {
-    try {
-      final uri = Uri.tryParse(value);
-      if (uri == null) return null;
-      for (final key in ['scheme', 'url', 'target']) {
-        final candidate = uri.queryParameters[key]?.trim();
-        if (candidate == null || candidate.isEmpty) continue;
-        final u = Uri.tryParse(candidate);
-        if (u != null &&
-            u.scheme.isNotEmpty &&
-            u.scheme != 'http' &&
-            u.scheme != 'https') {
-          return candidate;
-        }
-      }
-    } catch (_) {
-      // 非法 URL 不应让整张卡片无法运行
+  static const _blockedSchemes = {
+    'file',
+    'content',
+    'javascript',
+    'data',
+    'blob',
+    'about',
+    'android.resource',
+  };
+
+  static bool _isLaunchableUri(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty || trimmed.length > 8192) return false;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return false;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme.isEmpty || _blockedSchemes.contains(scheme)) return false;
+    if (scheme == 'http' || scheme == 'https') return uri.host.isNotEmpty;
+    if (scheme == 'intent') {
+      return trimmed.toLowerCase().endsWith(';end');
     }
-    return null;
+    return RegExp(r'^[a-z][a-z0-9+.-]*$').hasMatch(scheme);
   }
 
   bool get canAutoRun => autoActions.isNotEmpty;
 
   String get actionSummary {
-    final list = <String>[];
-    for (final r in records) {
-      if (r.kind == 'uri') list.add('打开链接');
-      if (r.kind == 'app') list.add('启动 ${r.value}');
-    }
-    return list.isEmpty ? '仅查看文字' : list.join(' → ');
+    final actions = autoActions;
+    if (actions.isEmpty) return '仅查看内容';
+    final hasDirect = actions.any(
+      (a) =>
+          a['type'] == 'uri' &&
+          !a['value']!.startsWith('http://') &&
+          !a['value']!.startsWith('https://'),
+    );
+    final hasWeb = actions.any(
+      (a) =>
+          a['type'] == 'uri' &&
+          (a['value']!.startsWith('http://') ||
+              a['value']!.startsWith('https://')),
+    );
+    final hasApp = actions.any((a) => a['type'] == 'package');
+    final parts = <String>[
+      if (hasDirect) '应用内页面',
+      if (hasWeb) hasDirect ? '网页兜底' : '打开链接 / App Link',
+      if (hasApp) hasWeb || hasDirect ? '应用首页兜底' : '启动应用',
+    ];
+    return parts.join(' → ');
   }
 
   String get sizeText => '${bytes.length} 字节 NDEF';
@@ -222,12 +300,8 @@ class NdefCodec {
 
   static Uint8List uri(String value) {
     final v = value.trim();
-    final uri = Uri.tryParse(v);
-    if (uri == null ||
-        (uri.scheme.toLowerCase() != 'http' &&
-            uri.scheme.toLowerCase() != 'https') ||
-        uri.host.isEmpty) {
-      throw ArgumentError('请输入有效的 http 或 https 网址');
+    if (!NfcCard._isLaunchableUri(v)) {
+      throw ArgumentError('请输入有效的 http/https 网址、应用深链或 Android Intent URI');
     }
     var best = 0;
     for (var i = 1; i < prefixes.length; i++) {

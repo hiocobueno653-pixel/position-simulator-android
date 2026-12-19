@@ -237,7 +237,6 @@ class _AmapViewState extends State<AmapView> {
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final glass = LiquidGlassScope.of(context);
     return ListenableBuilder(
       listenable: widget.settings,
       builder: (context, _) {
@@ -254,9 +253,9 @@ class _AmapViewState extends State<AmapView> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const PrismGlyphBadge(
+                      const GlyphBadge(
                         glyph: AppGlyphs.map,
-                        tone: PrismGlyphTone.connection,
+                        tone: GlyphTone.connection,
                       ),
                       const SizedBox(height: 10),
                       Text(
@@ -276,12 +275,14 @@ class _AmapViewState extends State<AmapView> {
                             .copyWith(color: cs.onSurfaceVariant),
                       ),
                       const SizedBox(height: 14),
-                      TonalButton(
-                        label: settings.consent ? '填写高德 Key' : '阅读说明并启用',
-                        glyph: AppGlyphs.map,
-                        onPressed: () => settings.consent
-                            ? showAmapSettings(context, settings)
-                            : requestMapConsent(context, settings),
+                      ElasticPress(
+                        child: TonalButton(
+                          label: settings.consent ? '填写高德 Key' : '阅读说明并启用',
+                          glyph: AppGlyphs.map,
+                          onPressed: () => settings.consent
+                              ? showAmapSettings(context, settings)
+                              : requestMapConsent(context, settings),
+                        ),
                       ),
                     ],
                   ),
@@ -293,8 +294,8 @@ class _AmapViewState extends State<AmapView> {
 
         Widget mapToggle = SizedBox(
           width: 124,
-          child: SurfaceScope(
-            level: SurfaceLevel.page,
+          child: PrismGlassPill(
+            padding: const EdgeInsets.all(2),
             child: SegmentedControl<bool>(
               segments: const [(false, '标准'), (true, '卫星')],
               value: settings.satellite,
@@ -303,39 +304,14 @@ class _AmapViewState extends State<AmapView> {
           ),
         );
 
-        Widget settingsBtn = ElasticPress(
-          child: PressRegion(
-            onTap: () => showAmapSettings(context, settings),
-            child: glass
-                ? LiquidGlass(
-                    style: LiquidGlassStyle.regular(cs),
-                    child: SizedBox.square(
-                      dimension: 36,
-                      child: Center(
-                        child: GlyphIcon(
-                          AppGlyphs.gear,
-                          size: 18,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                    ),
-                  )
-                : DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: SurfaceLevel.floatingOf(cs).colorOf(cs),
-                      shape: AppShape.full,
-                    ),
-                    child: SizedBox.square(
-                      dimension: 36,
-                      child: Center(
-                        child: GlyphIcon(
-                          AppGlyphs.gear,
-                          size: 18,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                    ),
-                  ),
+        Widget settingsBtn = PrismGlassPill(
+          padding: EdgeInsets.zero,
+          onTap: () => showAmapSettings(context, settings),
+          child: SizedBox.square(
+            dimension: 38,
+            child: Center(
+              child: GlyphIcon(AppGlyphs.gear, size: 18, color: cs.onSurface),
+            ),
           ),
         );
 
@@ -357,13 +333,12 @@ class _AmapViewState extends State<AmapView> {
             ),
             Positioned(
               top: widget.controlsTopInset,
-              right: 12,
-              child: mapToggle,
-            ),
-            Positioned(
-              top: widget.controlsTopInset,
               left: 12,
-              child: settingsBtn,
+              right: 12,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [settingsBtn, mapToggle],
+              ),
             ),
             if (_error != null)
               Positioned(
@@ -405,38 +380,102 @@ Future<void> requestMapConsent(
   BuildContext context,
   AmapSettings settings,
 ) async {
-  final agreed = await showFloatingDialog<bool>(
+  final agreed = await showFormSheet<bool>(
     context: context,
-    child: AlertDialog(
-      title: '使用高德地图',
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('暂不使用'),
+    builder: (ctx) {
+      final cs = ctx.colorScheme;
+      return PrismScaffold(
+        bar: buildPrismSheetBar(
+          title: '使用高德地图',
+          actions: [prismCloseButton(ctx)],
         ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('同意并继续'),
+        body: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            ctx.listInsets.margin,
+            ctx.listInsets.margin,
+            ctx.listInsets.margin,
+            MediaQuery.paddingOf(ctx).bottom + 24,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              Card(
+                inert: true,
+                radius: AppCorner.xl,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 10,
+                  children: [
+                    Row(
+                      children: [
+                        const GlyphBadge(
+                          glyph: AppGlyphs.map,
+                          tone: GlyphTone.connection,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '地图服务与隐私说明',
+                            style: AppTextStyle.headline.of(ctx),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '标准／卫星地图、地点搜索与离线地图由高德地图 SDK 提供。启用后会向高德传输地图浏览区域、搜索词、IP 地址及 SDK 所需的设备／系统信息。',
+                      style: AppTextStyle.subheadline
+                          .of(ctx)
+                          .copyWith(color: cs.onSurfaceVariant),
+                    ),
+                    Text(
+                      '本应用不内置高德 Key，同意后需在本机填写自己申请且绑定包名与 SHA1 的 32 位 Android SDK Key。路线和运行记录仅保存在本机。',
+                      style: AppTextStyle.footnote
+                          .of(ctx)
+                          .copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              ElasticPress(
+                child: TonalButton(
+                  label: '查看高德隐私政策',
+                  glyph: AppGlyphs.info,
+                  onPressed: () => NativeBridge.call(
+                    'openUrl',
+                    'https://lbs.amap.com/pages/privacy/',
+                  ),
+                ),
+              ),
+              Row(
+                spacing: 10,
+                children: [
+                  Expanded(
+                    child: PrismActionButton(
+                      label: '暂不使用',
+                      height: 48,
+                      backgroundColor: cs.surfaceContainerHigh,
+                      foregroundColor: cs.onSurface,
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: PrismActionButton(
+                      label: '同意并继续',
+                      height: 48,
+                      glyph: AppGlyphs.map,
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-      ],
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '标准／卫星地图和地点搜索由北京高德图强科技有限公司的高德地图 SDK 提供。使用时会向高德传输浏览区域、搜索词、IP 地址及 SDK 所需的设备／系统信息。\n\n本应用不内置高德 Key，同意后请自行填写你的高德 Android SDK Key；路线和运行记录保存在本机。不同意仍可使用坐标和已有路线模拟。',
-          ),
-          const SizedBox(height: 10),
-          TextButton(
-            onPressed: () => NativeBridge.call(
-              'openUrl',
-              'https://lbs.amap.com/pages/privacy/',
-            ),
-            child: const Text('查看高德隐私政策'),
-          ),
-        ],
-      ),
-    ),
+      );
+    },
   );
   if (agreed == true) await settings.setConsent(true);
 }

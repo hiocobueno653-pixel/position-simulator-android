@@ -26,7 +26,8 @@ class _PositionSimulatorAppState extends State<PositionSimulatorApp> {
   late String _themeSignature;
 
   String get _themeSignatureOfState =>
-      '${state.seedColorValue}/${state.colorStyleIndex}/${state.themeModeIndex}/${state.reduceTransparency}';
+      '${state.seedColorValue}/${state.colorStyleIndex}/${state.themeModeIndex}/'
+      '${state.reduceTransparency}/${state.pureBlackDark}/${state.ultraGlass}';
 
   @override
   void initState() {
@@ -75,11 +76,14 @@ class _PositionSimulatorAppState extends State<PositionSimulatorApp> {
         seedColor: seed,
         brightness: Brightness.dark,
         style: style,
+        pureBlack: state.pureBlackDark,
       ),
       themeMode: themeModeOfIndex(state.themeModeIndex),
       liquidGlass: state.reduceTransparency
           ? null
-          : LiquidGlassQuality.standard,
+          : (state.ultraGlass
+                ? LiquidGlassQuality.ultra
+                : LiquidGlassQuality.standard),
       bannerTopInset: bannerBarClearance,
       localizationsDelegates: const [AppUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
