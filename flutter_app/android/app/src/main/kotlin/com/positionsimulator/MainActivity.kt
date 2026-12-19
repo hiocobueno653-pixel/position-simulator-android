@@ -583,39 +583,46 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                         val pkg = (m["package"] as? String)?.trim().orEmpty()
                         // 1) 有同卡的应用包名时：先把 Intent 限定到该包（如支付宝的 alipay://nfc/app）
                         if (pkg.isNotEmpty()) {
-                            try {
-                                val targeted = Intent(Intent.ACTION_VIEW, uri)
-                                    .addCategory(Intent.CATEGORY_BROWSABLE)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    .setPackage(pkg)
-                                startActivity(targeted)
-                                return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
-                            } catch (e: Exception) {
-                                // 该包不能处理这条链接，继续走通用解析
-                                errors.add("深链失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+                            val targeted = Intent(Intent.ACTION_VIEW, uri)
+                                .addCategory(Intent.CATEGORY_BROWSABLE)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                .setPackage(pkg)
+                            val canTarget = packageManager.queryIntentActivities(targeted, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
+                            if (canTarget) {
+                                try {
+                                    startActivity(targeted)
+                                    return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
+                                } catch (e: Exception) {
+                                    errors.add("深链失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+                                }
+                            } else {
+                                errors.add("该应用不支持深链：$value")
                             }
                         }
-                        // 2) 不带 resolveActivity 预判（Android 11+ 包可见性会误报 null），直接 startActivity。
+                        // 2) 通用解析（Manifest 的 <queries> 已声明 https/http/alipay，query 可信）。
                         val intent = Intent(Intent.ACTION_VIEW, uri)
                             .addCategory(Intent.CATEGORY_BROWSABLE)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        try {
-                            startActivity(intent)
-                            return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
-                        } catch (e: Exception) {
-                            // 3) 仍失败时让系统弹出选择器，由用户选择浏览器 / 应用。
-                            errors.add("链接解析失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
-                            val chooser = Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), null)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(chooser)
-                            return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
+                        if (packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()) {
+                            try {
+                                startActivity(intent)
+                                return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
+                            } catch (e: Exception) {
+                                errors.add("链接解析失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+                            }
+                        } else {
+                            errors.add("没有可处理该链接的应用：$value")
                         }
                     }
                     "package" -> {
                         val intent = packageManager.getLaunchIntentForPackage(value)
                         if (intent != null) {
-                            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            return mapOf("ok" to 1, "notes" to listOf("已启动应用 $value"))
+                            try {
+                                startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                return mapOf("ok" to 1, "notes" to listOf("已启动应用 $value"))
+                            } catch (e: Exception) {
+                                errors.add("启动应用失败：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+                            }
                         }
                         // 包可见性受限时退回显式 LAUNCHER intent 并直接尝试，不再先 resolveActivity。
                         val launch = Intent(Intent.ACTION_MAIN)
