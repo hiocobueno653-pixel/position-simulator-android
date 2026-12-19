@@ -54,96 +54,102 @@ class _RoutesPageState extends State<RoutesPage> {
           ),
         ],
       ),
-      body: PrismScrollBody(
-        children: [
-          Text(
-            '在地图上选点保存为可复用的路线；单个点保存为定点位置。',
-            style: AppTextStyle.footnote
-                .of(context)
-                .copyWith(color: cs.onSurfaceVariant),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              TonalButton(
-                glyph: AppGlyphs.map,
-                label: '地图新建',
-                onPressed: () => _newMap(context),
-              ),
-              TonalButton(
-                glyph: AppGlyphs.compass,
-                label: '坐标新建',
-                onPressed: () => _newByCoord(context),
-              ),
-              TonalButton(
-                glyph: AppGlyphs.importDoc,
-                label: '导入 GPX',
-                onPressed: () => _importGpx(context),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SearchField(
-            controller: _search,
-            fill: SurfaceLevel.card.colorOf(cs),
-            hintText: '搜索路线名称或备注',
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: kSegmentedOverhang / 2,
+      body: AppStateListener(
+        state: state,
+        builder: (context) => PrismScrollBody(
+          children: [
+            Text(
+              '在地图上选点保存为可复用的路线；单个点保存为定点位置。',
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(color: cs.onSurfaceVariant),
             ),
-            child: SegmentedControl<int>(
-              segments: const [(0, '全部'), (1, '收藏'), (2, '路线'), (3, '定点')],
-              value: _filter,
-              onChanged: (v) {
-                triggerPrismHaptic(state);
-                setState(() => _filter = v);
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (routes.isEmpty)
-            Card(
-              inert: true,
-              radius: AppCorner.xl,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-              child: SizedBox(
-                width: double.infinity,
-                child: Column(
-                  children: [
-                    const PrismGlyphBadge(
-                      glyph: AppGlyphs.routePath,
-                      tone: PrismGlyphTone.data,
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      state.routes.isEmpty ? '还没有保存的路线' : '没有匹配的路线',
-                      style: AppTextStyle.headline.of(context),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      state.routes.isEmpty
-                          ? '点击上方「地图新建」或「导入 GPX」添加首条路线。'
-                          : '尝试更换关键词或切换筛选条件。',
-                      textAlign: TextAlign.center,
-                      style: AppTextStyle.footnote
-                          .of(context)
-                          .copyWith(color: cs.onSurfaceVariant),
-                    ),
-                  ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TonalButton(
+                  glyph: AppGlyphs.map,
+                  label: '地图新建',
+                  onPressed: () => _newMap(context),
                 ),
-              ),
-            )
-          else
-            generateSection(
-              title: '已保存（${routes.length}）',
-              items: [for (final r in routes) _routeRow(context, r)],
+                TonalButton(
+                  glyph: AppGlyphs.compass,
+                  label: '坐标新建',
+                  onPressed: () => _newByCoord(context),
+                ),
+                TonalButton(
+                  glyph: AppGlyphs.importDoc,
+                  label: '导入 GPX',
+                  onPressed: () => _importGpx(context),
+                ),
+              ],
             ),
-        ],
+            const SizedBox(height: 14),
+            SearchField(
+              controller: _search,
+              fill: SurfaceLevel.card.colorOf(cs),
+              hintText: '搜索路线名称或备注',
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: kSegmentedOverhang / 2,
+              ),
+              child: SegmentedControl<int>(
+                segments: const [(0, '全部'), (1, '收藏'), (2, '路线'), (3, '定点')],
+                value: _filter,
+                onChanged: (v) {
+                  triggerPrismHaptic(state);
+                  setState(() => _filter = v);
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (routes.isEmpty)
+              Card(
+                inert: true,
+                radius: AppCorner.xl,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 28,
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    children: [
+                      const PrismGlyphBadge(
+                        glyph: AppGlyphs.routePath,
+                        tone: PrismGlyphTone.data,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        state.routes.isEmpty ? '还没有保存的路线' : '没有匹配的路线',
+                        style: AppTextStyle.headline.of(context),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        state.routes.isEmpty
+                            ? '点击上方「地图新建」或「导入 GPX」添加首条路线。'
+                            : '尝试更换关键词或切换筛选条件。',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              generateSection(
+                title: '已保存（${routes.length}）',
+                items: [for (final r in routes) _routeRow(context, r)],
+              ),
+          ],
+        ),
       ),
     );
   }

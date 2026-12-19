@@ -28,9 +28,9 @@ class DiagnosticsPage extends StatelessWidget {
           ),
         ],
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           final n = state.native;
           final rows = <List<String>>[
             ['SDK', '${n['sdkInt'] ?? '-'}'],

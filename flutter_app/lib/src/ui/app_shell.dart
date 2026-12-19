@@ -53,55 +53,55 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final s = widget.state;
     final cs = context.colorScheme;
     final dockInset = NavigationDock.insetOf(context);
-    return ListenableBuilder(
-      listenable: s,
-      builder: (context, _) {
-        return Surface(
-          color: SurfaceLevel.page.colorOf(cs),
-          child: BottomInsetScope(
-            inset: dockInset,
-            child: Stack(
-              fit: StackFit.expand,
+    return Surface(
+      color: SurfaceLevel.page.colorOf(cs),
+      child: BottomInsetScope(
+        inset: dockInset,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            IndexedStack(
+              index: _index,
               children: [
-                IndexedStack(
-                  index: _index,
-                  children: [
-                    PageActivityScope(
-                      isActive: _index == 0,
-                      child: HomePage(state: s),
-                    ),
-                    PageActivityScope(
-                      isActive: _index == 1,
-                      child: RoutesPage(state: s),
-                    ),
-                    PageActivityScope(
-                      isActive: _index == 2,
-                      child: HistoryPage(state: s),
-                    ),
-                    PageActivityScope(
-                      isActive: _index == 3,
-                      child: SettingsPage(state: s),
-                    ),
-                  ],
+                PageActivityScope(
+                  isActive: _index == 0,
+                  child: HomePage(state: s),
                 ),
-                if (s.overlayVisible) InAppFloatingControls(state: s),
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: NavigationDock(
-                    destinations: _destinations,
-                    selectedIndex: _index,
-                    onSelected: (next) {
-                      if (next == _index) return;
-                      triggerPrismHaptic(s);
-                      setState(() => _index = next);
-                    },
-                  ),
+                PageActivityScope(
+                  isActive: _index == 1,
+                  child: RoutesPage(state: s),
+                ),
+                PageActivityScope(
+                  isActive: _index == 2,
+                  child: HistoryPage(state: s),
+                ),
+                PageActivityScope(
+                  isActive: _index == 3,
+                  child: SettingsPage(state: s),
                 ),
               ],
             ),
-          ),
-        );
-      },
+            AppStateListener(
+              state: s,
+              builder: (context) => s.overlayVisible
+                  ? InAppFloatingControls(state: s)
+                  : const SizedBox.shrink(),
+            ),
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: NavigationDock(
+                destinations: _destinations,
+                selectedIndex: _index,
+                onSelected: (next) {
+                  if (next == _index) return;
+                  triggerPrismHaptic(s);
+                  setState(() => _index = next);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

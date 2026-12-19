@@ -41,88 +41,94 @@ class HistoryPage extends StatelessWidget {
             ),
         ],
       ),
-      body: PrismScrollBody(
-        children: [
-          Card(
-            inert: true,
-            radius: AppCorner.xl,
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '总里程 · 公里',
-                  style: AppTextStyle.caption1
-                      .of(context, emphasized: true)
-                      .copyWith(color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  km,
-                  style: AppTextStyle.display
-                      .of(context, emphasized: true)
-                      .copyWith(
-                        color: cs.primary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    PrismMetricTile(
-                      label: '次数',
-                      value: '${summary.totalSessions}',
-                      unit: '次',
-                    ),
-                    PrismMetricTile(
-                      label: '步数',
-                      value: '${summary.totalSteps}',
-                      unit: '步',
-                    ),
-                    PrismMetricTile(
-                      label: '时长',
-                      value: state.durationText(summary.totalDurationSeconds),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          if (state.records.isEmpty)
+      body: AppStateListener(
+        state: state,
+        builder: (context) => PrismScrollBody(
+          children: [
             Card(
               inert: true,
               radius: AppCorner.xl,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 30),
-              child: SizedBox(
-                width: double.infinity,
-                child: Column(
-                  children: [
-                    const PrismGlyphBadge(
-                      glyph: AppGlyphs.historyClock,
-                      tone: PrismGlyphTone.data,
-                    ),
-                    const SizedBox(height: 10),
-                    Text('暂无运行记录', style: AppTextStyle.headline.of(context)),
-                    const SizedBox(height: 4),
-                    Text(
-                      '每次模拟结束后会自动在本机记录里程、步数、圈数与耗时。',
-                      textAlign: TextAlign.center,
-                      style: AppTextStyle.footnote
-                          .of(context)
-                          .copyWith(color: cs.onSurfaceVariant),
-                    ),
-                  ],
-                ),
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '总里程 · 公里',
+                    style: AppTextStyle.caption1
+                        .of(context, emphasized: true)
+                        .copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    km,
+                    style: AppTextStyle.display
+                        .of(context, emphasized: true)
+                        .copyWith(
+                          color: cs.primary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      PrismMetricTile(
+                        label: '次数',
+                        value: '${summary.totalSessions}',
+                        unit: '次',
+                      ),
+                      PrismMetricTile(
+                        label: '步数',
+                        value: '${summary.totalSteps}',
+                        unit: '步',
+                      ),
+                      PrismMetricTile(
+                        label: '时长',
+                        value: state.durationText(summary.totalDurationSeconds),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            )
-          else
-            generateSection(
-              title: '历史明细（${state.records.length}）',
-              footer: '记录仅保存在本机，支持导出标准 CSV 表格。',
-              items: [for (final r in state.records) _recordCard(context, r)],
             ),
-        ],
+            const SizedBox(height: 14),
+            if (state.records.isEmpty)
+              Card(
+                inert: true,
+                radius: AppCorner.xl,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 30,
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    children: [
+                      const PrismGlyphBadge(
+                        glyph: AppGlyphs.historyClock,
+                        tone: PrismGlyphTone.data,
+                      ),
+                      const SizedBox(height: 10),
+                      Text('暂无运行记录', style: AppTextStyle.headline.of(context)),
+                      const SizedBox(height: 4),
+                      Text(
+                        '每次模拟结束后会自动在本机记录里程、步数、圈数与耗时。',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              generateSection(
+                title: '历史明细（${state.records.length}）',
+                footer: '记录仅保存在本机，支持导出标准 CSV 表格。',
+                items: [for (final r in state.records) _recordCard(context, r)],
+              ),
+          ],
+        ),
       ),
     );
   }

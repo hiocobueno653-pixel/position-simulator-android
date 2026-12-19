@@ -20,9 +20,9 @@ class OutputSettingsPage extends StatelessWidget {
         rootPage: false,
         leading: prismBackButton(context),
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           final e = state.engine;
           final hasTerrainPoints = e.snapshotRoute().any(
             (p) => p.altitude != null,

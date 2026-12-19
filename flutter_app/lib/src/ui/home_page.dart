@@ -33,9 +33,9 @@ class HomePage extends StatelessWidget {
           ),
         ],
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           final e = state.engine;
           final cs = context.colorScheme;
           final readyCount = [
@@ -176,7 +176,7 @@ class HomePage extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             !state.showingTarget && state.realLocation != null
-                ? '真实定位精度 ${state.realAccuracy?.toStringAsFixed(0) ?? '—'} 米 · 海拔 ${state.realLocation!.altitude?.toStringAsFixed(1) ?? '—'} 米'
+                ? '定位精度 ${state.realAccuracy?.toStringAsFixed(0) ?? '—'} 米 · 海拔 ${state.realLocation!.altitude == null ? '—' : '${state.realLocation!.altitude!.toStringAsFixed(1)} 米'}'
                 : '海拔 ${e.currentAltitude().toStringAsFixed(1)} 米 · ${e.terrainAltitude && e.currentCoordinate().altitude != null ? '自动地形' : '手动设定'}',
             style: AppTextStyle.caption1
                 .of(context)
@@ -254,7 +254,7 @@ class HomePage extends StatelessWidget {
             ),
           ],
           if (!state.showingTarget && e.routeSize > 0) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 GlyphIcon(
@@ -265,7 +265,7 @@ class HomePage extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '待模拟：${state.currentRouteName} · 在「路线」中选择或修改',
+                    '待模拟：${state.currentRouteName}',
                     style: AppTextStyle.caption1
                         .of(context)
                         .copyWith(color: cs.onSurfaceVariant),
@@ -316,7 +316,7 @@ class HomePage extends StatelessWidget {
                 flex: 2,
                 child: PrismActionButton(
                   label: !running
-                      ? '刷新状态'
+                      ? '刷新'
                       : state.waitingRouteStart
                       ? '停止'
                       : (e.userPaused ? '继续' : '暂停'),

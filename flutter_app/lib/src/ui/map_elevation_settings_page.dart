@@ -18,9 +18,9 @@ class MapElevationSettingsPage extends StatelessWidget {
         rootPage: false,
         leading: prismBackButton(context),
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           final cs = context.colorScheme;
           return PrismScrollBody(
             includeDockInset: false,

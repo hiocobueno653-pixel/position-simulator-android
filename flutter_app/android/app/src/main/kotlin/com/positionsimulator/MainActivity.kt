@@ -571,8 +571,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     /** 运行已保存 NFC 卡片的自动动作：网址用 ACTION_VIEW（含 deeplink），应用记录直接拉起应用。 */
     private fun nfcRunActions(arg: Any?): Map<String, Any?> {
         val list = arg as? List<*> ?: emptyList<Any>()
-        var ok = 0
-        val notes = ArrayList<String>()
+        val errors = ArrayList<String>()
         for (item in list) {
             val m = item as? Map<*, *> ?: continue
             val type = m["type"] as? String ?: continue
@@ -581,30 +580,35 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 when (type) {
                     "uri" -> {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(value)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        if (intent.resolveActivity(packageManager) == null) {
-                            notes.add("没有可处理该网址的应用：$value")
-                            continue
-                        }
+                        // 不要用 resolveActivity 预判：Android 11+ 的包可见性会让它误报 null，
+                        // 直接 startActivity，由系统解析浏览器 / deeplink 应用。
                         startActivity(intent)
-                        ok++
-                        notes.add("已打开链接")
+                        return mapOf("ok" to 1, "notes" to listOf("已打开链接"))
                     }
                     "package" -> {
-                        val intent = packageManager.getLaunchIntentForPackage(value)
+                        var intent = packageManager.getLaunchIntentForPackage(value)
                         if (intent == null) {
-                            notes.add("未安装对应应用：$value")
+                            // 包可见性受限时退回显式 LAUNCHER intent 再试一次。
+                            val launch = Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_LAUNCHER)
+                                .setPackage(value)
+                            if (packageManager.resolveActivity(launch, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                                intent = launch
+                            }
+                        }
+                        if (intent == null) {
+                            errors.add("未安装或无法启动应用：$value")
                             continue
                         }
                         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        ok++
-                        notes.add("已启动应用 $value")
+                        return mapOf("ok" to 1, "notes" to listOf("已启动应用 $value"))
                     }
                 }
             } catch (e: Exception) {
-                notes.add(e.message ?: "跳转失败")
+                errors.add(e.message ?: "跳转失败")
             }
         }
-        return mapOf("ok" to ok, "notes" to notes)
+        return mapOf("ok" to 0, "notes" to errors)
     }
 
     private fun searchPlaces(args: Map<*, *>, result: MethodChannel.Result) {

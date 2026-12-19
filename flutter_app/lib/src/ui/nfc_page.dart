@@ -207,6 +207,7 @@ class _NfcPageState extends State<NfcPage> {
           '已运行「${card.name}」：${notes.isEmpty ? '已自动跳转' : notes}',
           level: BannerLevel.success,
         );
+        return;
       } else {
         showPrismBanner(
           context,
@@ -358,9 +359,9 @@ class _NfcPageState extends State<NfcPage> {
         rootPage: false,
         leading: prismBackButton(context),
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           final cs = context.colorScheme;
           final cards = state.nfcCards;
           return PrismScrollBody(

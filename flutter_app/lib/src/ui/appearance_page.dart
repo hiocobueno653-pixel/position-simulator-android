@@ -19,9 +19,9 @@ class AppearancePage extends StatelessWidget {
         rootPage: false,
         leading: prismBackButton(context),
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           final cs = context.colorScheme;
           final glass = LiquidGlassScope.of(context);
           final activeSeedName = seedColorLabel(state.seedColorValue);

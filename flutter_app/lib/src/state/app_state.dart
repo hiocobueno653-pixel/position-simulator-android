@@ -35,7 +35,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.4.0';
+  String appVersion = '5.4.1';
   final MotionSimulator motion = MotionSimulator();
   SharedPreferences? _prefs;
 
@@ -1008,7 +1008,8 @@ class AppState extends ChangeNotifier {
       if (_tickCount % 4 == 0) _publishStepBridge();
       if (_tickCount % 20 == 0 && engine.running) saveSettings();
       if (!engine.running) await _finishRun();
-      _notify();
+      // 4 次/秒的 tick 不再每次都通知全树；界面时间、进度按秒刷新即可。
+      if (_tickCount % 4 == 0) _notify();
     } catch (e) {
       if (generation != _generation || _disposed) return;
       message = '系统定位输出失败：$e';
@@ -1354,7 +1355,9 @@ class AppState extends ChangeNotifier {
     }
     if (!fineLocation || !mockAllowed) return '完成权限设置，即可开始';
     if (engine.routeSize < 1) return '准备就绪 · 请先创建路线';
-    return engine.lastStopReason ?? '准备就绪 · 可以开始模拟';
+    final stop = engine.lastStopReason;
+    if (stop != null && stop.isNotEmpty) return '已停止 · $stop';
+    return '准备就绪 · 可以开始模拟';
   }
 
   double get routeLength => engine.routeLength;

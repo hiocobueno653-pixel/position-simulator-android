@@ -234,20 +234,46 @@ class PrismScrollBody extends StatelessWidget {
         : MediaQuery.paddingOf(context).bottom + 24;
     final width = MediaQuery.sizeOf(context).width;
     final horizontal = width >= 720 ? (width - 680) / 2 : 16.0;
-    return CustomScrollView(
-      controller: controller,
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            horizontal,
-            topPad,
-            horizontal,
-            bottomPad,
+    return RepaintBoundary(
+      child: CustomScrollView(
+        controller: controller,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              horizontal,
+              topPad,
+              horizontal,
+              bottomPad,
+            ),
+            sliver: SliverList.list(children: children),
           ),
-          sliver: SliverList.list(children: children),
-        ),
-      ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 只在页面处于当前路由且所在标签页激活时监听 AppState。
+/// 避免不可见页面被 `_tick` 的高频 `notifyListeners()` 反复重建，减少滚动残影与卡顿。
+class AppStateListener extends StatelessWidget {
+  final AppState state;
+  final WidgetBuilder builder;
+
+  const AppStateListener({
+    super.key,
+    required this.state,
+    required this.builder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final current = ModalRoute.of(context)?.isCurrent ?? true;
+    final active = PageActivityScope.isActiveOf(context) && current;
+    if (!active) return builder(context);
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) => builder(context),
     );
   }
 }

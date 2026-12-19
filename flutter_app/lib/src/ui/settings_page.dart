@@ -21,9 +21,9 @@ class SettingsPage extends StatelessWidget {
     final cs = context.colorScheme;
     return PrismScaffold(
       bar: buildPrismBar(title: '设置'),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           return PrismScrollBody(
             startsWithSection: true,
             children: [

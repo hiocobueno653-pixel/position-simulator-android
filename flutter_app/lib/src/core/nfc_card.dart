@@ -99,7 +99,12 @@ class NfcCard {
     final out = <Map<String, String>>[];
     for (final r in records) {
       if (r.kind == 'uri' && r.value.trim().isNotEmpty) {
-        out.add({'type': 'uri', 'value': r.value.trim()});
+        final v = r.value.trim();
+        // 支付宝等「碰一下」NFC 标签的网址带 ?scheme=alipay%3A%2F%2F...，其真实深链在 scheme 参数里。
+        // 先尝试该深链直接打开对应 App，失败再由原网址走系统浏览器兜底。
+        final deep = _deepLinkFromUri(v);
+        if (deep != null) out.add({'type': 'uri', 'value': deep});
+        out.add({'type': 'uri', 'value': v});
       } else if (r.kind == 'app' && r.value.trim().isNotEmpty) {
         out.add({'type': 'package', 'value': r.value.trim()});
       } else if (r.kind == 'text') {
@@ -113,6 +118,23 @@ class NfcCard {
       }
     }
     return out;
+  }
+
+  static String? _deepLinkFromUri(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null) return null;
+    for (final key in ['scheme', 'url', 'target']) {
+      final candidate = uri.queryParameters[key]?.trim();
+      if (candidate == null || candidate.isEmpty) continue;
+      final u = Uri.tryParse(candidate);
+      if (u != null &&
+          u.scheme.isNotEmpty &&
+          u.scheme != 'http' &&
+          u.scheme != 'https') {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   bool get canAutoRun => autoActions.isNotEmpty;

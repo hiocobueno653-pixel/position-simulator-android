@@ -10,76 +10,88 @@ import 'prism_kit.dart';
 import 'sensors_page.dart';
 
 /// 二级页：运动参数配置（速度预设与滑块、步频/踏频、循环次数、路线模式、定点模式），并下钻三级传感器预览页。
-class MotionSettingsPage extends StatelessWidget {
+///
+/// 本页为 StatefulWidget：滑块拖动只走本地 setState，不依赖 AppState 的 250ms tick 通知，
+/// 避免拖动期间整页随后台 tick 重建导致滑块闪动。
+class MotionSettingsPage extends StatefulWidget {
   final AppState state;
   const MotionSettingsPage({super.key, required this.state});
 
   @override
+  State<MotionSettingsPage> createState() => _MotionSettingsPageState();
+}
+
+class _MotionSettingsPageState extends State<MotionSettingsPage> {
+  AppState get state => widget.state;
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final e = state.engine;
     return PrismScaffold(
       bar: buildPrismBar(
         title: '运动参数',
         rootPage: false,
         leading: prismBackButton(context),
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
-          final e = state.engine;
-          return PrismScrollBody(
-            startsWithSection: true,
-            includeDockInset: false,
-            children: [
-              generateSection(
-                title: '速度与步频',
-                items: [_speedBlock(context), _cadenceBlock(context)],
-              ),
-              generateSection(
-                title: '路线与循环方式',
-                items: [
-                  _routeModeBlock(context),
-                  _loopStepper(context),
-                  PrismRowCard(
-                    title: '定点模式',
-                    subtitle: e.fixedMode
-                        ? '仅保持起点定位 · 速度/步数为 0'
-                        : '先模拟起点，确认后再次点击开始路线',
-                    trailing: Switch(
-                      value: e.fixedMode,
-                      onChanged: e.running
-                          ? null
-                          : (v) {
-                              triggerPrismHaptic(state);
-                              e.fixedMode = v;
-                              state.saveSettings();
-                              state.touch();
-                            },
-                    ),
-                  ),
-                ],
-              ),
-              generateSection(
-                title: '扩展预览',
-                footer: '传感器与计步为应用内波形预览，不会改写系统 SensorManager。',
-                items: [
-                  PrismRowCard(
-                    leading: const PrismGlyphBadge(
-                      glyph: AppGlyphs.sensors,
-                      tone: PrismGlyphTone.settings,
-                    ),
-                    title: '传感器与计步预览',
-                    subtitle: state.motion.enabled
-                        ? '已开启 · ${state.motion.profileTitle}'
-                        : '未开启 · 查看加速度与陀螺仪模拟波形',
-                    showChevron: true,
-                    onPressed: () =>
-                        pushPrismPage(context, SensorsPage(state: state)),
-                  ),
-                ],
+      body: PrismScrollBody(
+        startsWithSection: true,
+        includeDockInset: false,
+        children: [
+          generateSection(
+            title: '速度与步频',
+            items: [_speedBlock(context), _cadenceBlock(context)],
+          ),
+          generateSection(
+            title: '路线与循环方式',
+            items: [
+              _routeModeBlock(context),
+              _loopStepper(context),
+              PrismRowCard(
+                title: '定点模式',
+                subtitle: e.fixedMode
+                    ? '仅保持起点定位 · 速度/步数为 0'
+                    : '先模拟起点，确认后再次点击开始路线',
+                trailing: Switch(
+                  value: e.fixedMode,
+                  onChanged: e.running
+                      ? null
+                      : (v) {
+                          triggerPrismHaptic(state);
+                          e.fixedMode = v;
+                          state.saveSettings();
+                          state.touch();
+                          _redraw();
+                        },
+                ),
               ),
             ],
-          );
-        },
+          ),
+          generateSection(
+            title: '扩展预览',
+            footer: '传感器与计步为应用内波形预览，不会改写系统 SensorManager。',
+            items: [
+              PrismRowCard(
+                leading: const PrismGlyphBadge(
+                  glyph: AppGlyphs.sensors,
+                  tone: PrismGlyphTone.settings,
+                ),
+                title: '传感器与计步预览',
+                subtitle: state.motion.enabled
+                    ? '已开启 · ${state.motion.profileTitle}'
+                    : '未开启 · 查看加速度与陀螺仪模拟波形',
+                showChevron: true,
+                onPressed: () async {
+                  await pushPrismPage(context, SensorsPage(state: state));
+                  _redraw();
+                },
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -120,6 +132,7 @@ class MotionSettingsPage extends StatelessWidget {
                   onPressed: () {
                     triggerPrismHaptic(state);
                     state.applySpeedPreset(p);
+                    _redraw();
                   },
                 ),
             ],
@@ -131,6 +144,9 @@ class MotionSettingsPage extends StatelessWidget {
             max: 20.0,
             onChanged: (v) {
               e.speed = v;
+              _redraw();
+            },
+            onChangeEnd: (v) {
               state.saveSettings();
               state.touch();
             },
@@ -182,14 +198,17 @@ class MotionSettingsPage extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  e.cadenceAdvice(),
-                  textAlign: TextAlign.end,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.footnote
-                      .of(context)
-                      .copyWith(color: cs.onSurfaceVariant),
+                child: ListenableBuilder(
+                  listenable: state,
+                  builder: (context, _) => Text(
+                    e.cadenceAdvice(),
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyle.footnote
+                        .of(context)
+                        .copyWith(color: cs.onSurfaceVariant),
+                  ),
                 ),
               ),
             ],
@@ -204,36 +223,42 @@ class MotionSettingsPage extends StatelessWidget {
             max: CampusRunEngine.maxCadence,
             onChanged: (v) {
               e.cadence = v;
+              _redraw();
+            },
+            onChangeEnd: (v) {
               state.saveSettings();
               state.touch();
             },
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Text(
-                  '设定 ${e.cadence.toStringAsFixed(0)} · 实时 ${e.effectiveCadence().toStringAsFixed(0)} ${e.activityMode == 'cycle' ? '转/分' : '步/分'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.caption1
-                      .of(context)
-                      .copyWith(color: cs.onSurfaceVariant),
+          ListenableBuilder(
+            listenable: state,
+            builder: (context, _) => Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    '设定 ${e.cadence.toStringAsFixed(0)} · 实时 ${e.effectiveCadence().toStringAsFixed(0)} ${e.activityMode == 'cycle' ? '转/分' : '步/分'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: cs.onSurfaceVariant),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  '最低 100 · 自然波动',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: AppTextStyle.caption1
-                      .of(context)
-                      .copyWith(color: cs.primary),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    '最低 100 · 自然波动',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: cs.primary),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -256,6 +281,7 @@ class MotionSettingsPage extends StatelessWidget {
               if (e.loopCount > 0) e.loopCount--;
               state.saveSettings();
               state.touch();
+              _redraw();
             },
             icon: GlyphIcon(AppGlyphs.minus, size: 18, color: cs.onSurface),
           ),
@@ -276,6 +302,7 @@ class MotionSettingsPage extends StatelessWidget {
               e.loopCount++;
               state.saveSettings();
               state.touch();
+              _redraw();
             },
             icon: GlyphIcon(AppGlyphs.add, size: 18, color: cs.primary),
           ),
@@ -317,6 +344,7 @@ class MotionSettingsPage extends StatelessWidget {
                 }
                 try {
                   state.setRouteMode(mode);
+                  _redraw();
                 } catch (err) {
                   showPrismBanner(context, '$err', level: BannerLevel.error);
                 }

@@ -50,6 +50,33 @@ void main() {
     expect(card.autoActions.first['type'], 'uri');
   });
 
+  test('NfcCard derives alipay-style scheme deep link before the https fallback', () {
+    const url =
+        'https://render.alipay.com/p/s/ulink/qd?s=dc&scheme=alipay%3A%2F%2Fnfc%2Fapp%3Fid%3D12345';
+    final card = NfcCard(
+      id: 'c-deep',
+      name: '支付宝碰一下',
+      bytes: [
+        ...NdefCodec.uri(url),
+        ...NdefCodec.application('com.eg.android.AlipayGphone'),
+      ],
+      records: [
+        ...NdefCodec.decode(NdefCodec.uri(url)),
+        ...NdefCodec.decode(
+          NdefCodec.application('com.eg.android.AlipayGphone'),
+        ),
+      ],
+    );
+    final actions = card.autoActions;
+    expect(actions.first['type'], 'uri');
+    expect(actions.first['value'], 'alipay://nfc/app?id=12345');
+    expect(actions.any((a) => a['value'] == url), isTrue);
+    expect(actions.last, {
+      'type': 'package',
+      'value': 'com.eg.android.AlipayGphone',
+    });
+  });
+
   test('NfcCard json roundtrip keeps bytes and records', () {
     final card = NfcCard(
       id: 'c2',

@@ -30,9 +30,9 @@ class PermissionsPage extends StatelessWidget {
           ),
         ],
       ),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) {
+      body: AppStateListener(
+        state: state,
+        builder: (context) {
           final cs = context.colorScheme;
           return PrismScrollBody(
             startsWithSection: true,
