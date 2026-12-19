@@ -70,11 +70,13 @@ void main() {
     final actions = card.autoActions;
     expect(actions.first['type'], 'uri');
     expect(actions.first['value'], 'alipay://nfc/app?id=12345');
-    expect(actions.any((a) => a['value'] == url), isTrue);
-    expect(actions.last, {
+    expect(actions.first['package'], 'com.eg.android.AlipayGphone');
+    expect(actions[1], {
       'type': 'package',
       'value': 'com.eg.android.AlipayGphone',
     });
+    expect(actions.any((a) => a['value'] == url), isTrue);
+    expect(actions.last['value'], url);
   });
 
   test('NfcCard json roundtrip keeps bytes and records', () {

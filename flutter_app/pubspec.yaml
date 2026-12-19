@@ -1,5 +1,5 @@
 name: position_simulator
-description: "位置模拟 5.4.1 — 基于 Prism UI 与 GLSL 液态玻璃的 Android 定位模拟工具"
+description: "位置模拟 5.4.2 — 基于 Prism UI 与 GLSL 液态玻璃的 Android 定位模拟工具"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 5.4.1+50401
+version: 5.4.2+50402
 
 environment:
   sdk: ^3.13.5

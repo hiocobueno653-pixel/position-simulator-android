@@ -95,44 +95,61 @@ class NfcCard {
   }
 
   /// 可自动执行的动作：网址 → 打开链接（含 deeplink 应用跳转）；应用 → 直接拉起。
+  /// 顺序：真实 deeplink（带目标包名）→ 应用记录（直接拉起）→ 原 HTTPS 链接（兜底）。
   List<Map<String, String>> get autoActions {
-    final out = <Map<String, String>>[];
+    final deepLinks = <Map<String, String>>[];
+    final packages = <Map<String, String>>[];
+    final urls = <Map<String, String>>[];
+    final appPackages = [
+      for (final r in records)
+        if (r.kind == 'app' && r.value.trim().isNotEmpty) r.value.trim(),
+    ];
     for (final r in records) {
       if (r.kind == 'uri' && r.value.trim().isNotEmpty) {
         final v = r.value.trim();
         // 支付宝等「碰一下」NFC 标签的网址带 ?scheme=alipay%3A%2F%2F...，其真实深链在 scheme 参数里。
-        // 先尝试该深链直接打开对应 App，失败再由原网址走系统浏览器兜底。
+        // 先尝试该深链直接打开对应 App（同时带上同卡的应用包名，只让对应 App 处理）。
         final deep = _deepLinkFromUri(v);
-        if (deep != null) out.add({'type': 'uri', 'value': deep});
-        out.add({'type': 'uri', 'value': v});
+        if (deep != null) {
+          deepLinks.add({
+            'type': 'uri',
+            'value': deep,
+            if (appPackages.isNotEmpty) 'package': appPackages.first,
+          });
+        }
+        urls.add({'type': 'uri', 'value': v});
       } else if (r.kind == 'app' && r.value.trim().isNotEmpty) {
-        out.add({'type': 'package', 'value': r.value.trim()});
+        packages.add({'type': 'package', 'value': r.value.trim()});
       } else if (r.kind == 'text') {
         final v = r.value.trim();
         final u = Uri.tryParse(v);
         if (u != null &&
             (u.scheme == 'http' || u.scheme == 'https') &&
             u.host.isNotEmpty) {
-          out.add({'type': 'uri', 'value': v});
+          urls.add({'type': 'uri', 'value': v});
         }
       }
     }
-    return out;
+    return [...deepLinks, ...packages, ...urls];
   }
 
   static String? _deepLinkFromUri(String value) {
-    final uri = Uri.tryParse(value);
-    if (uri == null) return null;
-    for (final key in ['scheme', 'url', 'target']) {
-      final candidate = uri.queryParameters[key]?.trim();
-      if (candidate == null || candidate.isEmpty) continue;
-      final u = Uri.tryParse(candidate);
-      if (u != null &&
-          u.scheme.isNotEmpty &&
-          u.scheme != 'http' &&
-          u.scheme != 'https') {
-        return candidate;
+    try {
+      final uri = Uri.tryParse(value);
+      if (uri == null) return null;
+      for (final key in ['scheme', 'url', 'target']) {
+        final candidate = uri.queryParameters[key]?.trim();
+        if (candidate == null || candidate.isEmpty) continue;
+        final u = Uri.tryParse(candidate);
+        if (u != null &&
+            u.scheme.isNotEmpty &&
+            u.scheme != 'http' &&
+            u.scheme != 'https') {
+          return candidate;
+        }
       }
+    } catch (_) {
+      // 非法 URL 不应让整张卡片无法运行
     }
     return null;
   }
