@@ -47,7 +47,7 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基�
 GitHub Actions 在 `main`、PR、`v*` 标签和手动触发时运行：
 
 1. Flutter 静态检查和全部测试。
-2. ARM64 调试包；可信分支／标签构建 ARMv7 + ARM64 正式包。
+2. ARM64 调试包；可信分支／标签构建 ARMv7 + ARM64 通用正式包，并额外产出独立 arm64-v8a 分架构正式包（`position-simulator-flutter-release-arm64-v8a.apk`）。
 3. 校验 APK 版本与源码版本、真实地图渲染库、禁止内置地图 Key、签名及 16 KB ZIP 对齐。
 4. 上传 APK 和 SHA256；`v*` 标签自动发布 Release。
 
