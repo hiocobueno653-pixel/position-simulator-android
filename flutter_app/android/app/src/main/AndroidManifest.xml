@@ -69,6 +69,13 @@
             android:authorities="com.positionsimulator.steps"
             android:exported="true" />
 
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="位置模拟步频注入（LSPosed）：把步频/步数写入目标应用的传感器回调。需在 LSPosed 中启用并勾选目标应用。" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

@@ -95,6 +95,34 @@ class SensorsPage extends StatelessWidget {
                 ],
               ),
               generateSection(
+                title: 'LSPosed 步频传感器注入（目标 App 直接读传感器时用）',
+                footer:
+                    '本 APK 内置 LSPosed 模块 com.positionsimulator.StepSensorHook（assets/xposed_init）。'
+                    '在 LSPosed 模块列表启用「位置模拟」，作用域勾选目标校园跑 App（已预填闪动校园 com.huachenjie.shandong_school），'
+                    '强制停止并重开目标 App 后再开始模拟即可生效。',
+                items: [
+                  PrismGroupedCard(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('如何生效', style: AppTextStyle.headline.of(context)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '1. LSPosed 中启用「位置模拟」并把目标 App 加入作用域\n'
+                          '2. 目标 App 注册加速度计时，本模块改写 onSensorChanged 数值为按当前步频的正弦步态波形（每步一个峰）\n'
+                          '3. 同时按步频合成 STEP_DETECTOR / STEP_COUNTER 事件\n'
+                          '4. 数据来自 content://com.positionsimulator.steps/current 的 steps / cadence / running',
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              generateSection(
                 title: '预览设置',
                 footer: '以下为应用内传感器波形预览，不写入系统 SensorManager（Android 不允许普通应用直接改硬件传感器）；对外共享请用上方的跨应用通道。',
                 items: [

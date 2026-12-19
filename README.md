@@ -14,6 +14,7 @@ Android 8.0+ 位置模拟工具（包名 `com.positionsimulator`）。整站基�
 - 跑步闭合路线自然变速与真实步频模拟：每圈随机安排平缓加减速段并校正单圈均速；步频最低严格达标 100 步/分，结合配速变化、多频自然节律与 1.2s 生物力学惯性平滑波动。
 - NFC 卡片：读取 NFC 标签的 NDEF 信息后可保存为卡片，下次无需再贴卡——点击卡片即可自动运行其中的网址（deeplink 应用跳转）或 Android Application Record 直接拉起应用；已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签）。
 - 步频模拟跨应用共享：运行中把累计步数按步频写入 Health Connect 的 StepsRecord（Android 14+ 内置），并开放 `content://com.positionsimulator.steps/current` 只读 ContentProvider 与 `com.positionsimulator.STEP_SNAPSHOT` 广播，其他应用可直接读取 steps / cadence / distance_m / running / updated_at。
+- 内置 LSPosed 步频传感器注入模块：在 LSPosed 启用「位置模拟」并勾选目标 App 作用域后，直接改写目标 App 的加速度计 / 步数传感器回调为按步频的模拟波形（`StepSensorHook`，见 `docs/STEP_BRIDGE.md`）。
 - 后台持续生效：独立前台定位服务（`FOREGROUND_SERVICE_TYPE_LOCATION` + `HandlerThread` + `PARTIAL_WAKE_LOCK`）在应用退到后台时沿 WGS-84 路线持续推进并投递位置。
 - 可拖动悬浮控制窗与前台通知控制：应用内显示 Liquid Glass 气泡、切到后台自动切换为系统贴边图标悬浮窗，点按直接在后台控制模拟，不会跳回应用。
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。

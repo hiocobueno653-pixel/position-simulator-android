@@ -40,3 +40,18 @@ ContentResolver.query(Uri.parse("content://com.positionsimulator.steps/current")
 - `flutter_app/lib/src/state/app_state.dart` 的 `_publishStepBridge()`：`_tick()` 每 4 个 tick（1s）调用一次 `stepBridgeUpdate`；`healthWrite` 开启且有授权时发送 `healthWriteSteps`。
 
 应用内「传感器预览」的加速度/陀螺仪数值仍只是应用内波形（不可写系统传感器）；对外分享的是步数、步频、距离。
+
+## 4. LSPosed 步频传感器注入（目标 App 直接读 SensorManager 时）
+
+Android 的普通应用没有写 `SensorManager` 的 API；如果目标 App 像多数校园跑一样直接读加速度计 / 计步传感器，
+需要本 APK 内置的 LSPosed 模块：
+
+- 入口类 `com.positionsimulator.StepSensorHook`（`flutter_app/android/app/src/main/assets/xposed_init`），
+  清单带 `xposedmodule` / `xposeddescription` / `xposedminversion=82` / `xposedscope`（预填 `com.huachenjie.shandong_school`）。
+- 使用：LSPosed 模块列表启用「位置模拟」→ 作用域勾选目标 App → 强制停止并重开目标 App → 开始模拟。
+- 实现：hook `SensorManager.registerListener` 保存 listener；hook `SensorEventListener.onSensorChanged`：
+  `TYPE_ACCELEROMETER` / `TYPE_LINEAR_ACCELERATION` 的 values 改写为
+  `phase = elapsed * cadence / 60 * 2π` 的正弦步态波形（每步一个峰，含 9.80665 重力）；
+  按步频合成 `TYPE_STEP_DETECTOR`（每步 values[0]=1）与 `TYPE_STEP_COUNTER`（每 500ms values[0]=provider steps）。
+  数据从 `content://com.positionsimulator.steps/current` 的 steps / cadence / running 读取。
+- 编译：`flutter_app/android/app/libs/api-82.jar`（Xposed API 82）仅 `compileOnly`，不打进 APK。
