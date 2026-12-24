@@ -12,7 +12,7 @@ Android 8.0+ 位置模拟与 NFC 工具（包名 `com.positionsimulator`，当�
 - WGS-84、GCJ-02、BD-09 坐标输入。地图内部使用 GCJ-02，Android 系统输出使用 WGS-84。
 - 定点、闭合循环、单程与往返路线；两段式启动（首次点按仅模拟起点，再次点按开始路线）；无打卡点停顿与横向偏移。
 - 跑步闭合路线自然变速与真实步频模拟：每圈随机安排平缓加减速段并校正单圈均速；步频最低严格达标 100 步/分，结合配速变化、多频自然节律与 1.2s 生物力学惯性平滑波动。
-- NFC 普通标签读写：支持文字、HTTP(S) 网址、应用自定义 Scheme、Android `intent://` 深链读取与写入，写入前检查只读／容量并读回核验；已保存卡片点击时优先直达应用内对应页面（App Link / Scheme / Intent URI），链接全部不可用时才启动应用首页兜底，并明确提示是否命中页面入口。已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签）。
+- NFC 普通标签读写：支持文字、HTTP(S) 网址、应用自定义 Scheme、Android `intent://` 深链读取与写入，写入前检查只读／容量并读回核验；已保存卡片点击时优先按系统 NFC 标签方式（`ACTION_NDEF_DISCOVERED` + 原始 NDEF 消息 + AAR 包名）直达目标应用页面，其次 App Link / Scheme / Intent URI，链接全部不可用时才启动应用首页兜底，并明确提示是否命中页面入口。已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签）。
 - 步频模拟跨应用共享：运行中把累计步数按步频写入 Health Connect 的 StepsRecord（Android 14+ 内置），并开放 `content://com.positionsimulator.steps/current` 只读 ContentProvider 与 `com.positionsimulator.STEP_SNAPSHOT` 广播，其他应用可直接读取 steps / cadence / distance_m / running / updated_at。
 - 内置 LSPosed 步频传感器注入模块：在 LSPosed 启用「位置模拟」并勾选目标 App 作用域后，直接改写目标 App 的加速度计 / 步数传感器回调为按步频的模拟波形（`StepSensorHook`，见 `docs/STEP_BRIDGE.md`）。
 - 后台持续生效：独立前台定位服务（`FOREGROUND_SERVICE_TYPE_LOCATION` + `HandlerThread` + `PARTIAL_WAKE_LOCK`）在应用退到后台时沿 WGS-84 路线持续推进并投递位置。

@@ -95,30 +95,21 @@ class NfcCard {
   }
 
   /// 可自动执行的动作（按“最可能打开应用内指定页面”的顺序排列）：
-  /// 1. 卡片直接携带或从跳转参数中解析出的自定义 Scheme / Android intent URI；
-  /// 2. 原始 HTTP(S) App Link（附带同卡 AAR 包名，原生端先限定包名尝试直达，再回退通用浏览器）；
-  /// 3. 同卡 Android Application Record 包名，仅在链接全部不可用时启动应用首页兜底。
+  /// 1. 系统 NFC 标签直达：对 URI 记录以 ACTION_NDEF_DISCOVERED 启动（附带同卡 AAR 包名与原始 NDEF 消息），
+  ///    与贴卡时系统 NFC 服务的派发方式一致——支付宝“碰一下”等标签只认这个入口；
+  /// 2. 原始 URI 的 ACTION_VIEW（App Link / 网页 / 自定义 Scheme）；
+  /// 3. 从跳转参数中解析出的深链（如包装 URL 里的 scheme=alipay://...）与文字记录中的链接；
+  /// 4. 同卡 Android Application Record 包名，仅在链接全部不可用时启动应用首页兜底。
   List<Map<String, String>> get autoActions {
-    final deepLinks = <String>[];
-    final urls = <String>[];
+    final uriRecords = <String>[];
+    final wrappedDeepLinks = <String>[];
+    final wrappedWebLinks = <String>[];
+    final textLinks = <String>[];
     final appPackages = [
       for (final r in records)
         if (r.kind == 'app' && r.value.trim().isNotEmpty) r.value.trim(),
     ];
     final packageHint = appPackages.length == 1 ? appPackages.first : null;
-
-    void addUri(String raw, {required bool preferDeepLink}) {
-      final v = raw.trim();
-      if (!_isLaunchableUri(v)) return;
-      final u = Uri.tryParse(v)!;
-      final scheme = u.scheme.toLowerCase();
-      final isWeb = scheme == 'http' || scheme == 'https';
-      if (preferDeepLink || !isWeb) {
-        deepLinks.add(v);
-      } else {
-        urls.add(v);
-      }
-    }
 
     void extractWrappedLinks(String value) {
       final uri = Uri.tryParse(value);
@@ -149,12 +140,12 @@ class NfcCard {
           final parsed = Uri.tryParse(trimmed);
           if (parsed == null || !_isLaunchableUri(trimmed)) continue;
           final scheme = parsed.scheme.toLowerCase();
-          // 查询参数里的自定义 Scheme / intent:// 才是应用内页面入口；
-          // 同域 http(s) 链接去重后作为网页兜底。
+          // 查询参数里的自定义 Scheme / intent:// 是应用内页面入口，但只是兜底：
+          // 包装 URL 本身通常才是目标应用真正注册的入口（如支付宝碰一下）。
           if (scheme != 'http' && scheme != 'https') {
-            deepLinks.add(trimmed);
+            wrappedDeepLinks.add(trimmed);
           } else if (trimmed != value) {
-            urls.add(trimmed);
+            wrappedWebLinks.add(trimmed);
           }
         }
       }
@@ -164,12 +155,12 @@ class NfcCard {
       if (r.kind == 'uri' && r.value.trim().isNotEmpty) {
         final v = r.value.trim();
         extractWrappedLinks(v);
-        addUri(v, preferDeepLink: false);
+        if (_isLaunchableUri(v)) uriRecords.add(v);
       } else if (r.kind == 'text') {
         final v = r.value.trim();
         if (!_isLaunchableUri(v)) continue;
         extractWrappedLinks(v);
-        addUri(v, preferDeepLink: false);
+        textLinks.add(v);
       }
     }
 
@@ -181,10 +172,19 @@ class NfcCard {
       if (seen.add(key)) actions.add(action);
     }
 
-    for (final link in deepLinks) {
+    for (final link in uriRecords) {
+      addAction({'type': 'ndef', 'value': link, 'package': ?packageHint});
+    }
+    for (final link in uriRecords) {
       addAction({'type': 'uri', 'value': link, 'package': ?packageHint});
     }
-    for (final link in urls) {
+    for (final link in wrappedDeepLinks) {
+      addAction({'type': 'uri', 'value': link, 'package': ?packageHint});
+    }
+    for (final link in textLinks) {
+      addAction({'type': 'uri', 'value': link, 'package': ?packageHint});
+    }
+    for (final link in wrappedWebLinks) {
       addAction({'type': 'uri', 'value': link, 'package': ?packageHint});
     }
     for (final pkg in appPackages) {
@@ -222,6 +222,7 @@ class NfcCard {
   String get actionSummary {
     final actions = autoActions;
     if (actions.isEmpty) return '仅查看内容';
+    final hasNdef = actions.any((a) => a['type'] == 'ndef');
     final hasDirect = actions.any(
       (a) =>
           a['type'] == 'uri' &&
@@ -236,9 +237,10 @@ class NfcCard {
     );
     final hasApp = actions.any((a) => a['type'] == 'package');
     final parts = <String>[
+      if (hasNdef) 'NFC 标签直达',
       if (hasDirect) '应用内页面',
-      if (hasWeb) hasDirect ? '网页兜底' : '打开链接 / App Link',
-      if (hasApp) hasWeb || hasDirect ? '应用首页兜底' : '启动应用',
+      if (hasWeb) hasNdef || hasDirect ? '网页兜底' : '打开链接 / App Link',
+      if (hasApp) hasNdef || hasWeb || hasDirect ? '应用首页兜底' : '启动应用',
     ];
     return parts.join(' → ');
   }

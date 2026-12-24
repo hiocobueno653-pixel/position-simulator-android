@@ -280,6 +280,8 @@ class _NfcPageState extends State<NfcPage> {
             context,
             launchedBy == 'web' || launchedBy == 'scheme'
                 ? '已打开「${card.name}」的链接页面'
+                : launchedBy == 'ndef'
+                ? '已按系统 NFC 标签方式打开「${card.name}」对应页面'
                 : '已打开「${card.name}」对应的应用内页面',
             level: BannerLevel.success,
           );
@@ -342,7 +344,7 @@ class _NfcPageState extends State<NfcPage> {
                 if (card.autoActions.isNotEmpty)
                   generateSection(
                     title: '跳转执行顺序',
-                    footer: '优先使用应用内页面直达（自定义 Scheme / App Link / Android Intent URI）；只有全部页面入口不可用时才启动应用首页兜底。',
+                    footer: '优先按系统 NFC 标签方式直达（与贴卡时系统派发 ACTION_NDEF_DISCOVERED 一致），其次原始链接与深链；只有全部页面入口不可用时才启动应用首页兜底。',
                     items: [
                       for (var i = 0; i < card.autoActions.length; i++)
                         PrismRowCard(
@@ -415,6 +417,9 @@ class _NfcPageState extends State<NfcPage> {
     final value = action['value'] ?? '';
     final pkg = action['package'] ?? '';
     if (type == 'package') return '${index + 1}. 启动应用首页兜底（$value）';
+    if (type == 'ndef') {
+      return '${index + 1}. 系统 NFC 标签直达${pkg.isEmpty ? '' : '（$pkg）'}';
+    }
     final isWeb = value.startsWith('http://') || value.startsWith('https://');
     return isWeb
         ? '${index + 1}. App Link / 网页链接${pkg.isEmpty ? '' : '（限定 $pkg）'}'

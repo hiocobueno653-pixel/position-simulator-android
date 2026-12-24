@@ -1337,12 +1337,16 @@ class AppState extends ChangeNotifier {
     _notify();
   }
 
-  /// 运行已保存 NFC 卡片的自动动作（网址 → ACTION_VIEW 含 deeplink；应用记录 → 拉起应用）。
+  /// 运行已保存 NFC 卡片的自动动作（系统 NFC 直达 → 原始链接 / 深链 → 应用首页兜底），
+  /// 同时把原始 NDEF 字节交给原生端，供 ACTION_NDEF_DISCOVERED 携带 EXTRA_NDEF_MESSAGES。
   Future<Map<String, dynamic>> runNfcCard(NfcCard card) async {
     final actions = card.autoActions;
     if (actions.isEmpty) return {'ok': 0, 'notes': <String>[]};
     try {
-      final r = await NativeBridge.call('nfcRunActions', actions);
+      final r = await NativeBridge.call('nfcRunActions', {
+        'actions': actions,
+        'bytes': card.bytes,
+      });
       return r is Map
           ? Map<String, dynamic>.from(r)
           : {'ok': 0, 'notes': <String>[]};

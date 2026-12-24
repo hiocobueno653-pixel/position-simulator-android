@@ -19,6 +19,7 @@ import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.provider.Settings
 import android.widget.Toast
 import com.amap.api.services.core.AMapException
@@ -809,9 +810,50 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         }
     }
 
-    /** 运行已保存 NFC 卡片的自动动作：应用内页面直达优先，应用首页启动只作最后兜底。 */
+    /**
+     * 以系统 NFC 服务派发标签的方式启动 ACTION_NDEF_DISCOVERED：携带 URI 记录、同卡 AAR 包名与原始 NDEF 消息。
+     * 支付宝“碰一下”等标签只有走这个入口才会进入对应页面；直接打开标签 scheme 参数里的应用内链接，
+     * 通常只会命中一个立即退出的中转 Activity（startActivity 不报错但界面毫无反应）。
+     */
+    private fun launchNdefAction(uri: Uri, packageHint: String, rawBytes: Any?): Map<String, Any?> {
+        val errors = ArrayList<String>()
+        val ndef = (rawBytes as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toInt()?.toByte() }
+            ?.toByteArray()
+            ?.takeIf { it.isNotEmpty() }
+        val attempts = if (packageHint.isNotEmpty()) listOf(packageHint, "") else listOf("")
+        for (pkg in attempts) {
+            val intent = Intent(NfcAdapter.ACTION_NDEF_DISCOVERED, uri)
+            if (pkg.isNotEmpty()) intent.setPackage(pkg)
+            if (ndef != null) {
+                runCatching {
+                    intent.putExtra(NfcAdapter.EXTRA_NDEF_MESSAGES, arrayOf<Parcelable>(NdefMessage(ndef)))
+                }
+            }
+            val err = startSafely(intent)
+            if (err == null) {
+                return mapOf(
+                    "ok" to 1,
+                    "exact" to true,
+                    "launchedBy" to "ndef",
+                    "package" to pkg,
+                    "note" to if (pkg.isNotEmpty()) "已按系统 NFC 标签方式打开目标应用页面" else "已按系统 NFC 标签方式打开对应应用页面",
+                )
+            }
+            errors.add("NDEF 标签直达不可用${if (pkg.isNotEmpty()) "（$pkg）" else ""}：${err.javaClass.simpleName}")
+        }
+        return mapOf("ok" to 0, "notes" to errors)
+    }
+
+    /** 运行已保存 NFC 卡片的自动动作：系统 NFC 直达 → 页面直达 → 应用首页只作最后兜底。 */
     private fun nfcRunActions(arg: Any?): Map<String, Any?> {
-        val list = arg as? List<*> ?: emptyList<Any>()
+        val map = arg as? Map<*, *>
+        val list: List<*> = when {
+            arg is List<*> -> arg
+            map != null -> map["actions"] as? List<*> ?: emptyList<Any>()
+            else -> emptyList<Any>()
+        }
+        val rawBytes = map?.get("bytes")
         val errors = ArrayList<String>()
         for (item in list) {
             val m = item as? Map<*, *> ?: continue
@@ -820,6 +862,16 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             val pkgHint = (m["package"] as? String)?.trim().orEmpty()
             try {
                 when (type) {
+                    "ndef" -> {
+                        val uri = Uri.parse(value)
+                        if (!isAllowedLaunchUri(uri)) {
+                            errors.add("不支持的链接类型：$value")
+                            continue
+                        }
+                        val outcome = launchNdefAction(uri, pkgHint, rawBytes)
+                        if (outcome["ok"] == 1) return outcome
+                        errors.addAll((outcome["notes"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList())
+                    }
                     "uri" -> {
                         val uri = Uri.parse(value)
                         if (!isAllowedLaunchUri(uri)) {
