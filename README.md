@@ -2,7 +2,7 @@
 
 [![Flutter APK](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml/badge.svg)](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml)
 
-Android 8.0+ 位置模拟与 NFC 工具（包名 `com.positionsimulator`，当前 5.5.0）。整站基于最新 [prism_ui](https://github.com/chen08209/prism_ui)（上游提交 `56c7cde`）重做，采用纯 Flutter + GLSL 液态玻璃底部导航（`NavigationDock`）、宽屏自适应 `NavigationSidebar`、4 套 HCT 动态色彩风格、纯黑深色与超精细玻璃，内置高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
+Android 8.0+ 位置模拟与 NFC 工具（包名 `com.positionsimulator`，当前 5.5.1）。整站基于最新 [prism_ui](https://github.com/chen08209/prism_ui)（上游提交 `56c7cde`）重做，采用纯 Flutter + GLSL 液态玻璃底部导航（`NavigationDock`）、宽屏自适应 `NavigationSidebar`、4 套 HCT 动态色彩风格、纯黑深色与超精细玻璃，内置高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
 
 **[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [iOS 原生 UI 与流体玻璃重构](docs/UI_REFACTOR.md)
 

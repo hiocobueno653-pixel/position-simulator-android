@@ -30,4 +30,4 @@
 
 - 保留 `AppState` / `CampusRunEngine` / Android 原生桥全部既有功能接口。
 - `flutter analyze` 0 issue；全部 Dart 测试通过；Android Debug ARM64 APK 构建通过。
-- 版本：`5.5.0+50500`。
+- 版本：`5.5.1+50501`。
