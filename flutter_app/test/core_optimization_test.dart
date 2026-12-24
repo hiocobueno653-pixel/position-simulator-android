@@ -130,6 +130,9 @@ void main() {
       final courseDiff = ((e.makeLocation().course + 540.0) % 360.0) - 180.0;
       expect(courseDiff.abs(), lessThan(1.0));
       expect(e.totalDistance, greaterThan(3.5));
+      // 定点摇杆移动时同样推进步频与步数（供跨应用步频共享使用）
+      expect(e.effectiveCadence(), greaterThanOrEqualTo(100.0));
+      expect(e.totalStepsIntValue(), greaterThanOrEqualTo(2));
 
       e.releaseJoystick();
       expect(e.currentEffectiveSpeed(), 0.0);
@@ -294,7 +297,7 @@ void main() {
   });
 
   group('AppState robustness, route library & analytics', () {
-    const channel = MethodChannel('com.positionsimulator/native');
+    const channel = MethodChannel('com.wayspace/native');
     Completer<Map<String, dynamic>>? mockPushGate;
     final calls = <String>[];
 

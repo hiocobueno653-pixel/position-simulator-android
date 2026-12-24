@@ -6,33 +6,34 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../core/models.dart';
 import '../platform/amap.dart';
 import '../state/app_state.dart';
 import 'motion_settings_page.dart';
-import 'output_settings_page.dart';
+import 'nfc_actions.dart';
 import 'permissions_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
+import 'sensors_page.dart';
+import 'setup_guide.dart';
 
-/// 一级页「位置模拟」：实时定位控制台、交互地图预览与二级配置入口。
-class HomePage extends StatelessWidget {
+/// 一级页「开始」：一张主控制卡承载状态、主按钮、速度档位；其余内容按使用顺序
+/// 简短排列（NFC 快捷运行 → 地图 → 更多）。准备项只在顶部用一行提示，完整清单在
+/// 「使用说明」抽屉里，避免重复显示。
+class ConsolePage extends StatelessWidget {
   final AppState state;
-  const HomePage({super.key, required this.state});
+  final ValueChanged<int> onSelectTab;
+  const ConsolePage({super.key, required this.state, required this.onSelectTab});
 
   @override
   Widget build(BuildContext context) {
-    final busyListenable = _DerivedBoolListenable(
-      state,
-      () => state.locatingReal || state.starting,
-    );
     return PrismScaffold(
       bar: buildPrismBar(
-        title: '位置模拟',
+        title: 'WaySpace',
         listenable: state,
-        loading: busyListenable,
+        loading: _BusyListenable(state),
         groupActions: true,
         actions: [
-          // 顶栏动作随 AppState 重建，悬浮窗开关后图标选中态立即同步。
           ListenableBuilder(
             listenable: state,
             builder: (context, _) => AppBarActionButton(
@@ -48,97 +49,81 @@ class HomePage extends StatelessWidget {
             data: IconButtonData(
               glyph: AppGlyphs.help,
               tooltip: '使用说明',
-              onPressed: () => _showHelp(context),
+              onPressed: () =>
+                  showSetupGuide(context, state, onSelectTab: onSelectTab),
             ),
           ),
         ],
       ),
       body: AppStateListener(
         state: state,
-        builder: (context) {
-          final e = state.engine;
-          final cs = context.colorScheme;
-          final wide = MediaQuery.sizeOf(context).width >= 780;
-          final readyCount = [
-            state.fineLocation,
-            state.mockAllowed,
-            state.locationEnabled,
-            state.overlayAllowed,
-          ].where((ok) => ok).length;
-          return PrismScrollBody(
-            maxWidth: wide ? 920 : 720,
-            children: [
-              if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 16,
-                  children: [
-                    Expanded(flex: 11, child: _heroCard(context)),
-                    Expanded(flex: 10, child: _mapCard(context, height: 320)),
-                  ],
-                )
-              else ...[
-                _heroCard(context),
-                const SizedBox(height: 14),
-                _mapCard(context, height: 236),
-              ],
-              generateSection(
-                title: '配置与检查',
-                last: true,
-                items: [
-                  PrismRowCard(
-                    leading: const GlyphBadge(
-                      glyph: AppGlyphs.speed,
-                      tone: GlyphTone.connection,
-                    ),
-                    title: '运动参数',
-                    subtitle: e.activityMode == 'cycle'
-                        ? '${AppState.fmtSpeedKmh(e.speed)} · 踏频 ${e.cadence.toStringAsFixed(0)} · ${e.routeMode.title}'
-                        : '${AppState.fmtSpeedKmh(e.speed)} · 步频 ${e.cadence.toStringAsFixed(0)} · ${e.routeMode.title}${e.loopCount == 0 ? ' · 无限圈' : ' · ${e.loopCount} 圈'}',
-                    showChevron: true,
-                    onPressed: () => pushPrismPage(
-                      context,
-                      MotionSettingsPage(state: state),
-                    ),
-                  ),
-                  PrismRowCard(
-                    leading: const GlyphBadge(
-                      glyph: AppGlyphs.terrain,
-                      tone: GlyphTone.data,
-                    ),
-                    title: '定位输出与海拔',
-                    subtitle:
-                        '海拔 ${e.currentAltitude().toStringAsFixed(1)} 米 · 精度 ${e.accuracyMeters.toStringAsFixed(0)} 米 · ${e.terrainAltitude ? '自动地形' : '手动海拔'}',
-                    showChevron: true,
-                    onPressed: () => pushPrismPage(
-                      context,
-                      OutputSettingsPage(state: state),
-                    ),
-                  ),
-                  PrismRowCard(
-                    leading: GlyphBadge(
-                      glyph: AppGlyphs.diagnostics,
-                      tone: readyCount == 4
-                          ? GlyphTone.data
-                          : GlyphTone.settings,
-                    ),
-                    title: '权限与定位环境',
-                    subtitle: readyCount == 4
-                        ? '4 / 4 项就绪 · 精确定位、模拟位置、定位服务与悬浮窗'
-                        : '$readyCount / 4 项就绪 · 点按补齐缺失项',
-                    subtitleColor: readyCount == 4 ? cs.success : cs.warning,
-                    showChevron: true,
-                    onPressed: () =>
-                        pushPrismPage(context, PermissionsPage(state: state)),
-                  ),
+        builder: (context) => ListenableBuilder(
+          listenable: state.maps,
+          builder: (context, _) {
+            final wide = MediaQuery.sizeOf(context).width >= 780;
+            final setupDone = setupCoreReady(state);
+            return PrismScrollBody(
+              maxWidth: wide ? 960 : 720,
+              children: [
+                if (!setupDone) ...[
+                  _setupHint(context),
+                  const SizedBox(height: 10),
                 ],
-              ),
-            ],
-          );
-        },
+                if (wide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 16,
+                    children: [
+                      Expanded(flex: 11, child: _heroCard(context)),
+                      Expanded(
+                        flex: 10,
+                        child: Column(
+                          children: [
+                            _mapSection(context, height: 300),
+                            const SizedBox(height: 10),
+                            _nfcQuickSection(context),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  _heroCard(context),
+                  const SizedBox(height: 10),
+                  _mapSection(context, height: 200),
+                  const SizedBox(height: 10),
+                  _nfcQuickSection(context),
+                ],
+                _moreSection(context),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
+
+  // ---------------- 准备提示（一行，完整清单在使用说明抽屉） ----------------
+
+  Widget _setupHint(BuildContext context) {
+    final cs = context.colorScheme;
+    final titles = pendingSetupTitles(state);
+    return PrismGlassRow(
+      glyph: AppGlyphs.diagnostics,
+      tone: GlyphTone.settings,
+      title: '开始前还差 ${titles.length} 项',
+      subtitle: '缺少：${titles.join('、')}',
+      subtitleColor: cs.warning,
+      trailing: TonalChip(
+        label: '${setupRequiredCount - titles.length} / $setupRequiredCount',
+        color: cs.warningContainer,
+        foregroundColor: cs.onWarningContainer,
+      ),
+      onTap: () => showSetupGuide(context, state, onSelectTab: onSelectTab),
+    );
+  }
+
+  // ---------------- 悬浮窗开关 ----------------
 
   Future<void> _toggleOverlay(BuildContext context) async {
     triggerPrismHaptic(state);
@@ -146,7 +131,7 @@ class HomePage extends StatelessWidget {
     if (enabling && !state.overlayAllowed) {
       showPrismBanner(
         context,
-        '请允许「位置模拟」的悬浮窗权限，授权返回后自动开启',
+        '请允许「WaySpace」的悬浮窗权限，授权返回后自动开启',
         level: BannerLevel.info,
       );
     }
@@ -155,7 +140,7 @@ class HomePage extends StatelessWidget {
     if (state.overlayVisible) {
       showPrismBanner(
         context,
-        '悬浮控制窗已开启：切到后台后显示贴边悬浮球',
+        '悬浮控制窗已开启：退出应用后显示悬浮球',
         level: BannerLevel.success,
       );
     } else if (!enabling && state.overlayAllowed) {
@@ -163,7 +148,7 @@ class HomePage extends StatelessWidget {
     }
   }
 
-  // ---------------- 实时状态 Hero 卡片 ----------------
+  // ---------------- 主控制卡 ----------------
 
   Widget _heroCard(BuildContext context) {
     final e = state.engine;
@@ -192,11 +177,17 @@ class HomePage extends StatelessWidget {
         : state.waitingRouteStart
         ? cs.onSuccessFill
         : cs.onErrorFill;
+    final liveCadence = running ? e.effectiveCadence() : e.cadence;
+    final presets = SpeedPreset.all;
+    final activePreset = state.activeSpeedPreset;
+    final altitude = !state.showingTarget && state.realLocation != null
+        ? (state.realLocation!.altitude == null
+              ? '—'
+              : state.realLocation!.altitude!.toStringAsFixed(1))
+        : e.currentAltitude().toStringAsFixed(1);
 
-    return Card(
-      inert: true,
-      radius: AppCorner.xl,
-      padding: const EdgeInsets.all(18),
+    return PrismGlassCard(
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -206,7 +197,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  state.statusLabel,
+                  _heroTitle(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTextStyle.title3
@@ -215,43 +206,44 @@ class HomePage extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              if (running && e.paceVariationActive)
-                TonalChip(
-                  label: '自然变速',
-                  color: cs.primaryContainer,
-                  foregroundColor: cs.onPrimaryContainer,
-                )
-              else
-                TonalChip(
-                  label: e.fixedMode ? '定点' : e.activityTitle,
-                  color: cs.secondaryContainer,
-                  foregroundColor: cs.onSecondaryContainer,
-                ),
+              TonalChip(
+                label: running && e.paceVariationActive
+                    ? '自然变速'
+                    : (e.fixedMode ? '定点' : e.activityTitle),
+                color: running && e.paceVariationActive
+                    ? cs.primaryContainer
+                    : cs.secondaryContainer,
+                foregroundColor: running && e.paceVariationActive
+                    ? cs.onPrimaryContainer
+                    : cs.onSecondaryContainer,
+              ),
             ],
           ),
-          const SizedBox(height: 8),
+          if (!running && state.displayMessage != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              state.displayMessage!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: cs.warning),
+            ),
+          ],
+          const SizedBox(height: 5),
           Text(
-            state.formattedCoordinate,
-            style: AppTextStyle.footnote
-                .of(context)
-                .copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            !state.showingTarget && state.realLocation != null
-                ? '定位精度 ${state.realAccuracy?.toStringAsFixed(0) ?? '—'} 米 · 海拔 ${state.realLocation!.altitude == null ? '—' : '${state.realLocation!.altitude!.toStringAsFixed(1)} 米'}'
-                : '海拔 ${e.currentAltitude().toStringAsFixed(1)} 米 · ${e.terrainAltitude && e.currentCoordinate().altitude != null ? '自动地形' : '手动设定'}',
-            style: AppTextStyle.caption1
-                .of(context)
-                .copyWith(color: cs.onSurfaceVariant),
+            '${state.formattedCoordinate} · 海拔 $altitude 米',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyle.footnote.of(context).copyWith(
+              color: cs.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
           if (running && !e.fixedMode) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
             LinearProgressIndicator(value: progress),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -281,40 +273,11 @@ class HomePage extends StatelessWidget {
               ],
             ),
           ],
-          const SizedBox(height: 14),
-          PrismMetricTray(
-            tiles: [
-              PrismMetricTile(
-                label: '距离',
-                value: e.totalDistance.toStringAsFixed(0),
-                unit: '米',
-              ),
-              PrismMetricTile(
-                label: '步数',
-                value: '${e.totalStepsIntValue()}',
-                unit: '步',
-              ),
-              PrismMetricTile(
-                label: '时间',
-                value: state.durationText(e.elapsedMillis ~/ 1000),
-              ),
-            ],
-          ),
-          if (running && e.paceVariationActive) ...[
-            const SizedBox(height: 10),
-            Text(
-              '自然变速中 · 实时 ${e.sampleSpeed().toStringAsFixed(2)} m/s · 实时步频 ${e.effectiveCadence().toStringAsFixed(0)} 步/分',
-              style: AppTextStyle.caption1
-                  .of(context)
-                  .copyWith(
-                    color: cs.primary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-            ),
-          ],
+          const SizedBox(height: 8),
+          _heroMetrics(context),
           if (state.lastJumpDistanceMeters != null &&
               state.recommendedCooldownSeconds > 0) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             TonalChip(
               label:
                   '跨距 ${state.lastJumpDistanceMeters!.toStringAsFixed(0)} 米 · 参考冷却 ${state.recommendedCooldownSeconds} 秒',
@@ -322,30 +285,7 @@ class HomePage extends StatelessWidget {
               foregroundColor: cs.onWarningContainer,
             ),
           ],
-          if (!state.showingTarget && e.routeSize > 0) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                GlyphIcon(
-                  AppGlyphs.routePath,
-                  size: 15,
-                  color: cs.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '待模拟：${state.currentRouteName}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.caption1
-                        .of(context)
-                        .copyWith(color: cs.onSurfaceVariant),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -356,23 +296,24 @@ class HomePage extends StatelessWidget {
                   backgroundColor: primaryBg,
                   foregroundColor: primaryFg,
                   loading: state.starting,
+                  height: 44,
                   onPressed: () async {
                     triggerPrismHaptic(state, selection: false);
                     if (!e.running) {
                       final ok = await state.startPointSimulation();
-                      if (!ok && state.message != null && context.mounted) {
+                      if (!ok && state.displayMessage != null && context.mounted) {
                         showPrismBanner(
                           context,
-                          state.message!,
+                          state.displayMessage!,
                           level: BannerLevel.warning,
                         );
                       }
                     } else if (state.waitingRouteStart) {
                       final ok = await state.startRouteAfterPointSimulation();
-                      if (!ok && state.message != null && context.mounted) {
+                      if (!ok && state.displayMessage != null && context.mounted) {
                         showPrismBanner(
                           context,
-                          state.message!,
+                          state.displayMessage!,
                           level: BannerLevel.warning,
                         );
                       }
@@ -382,12 +323,13 @@ class HomePage extends StatelessWidget {
                   },
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 flex: 2,
                 child: PrismActionButton(
+                  height: 44,
                   label: !running
-                      ? (state.locatingReal ? '定位中…' : '刷新定位')
+                      ? (state.locatingReal ? '定位中' : '刷新')
                       : state.waitingRouteStart
                       ? '停止'
                       : (e.userPaused ? '继续' : '暂停'),
@@ -426,18 +368,232 @@ class HomePage extends StatelessWidget {
               ),
             ],
           ),
-          if (e.fixedMode && e.routeSize > 0) ...[
-            const SizedBox(height: 14),
-            _FixedJoystick(state: state),
-          ],
+          const SizedBox(height: 8),
+          ConnectedButtonGroup(
+            children: [
+              for (var i = 0; i < presets.length; i++)
+                Expanded(
+                  child: ConnectedButton(
+                    selected: activePreset?.id == presets[i].id,
+                    first: i == 0,
+                    last: i == presets.length - 1,
+                    outer: AppCorner.full,
+                    inner: AppCorner.xs,
+                    background: SurfaceLevel.block.colorOf(cs),
+                    semanticLabel:
+                        '${presets[i].label} ${presets[i].speedKmh.toStringAsFixed(0)} km/h',
+                    onTap: () {
+                      triggerPrismHaptic(state);
+                      state.applySpeedPreset(presets[i]);
+                    },
+                    builder: (fg) => SizedBox(
+                      height: 32,
+                      child: Center(
+                        child: Text(
+                          presets[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.caption1
+                              .of(context, emphasized: true)
+                              .copyWith(color: fg),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${!state.showingTarget && e.routeSize > 0 ? '${state.currentRouteName} · ' : ''}'
+                  '${AppState.fmtSpeedKmh(e.speed)} · ${e.activityMode == 'cycle' ? '踏频' : '步频'} ${liveCadence.toStringAsFixed(0)}'
+                  '${running && e.paceVariationActive ? ' · 实时 ${e.sampleSpeed().toStringAsFixed(2)} m/s' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyle.caption1.of(context).copyWith(
+                    color: running && e.paceVariationActive
+                        ? cs.primary
+                        : cs.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (e.fixedMode && e.routeSize > 0) ...[
+                const SizedBox(width: 8),
+                TonalButton(
+                  glyph: AppGlyphs.crosshair,
+                  label: '定点微调',
+                  onPressed: () => _showJoystickSheet(context),
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );
   }
 
-  // ---------------- 地图卡片 ----------------
+  /// 紧凑指标行：替代大号指标托盘，降低主卡片高度。
+  Widget _heroMetrics(BuildContext context) {
+    final e = state.engine;
+    final cs = context.colorScheme;
+    Widget tile(String label, String value, String? unit) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: AppTextStyle.title3.of(context, emphasized: true).copyWith(
+                    color: cs.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (unit != null) ...[
+                const SizedBox(width: 2),
+                Text(
+                  unit,
+                  style: AppTextStyle.caption2
+                      .of(context)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ],
+          ),
+          Text(
+            label,
+            style: AppTextStyle.caption2
+                .of(context)
+                .copyWith(color: cs.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+    final divider = SizedBox(
+      width: 1,
+      child: ColoredBox(color: Divider.colorOf(context)),
+    );
+    return Surface(
+      color: SurfaceLevel.block.colorOf(cs),
+      shape: AppShape.lg,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        child: IntrinsicHeight(
+          child: Row(
+            children: [
+              tile('距离', e.totalDistance.toStringAsFixed(0), '米'),
+              divider,
+              const SizedBox(width: 12),
+              tile('步数', '${e.totalStepsIntValue()}', '步'),
+              divider,
+              const SizedBox(width: 12),
+              tile('时间', state.durationText(e.elapsedMillis ~/ 1000), null),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-  Widget _mapCard(BuildContext context, {required double height}) {
+  void _showJoystickSheet(BuildContext context) {
+    showFormSheet<void>(
+      context: context,
+      builder: (ctx) => PrismScaffold(
+        bar: buildPrismSheetBar(
+          title: '定点 360° 微调',
+          actions: [prismCloseButton(ctx)],
+        ),
+        body: AppStateListener(
+          state: state,
+          builder: (ctx) => SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              ctx.listInsets.margin,
+              sheetBodyTopPadding(ctx),
+              ctx.listInsets.margin,
+              MediaQuery.paddingOf(ctx).bottom + 24,
+            ),
+            child: _FixedJoystick(state: state),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------- NFC 快捷运行 ----------------
+
+  Widget _nfcQuickSection(BuildContext context) {
+    final cards = state.nfcCards;
+    if (cards.isEmpty) {
+      return PrismGlassRow(
+        glyph: AppGlyphs.nfc,
+        tone: GlyphTone.connection,
+        title: 'NFC 快捷运行',
+        subtitle: !state.hasNfc
+            ? '此设备没有 NFC 硬件'
+            : state.nfcOn
+            ? '尚未保存卡片 · 点按读取'
+            : 'NFC 未开启 · 点按查看',
+        onTap: () {
+          triggerPrismHaptic(state);
+          onSelectTab(1);
+        },
+      );
+    }
+    return generateSection(
+      title: 'NFC 快捷运行',
+      items: [
+        PrismTileGrid(
+          children: [
+            for (final card in cards.take(3))
+              PrismTile(
+                glyph: AppGlyphs.nfc,
+                tone: GlyphTone.connection,
+                title: card.name,
+                subtitle: card.canAutoRun
+                    ? '${card.kindSummary} · 点按运行'
+                    : '${card.kindSummary} · 仅查看',
+                onTap: () => runNfcCardWithFeedback(context, state, card),
+              ),
+            PrismTile(
+              glyph: AppGlyphs.nfc,
+              tone: GlyphTone.data,
+              title: '全部卡片',
+              subtitle: '${cards.length} 张 · 管理',
+              onTap: () {
+                triggerPrismHaptic(state);
+                onSelectTab(1);
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ---------------- 地图预览 ----------------
+
+  Widget _mapSection(BuildContext context, {required double height}) {
+    if (!state.maps.ready) {
+      return PrismGlassRow(
+        glyph: AppGlyphs.map,
+        tone: GlyphTone.connection,
+        title: '启用高德真实地图',
+        subtitle: '填写高德 Android SDK Key',
+        onTap: () => showAmapSettings(context, state.maps),
+      );
+    }
     final e = state.engine;
     final cs = context.colorScheme;
     Widget badgePill({
@@ -478,8 +634,8 @@ class HomePage extends StatelessWidget {
               closed: e.closedRoute,
             ),
             Positioned(
-              left: 12,
-              bottom: 12,
+              left: 10,
+              bottom: 10,
               child: badgePill(
                 glyph: state.showingTarget
                     ? AppGlyphs.homePin
@@ -489,8 +645,8 @@ class HomePage extends StatelessWidget {
               ),
             ),
             Positioned(
-              right: 12,
-              bottom: 12,
+              right: 10,
+              bottom: 10,
               child: badgePill(
                 glyph: AppGlyphs.refresh,
                 label: state.locatingReal ? '定位中…' : '刷新定位',
@@ -517,82 +673,104 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  void _showHelp(BuildContext context) {
-    showFormSheet<void>(
-      context: context,
-      builder: (ctx) => PrismScaffold(
-        bar: buildPrismSheetBar(
-          title: '开始使用位置模拟',
-          actions: [prismCloseButton(ctx)],
+  // ---------------- 更多 ----------------
+
+  Widget _moreSection(BuildContext context) {
+    final e = state.engine;
+    final cs = context.colorScheme;
+    final missing = pendingSetupTitles(state).length;
+    final columns = MediaQuery.sizeOf(context).width >= 780 ? 4 : 2;
+    return generateSection(
+      title: '更多',
+      last: true,
+      items: [
+        PrismTileGrid(
+          columns: columns,
+          children: [
+            PrismTile(
+              glyph: AppGlyphs.layers,
+              tone: GlyphTone.data,
+              title: '悬浮控制窗',
+              subtitle: state.overlayVisible
+                  ? '已开启'
+                  : (state.overlayAllowed ? '未开启' : '需授权'),
+              subtitleColor: state.overlayVisible ? cs.success : null,
+              trailing: Switch(
+                value: state.overlayVisible,
+                onChanged: (_) => _toggleOverlay(context),
+              ),
+              onTap: () => _toggleOverlay(context),
+            ),
+            PrismTile(
+              glyph: AppGlyphs.speed,
+              tone: GlyphTone.connection,
+              title: '运动参数',
+              subtitle: '${AppState.fmtSpeedKmh(e.speed)} · ${e.routeMode.title}',
+              onTap: () =>
+                  pushPrismPage(context, MotionSettingsPage(state: state)),
+            ),
+            PrismTile(
+              glyph: AppGlyphs.sensors,
+              tone: state.healthWrite && state.healthGranted
+                  ? GlyphTone.data
+                  : GlyphTone.settings,
+              title: '步频与计步',
+              subtitle: state.healthWrite && state.healthGranted
+                  ? '步数写入已开启'
+                  : '免 root 步数共享',
+              subtitleColor: state.healthWrite && state.healthGranted
+                  ? cs.success
+                  : null,
+              onTap: () => pushPrismPage(context, SensorsPage(state: state)),
+            ),
+            PrismTile(
+              glyph: AppGlyphs.diagnostics,
+              tone: missing == 0 ? GlyphTone.data : GlyphTone.settings,
+              title: '权限与环境',
+              subtitle: missing == 0 ? '全部就绪' : '还差 $missing 项',
+              subtitleColor: missing == 0 ? cs.success : cs.warning,
+              onTap: () =>
+                  pushPrismPage(context, PermissionsPage(state: state)),
+            ),
+          ],
         ),
-        body: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            ctx.listInsets.margin,
-            ctx.sectionsTopPadding,
-            ctx.listInsets.margin,
-            MediaQuery.paddingOf(ctx).bottom + 24,
-          ),
-          child: generateSection(
-            atTop: true,
-            last: true,
-            footer: '悬浮控制窗可在后台随时暂停、继续或停止，且点按不会跳回本应用。',
-            items: const [
-              PrismRowCard(
-                leading: GlyphBadge(
-                  glyph: AppGlyphs.diagnostics,
-                  tone: GlyphTone.settings,
-                ),
-                title: '1. 授予权限与模拟位置',
-                subtitle: '在「权限与定位环境」允许精确定位，并在系统开发者选项中选择「位置模拟」。',
-              ),
-              PrismRowCard(
-                leading: GlyphBadge(
-                  glyph: AppGlyphs.routePath,
-                  tone: GlyphTone.connection,
-                ),
-                title: '2. 创建路线或定点',
-                subtitle: '在「路线」中选点保存：单点为定点位置，多点移动路线需不少于 30 米。',
-              ),
-              PrismRowCard(
-                leading: GlyphBadge(
-                  glyph: AppGlyphs.play,
-                  tone: GlyphTone.data,
-                ),
-                title: '3. 两段式平稳启动',
-                subtitle: '点击「模拟起点」锁定起点，确认后再次点击「开始路线」开始沿轨迹移动。',
-              ),
-              PrismRowCard(
-                leading: GlyphBadge(
-                  glyph: AppGlyphs.speed,
-                  tone: GlyphTone.system,
-                ),
-                title: '4. 速度、海拔与扩展能力',
-                subtitle: '参数可在首页下钻调整；NFC 卡片、高德 Key 与外观主题均位于「设置」。',
-              ),
-            ],
-          ),
-        ),
-      ),
+      ],
     );
+  }
+
+  String _heroTitle() {
+    final e = state.engine;
+    final m = state.displayMessage;
+    if (state.starting) return '正在启动…';
+    if (e.running && e.userPaused) return '已暂停';
+    if (state.waitingRouteStart) return '已在起点';
+    if (e.running && e.fixedMode) return '定点模拟中';
+    if (e.running) {
+      if (e.closedRoute) return '${e.activityTitle}中 · ${e.laps} 圈';
+      if (e.roundTrip) return '往返中 · ${e.reversing ? '返程' : '去程'}';
+      return '${e.activityTitle}中';
+    }
+    if (m != null && m.isNotEmpty) return '待机';
+    if (e.routeSize < 1) return '请先选择路线';
+    return '准备就绪';
   }
 }
 
-class _DerivedBoolListenable implements ValueListenable<bool> {
-  final Listenable source;
-  final bool Function() getter;
-  const _DerivedBoolListenable(this.source, this.getter);
+class _BusyListenable implements ValueListenable<bool> {
+  final AppState state;
+  const _BusyListenable(this.state);
 
   @override
-  bool get value => getter();
+  bool get value => state.locatingReal || state.starting;
 
   @override
-  void addListener(VoidCallback listener) => source.addListener(listener);
+  void addListener(VoidCallback listener) => state.addListener(listener);
 
   @override
-  void removeListener(VoidCallback listener) => source.removeListener(listener);
+  void removeListener(VoidCallback listener) => state.removeListener(listener);
 }
 
-/// 360° 虚拟摇杆：配合 `ConnectedButtonGroup` 快速步进控制，精准微调定点坐标。
+/// 360° 虚拟摇杆：定点模式下按设定速度移动，同时推进步频与步数。
 class _FixedJoystick extends StatefulWidget {
   final AppState state;
   const _FixedJoystick({required this.state});
@@ -608,11 +786,12 @@ class _FixedJoystickState extends State<_FixedJoystick> {
   Timer? _nudgeTimer;
   int _lastNudge = -1;
   static const double _radius = 35;
-  static const double _travel = _radius; // 摇杆中心到最外圈的可移动距离
+  static const double _travel = _radius;
 
   @override
   void dispose() {
     _timer?.cancel();
+    if (_dragging) widget.state.releaseJoystick();
     _nudgeTimer?.cancel();
     super.dispose();
   }
@@ -628,18 +807,18 @@ class _FixedJoystickState extends State<_FixedJoystick> {
       _dragging = true;
     });
     _timer ??= Timer.periodic(const Duration(milliseconds: 220), (_) {
-      final mag = _knob.distance / _radius;
+      final mag = (_knob.distance / _radius).clamp(0.0, 1.0);
       if (mag < 0.12) return;
-      final step = math.max(0.8, widget.state.engine.speed * 0.22 * mag);
-      final nx = _knob.dx / _radius;
-      final ny = -_knob.dy / _radius;
-      widget.state.nudgePosition(ny * step, nx * step);
+      final bearing =
+          (math.atan2(_knob.dx, -_knob.dy) * 180.0 / math.pi + 360.0) % 360.0;
+      widget.state.applyJoystickStep(bearing, mag, dtSeconds: 0.22);
     });
   }
 
   void _release() {
     _timer?.cancel();
     _timer = null;
+    widget.state.releaseJoystick();
     setState(() {
       _knob = Offset.zero;
       _dragging = false;
@@ -649,7 +828,6 @@ class _FixedJoystickState extends State<_FixedJoystick> {
   void _nudge(int idx, double dNorth, double dEast) {
     triggerPrismHaptic(widget.state);
     setState(() => _lastNudge = idx);
-    // 方向步进只做短暂高亮，避免按钮看起来一直处于选中态。
     _nudgeTimer?.cancel();
     _nudgeTimer = Timer(const Duration(milliseconds: 650), () {
       if (mounted) setState(() => _lastNudge = -1);
@@ -671,7 +849,7 @@ class _FixedJoystickState extends State<_FixedJoystick> {
       color: SurfaceLevel.block.colorOf(cs),
       shape: AppShape.lg,
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
             GestureDetector(
@@ -765,15 +943,15 @@ class _FixedJoystickState extends State<_FixedJoystick> {
                 ),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('360° 定位微调摇杆', style: AppTextStyle.headline.of(context)),
+                  Text('拖动或点按微调', style: AppTextStyle.headline.of(context)),
                   const SizedBox(height: 3),
                   Text(
-                    '拖动按当前速度连续平移，或点按下方步进 5 米。',
+                    '拖动按设定速度移动并同步步频步数；点按步进 5 米。',
                     style: AppTextStyle.caption1
                         .of(context)
                         .copyWith(color: cs.onSurfaceVariant),

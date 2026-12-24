@@ -81,7 +81,7 @@ class MapElevationSettingsPage extends StatelessWidget {
               generateSection(
                 title: '授权控制',
                 last: true,
-                footer: '授权记录保存在本机，可随时撤回；撤回后不会再有新的高程请求发出。',
+                footer: '可随时撤回授权。',
                 items: [
                   PrismRowCard(
                     title: '允许查询地形高程',

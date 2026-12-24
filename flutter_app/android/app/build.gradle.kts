@@ -11,7 +11,7 @@ val signingPropsFile = rootProject.file("signing.properties")
 if (signingPropsFile.exists()) signingPropsFile.inputStream().use { signingProps.load(it) }
 
 android {
-    namespace = "com.positionsimulator"
+    namespace = "com.wayspace"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -21,7 +21,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.positionsimulator"
+        applicationId = "com.wayspace"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -59,5 +59,4 @@ flutter {
 dependencies {
     implementation("com.amap.api:3dmap-location-search:11.3.100_loc11.3.101_sea9.8.1")
     implementation("androidx.health.connect:connect-client:1.1.0")
-    compileOnly(files("libs/api-82.jar"))
 }

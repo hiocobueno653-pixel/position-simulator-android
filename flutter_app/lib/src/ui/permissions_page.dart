@@ -4,7 +4,6 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
-import 'diagnostics_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -103,14 +102,14 @@ class PermissionsPage extends StatelessWidget {
               ),
               generateSection(
                 title: '必要定位权限',
-                footer: '以上三项全部就绪后即可正常写入系统模拟位置；修改系统设置返回本页会自动刷新。',
+                footer: '返回本页自动刷新。',
                 items: [
                   _permissionRow(
                     context,
                     glyph: AppGlyphs.crosshair,
                     tone: GlyphTone.connection,
                     title: '精确定位权限',
-                    subtitle: state.fineLocation ? '已允许' : '未允许 · 点按申请',
+                    subtitle: state.fineLocation ? '已允许' : '点按申请',
                     ok: state.fineLocation,
                     onPressed: () =>
                         NativeBridge.call('requestLocationPermission'),
@@ -120,7 +119,7 @@ class PermissionsPage extends StatelessWidget {
                     glyph: AppGlyphs.phone,
                     tone: GlyphTone.settings,
                     title: '模拟位置应用',
-                    subtitle: state.mockAllowed ? '已选择位置模拟' : '去开发者选项选择「位置模拟」',
+                    subtitle: state.mockAllowed ? '已选择' : '去开发者选项选择「WaySpace」',
                     ok: state.mockAllowed,
                     onPressed: () => NativeBridge.call('openDeveloperSettings'),
                   ),
@@ -129,7 +128,7 @@ class PermissionsPage extends StatelessWidget {
                     glyph: AppGlyphs.homePin,
                     tone: GlyphTone.system,
                     title: '系统定位服务',
-                    subtitle: state.locationEnabled ? '已开启' : '未开启 · 点按前往开启',
+                    subtitle: state.locationEnabled ? '已开启' : '点按开启',
                     ok: state.locationEnabled,
                     onPressed: () => NativeBridge.call('openLocationSettings'),
                   ),
@@ -137,7 +136,7 @@ class PermissionsPage extends StatelessWidget {
               ),
               generateSection(
                 title: '悬浮窗与后台保活',
-                footer: '退到后台时前台定位服务将持续推进路线；启用悬浮窗后可在其他应用界面直接暂停、继续或停止，且不会跳回本应用。',
+                footer: '退出应用后显示悬浮球，点按不会跳回本应用。',
                 items: [
                   PrismRowCard(
                     leading: const GlyphBadge(
@@ -146,10 +145,10 @@ class PermissionsPage extends StatelessWidget {
                     ),
                     title: '悬浮控制窗',
                     subtitle: state.overlayVisible
-                        ? '已显示 · 可在后台直接控制模拟'
+                        ? '已开启 · 退出应用后显示'
                         : state.overlayAllowed
-                        ? '已授权 · 开启即可显示悬浮球'
-                        : '首次开启将引导授予悬浮窗权限',
+                        ? '已授权 · 可开启'
+                        : '首次开启需授权',
                     trailing: Switch(
                       value: state.overlayVisible,
                       onChanged: (_) async {
@@ -157,7 +156,7 @@ class PermissionsPage extends StatelessWidget {
                         if (!state.overlayVisible && !state.overlayAllowed) {
                           showPrismBanner(
                             context,
-                            '请允许「位置模拟」的悬浮窗权限，授权返回后自动开启',
+                            '请允许「WaySpace」的悬浮窗权限，授权返回后自动开启',
                             level: BannerLevel.info,
                           );
                         }
@@ -175,27 +174,16 @@ class PermissionsPage extends StatelessWidget {
                 ],
               ),
               generateSection(
-                title: '深入排查',
+                title: '系统设置',
                 last: true,
                 items: [
-                  PrismRowCard(
-                    leading: const GlyphBadge(
-                      glyph: AppGlyphs.diagnostics,
-                      tone: GlyphTone.system,
-                    ),
-                    title: '模拟定位诊断',
-                    subtitle: '检查 gps / network / fused 通道与系统回读',
-                    showChevron: true,
-                    onPressed: () =>
-                        pushPrismPage(context, DiagnosticsPage(state: state)),
-                  ),
                   PrismRowCard(
                     leading: const GlyphBadge(
                       glyph: AppGlyphs.info,
                       tone: GlyphTone.settings,
                     ),
                     title: '应用系统详情与电池优化',
-                    subtitle: '建议设为不受限制，防止后台被系统休眠',
+                    subtitle: '建议设为不受限制',
                     showChevron: true,
                     onPressed: () => state.callNative('openAppDetails'),
                   ),

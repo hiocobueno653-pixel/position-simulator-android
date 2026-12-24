@@ -1,4 +1,4 @@
-package com.positionsimulator.native
+package com.wayspace.native
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,15 +13,16 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
-import com.positionsimulator.MainActivity
+import com.wayspace.MainActivity
+import com.wayspace.R
 
 /** 前台定位服务：在独立工作线程持续向系统 TestProvider 投递位置，切到后台同样保持生效。 */
 class LocationKeepAliveService : Service() {
     companion object {
         const val CHANNEL = "position_run_flutter"
         const val NOTIF_ID = 4096
-        const val STOP = "com.positionsimulator.STOP"
-        const val TOGGLE = "com.positionsimulator.TOGGLE"
+        const val STOP = "com.wayspace.STOP"
+        const val TOGGLE = "com.wayspace.TOGGLE"
     }
 
     private var wake: PowerManager.WakeLock? = null
@@ -66,7 +67,7 @@ class LocationKeepAliveService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "位置模拟运行状态", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL, "WaySpace 运行状态", NotificationManager.IMPORTANCE_LOW),
             )
         }
         val open = PendingIntent.getActivity(
@@ -88,21 +89,27 @@ class LocationKeepAliveService : Service() {
             Notification.Builder(this)
         }
         val n = builder
-            .setContentTitle("位置模拟 · 运行中")
+            .setContentTitle("WaySpace · 运行中")
             .setContentText("后台持续模拟定位中，点按返回应用或使用下方控制")
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "开始／暂停", action(TOGGLE, 1)).build())
             .addAction(Notification.Action.Builder(null, "停止", action(STOP, 2)).build())
             .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        } else {
-            startForeground(NOTIF_ID, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+        } catch (e: Exception) {
+            // 定位权限被收回或系统禁止后台启动前台服务时避免崩溃，直接结束服务。
+            stopSelf()
+            return
         }
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "position_simulator:run").apply {
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "wayspace:run").apply {
             setReferenceCounted(false)
             acquire(60 * 60 * 1000L)
         }

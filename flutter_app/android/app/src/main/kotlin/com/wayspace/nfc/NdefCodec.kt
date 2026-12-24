@@ -1,4 +1,4 @@
-package com.positionsimulator.nfc
+package com.wayspace.nfc
 
 import java.io.ByteArrayOutputStream
 import java.net.URI

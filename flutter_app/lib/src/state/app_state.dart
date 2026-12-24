@@ -35,7 +35,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '5.5.1';
+  String appVersion = '6.0.0';
   final MotionSimulator motion = MotionSimulator();
   final List<double> sensorWaveSamples = <double>[];
   int sensorWaveRevision = 0;
@@ -69,6 +69,11 @@ class AppState extends ChangeNotifier {
   int seedColorValue = 0xFF007AFF;
   bool pureBlackDark = false;
   bool ultraGlass = false;
+  bool fixedNavBar = false; // 底栏：false 悬浮 / true 固定
+  int tabTransitionIndex = 0; // 选项卡动画：0 淡入 / 1 滑动
+  int textScaleMode = 0; // 文本缩放：0 跟随系统 / 1 自定义
+  double textScaleValue = 1.0; // 自定义文本缩放 0.8 - 1.4
+  int updateChannelIndex = 0; // 更新渠道：0 正式版 / 1 测试版
   int _lastRouteId = 0;
 
   /// NFC 卡片：读到的 NDEF 内容保存下来，点击即可自动运行（网址／应用跳转）。
@@ -86,6 +91,8 @@ class AppState extends ChangeNotifier {
   bool healthGranted = false;
   int _healthLastMs = 0;
   int _healthLastSteps = 0;
+  bool _healthWriting = false;
+  int _healthSession = 0;
 
   // ---- persistence keys ----
   static const _kRoutes = 'position_simulator.routes.v1';
@@ -103,6 +110,11 @@ class AppState extends ChangeNotifier {
   static const _kSeedColor = 'position_simulator.ui.seedColor';
   static const _kPureBlackDark = 'position_simulator.ui.pureBlackDark';
   static const _kUltraGlass = 'position_simulator.ui.ultraGlass';
+  static const _kFixedNavBar = 'position_simulator.ui.fixedNavBar';
+  static const _kTabTransition = 'position_simulator.ui.tabTransition';
+  static const _kTextScaleMode = 'position_simulator.ui.textScaleMode';
+  static const _kTextScaleValue = 'position_simulator.ui.textScaleValue';
+  static const _kUpdateChannel = 'position_simulator.ui.updateChannel';
   static const _kNfcCards = 'position_simulator.nfc.cards.v1';
   static const _kNfcHceCard = 'position_simulator.nfc.hceCard.v1';
   static const _kHealthWrite = 'position_simulator.health.writeSteps';
@@ -171,6 +183,8 @@ class AppState extends ChangeNotifier {
     NativeBridge.attach();
     NativeBridge.onEvent = (method, args) {
       if (method == 'stopSimulation') unawaited(stopSimulation());
+      if (method == 'speedDown') _overlaySpeedStep(-1);
+      if (method == 'speedUp') _overlaySpeedStep(1);
       if (method == 'startSimulation') {
         unawaited(handleOverlayPrimaryAction().then(_overlayFeedback));
       }
@@ -184,7 +198,10 @@ class AppState extends ChangeNotifier {
       if (method == 'onResume' || method == 'onPermissionResult') {
         if (initialized) unawaited(_resumeNative());
       }
-      if (method == 'overlayChanged') unawaited(refreshStatus());
+      if (method == 'overlayChanged') {
+        unawaited(refreshStatus());
+        unawaited(_syncOverlayState());
+      }
       if (method == 'nfcTag') _handleNfcTag(args);
       if (method == 'nfcError') {
         nfcError = '${args ?? 'NFC 读取失败'}';
@@ -200,6 +217,7 @@ class AppState extends ChangeNotifier {
     };
     await refreshStatus();
     if (_disposed) return;
+    unawaited(_syncOverlayState());
     initialized = true;
     await maps.refresh();
     if (_disposed) return;
@@ -236,6 +254,7 @@ class AppState extends ChangeNotifier {
       }
       await refreshStatus();
       if (_disposed) return;
+      unawaited(_syncOverlayState());
       if (autoLocate &&
           !previewSelectedRoute &&
           !busy &&
@@ -281,7 +300,7 @@ class AppState extends ChangeNotifier {
       previewSelectedRoute = false;
     } catch (e) {
       if (!_disposed && epoch == _realEpoch) {
-        realLocationError = e.toString().replaceFirst('Bad state: ', '');
+        realLocationError = _friendlyErrorText(e.toString());
       }
     } finally {
       if (!_disposed && epoch == _realEpoch) {
@@ -387,6 +406,11 @@ class AppState extends ChangeNotifier {
       seedColorValue = p.getInt(_kSeedColor) ?? 0xFF007AFF;
       pureBlackDark = p.getBool(_kPureBlackDark) ?? false;
       ultraGlass = p.getBool(_kUltraGlass) ?? false;
+      fixedNavBar = p.getBool(_kFixedNavBar) ?? false;
+      tabTransitionIndex = (p.getInt(_kTabTransition) ?? 0).clamp(0, 1);
+      textScaleMode = (p.getInt(_kTextScaleMode) ?? 0).clamp(0, 1);
+      textScaleValue = (p.getDouble(_kTextScaleValue) ?? 1.0).clamp(0.8, 1.4);
+      updateChannelIndex = (p.getInt(_kUpdateChannel) ?? 0).clamp(0, 1);
     } catch (_) {}
 
     try {
@@ -441,10 +465,33 @@ class AppState extends ChangeNotifier {
       await refreshStatus();
     } catch (e) {
       if (!_disposed) {
-        message = e.toString();
+        message = _friendlyErrorText(e.toString());
         _notify();
       }
     }
+  }
+
+  /// 把底层异常转成可展示给用户的中文提示，避免原始 PlatformException 文本出现在界面上。
+  static String _friendlyErrorText(String raw) {
+    final text = raw.replaceFirst('Bad state: ', '');
+    if (text.contains('No Activity found') ||
+        text.contains('ActivityNotFoundException') ||
+        text.contains('APPLICATION_DEVELOPMENT_SETTINGS')) {
+      return '无法打开系统设置页面，请手动前往系统设置';
+    }
+    if (text.contains('PlatformException') ||
+        text.contains('NATIVE_ERROR') ||
+        text.contains('Exception')) {
+      return '操作失败，请重试';
+    }
+    return text;
+  }
+
+  /// 可展示给用户的提示（自动过滤原始异常细节）。
+  String? get displayMessage {
+    final m = message;
+    if (m == null || m.isEmpty) return null;
+    return _friendlyErrorText(m);
   }
 
   void saveSettings() {
@@ -520,6 +567,54 @@ class AppState extends ChangeNotifier {
     if (ultraGlass == value) return;
     ultraGlass = value;
     _prefs?.setBool(_kUltraGlass, value);
+    _notify();
+  }
+
+  /// 液态玻璃档位：0 无（纯色浮层）/ 1 标准 / 2 极致。
+  int get glassLevel => reduceTransparency ? 0 : (ultraGlass ? 2 : 1);
+
+  void setGlassLevel(int level) {
+    final next = level.clamp(0, 2);
+    setReduceTransparency(next == 0);
+    setUltraGlass(next == 2);
+  }
+
+  void setFixedNavBar(bool value) {
+    if (fixedNavBar == value) return;
+    fixedNavBar = value;
+    _prefs?.setBool(_kFixedNavBar, value);
+    _notify();
+  }
+
+  void setTabTransitionIndex(int value) {
+    final next = value.clamp(0, 1);
+    if (tabTransitionIndex == next) return;
+    tabTransitionIndex = next;
+    _prefs?.setInt(_kTabTransition, next);
+    _notify();
+  }
+
+  void setTextScaleMode(int value) {
+    final next = value.clamp(0, 1);
+    if (textScaleMode == next) return;
+    textScaleMode = next;
+    _prefs?.setInt(_kTextScaleMode, next);
+    _notify();
+  }
+
+  void setTextScaleValue(double value) {
+    final next = value.clamp(0.8, 1.4);
+    if (textScaleValue == next) return;
+    textScaleValue = next;
+    _prefs?.setDouble(_kTextScaleValue, next);
+    _notify();
+  }
+
+  void setUpdateChannelIndex(int value) {
+    final next = value.clamp(0, 1);
+    if (updateChannelIndex == next) return;
+    updateChannelIndex = next;
+    _prefs?.setInt(_kUpdateChannel, next);
     _notify();
   }
 
@@ -716,12 +811,54 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// 当前速度对应的预设档位下标；手动滑块时取最接近的档位。
+  int get speedPresetIndex {
+    final presets = SpeedPreset.all;
+    final active = activeSpeedPreset;
+    if (active != null) return presets.indexOf(active);
+    var best = 0;
+    var bestDiff = double.infinity;
+    for (var i = 0; i < presets.length; i++) {
+      final d = (presets[i].speedMps - engine.speed).abs();
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  // 最近一次切换的速度档位（用于悬浮窗/悬浮球提示文案）。
+  SpeedPreset? lastSpeedPreset;
+
   void applySpeedPreset(SpeedPreset preset) {
     engine.activityMode = preset.activityMode;
     engine.speed = preset.speedMps;
     engine.cadence = preset.recommendedCadence;
+    lastSpeedPreset = preset;
     saveSettings();
+    unawaited(_syncOverlayState());
+    if (engine.running) _requestImmediatePush();
     _notify();
+  }
+
+  /// 悬浮窗/悬浮球速度切换：在预设档位间前进或后退一档（步行→慢跑→快跑→骑行→驾车）。
+  SpeedPreset stepSpeedPreset(int delta) {
+    final presets = SpeedPreset.all;
+    final next = (speedPresetIndex + delta).clamp(0, presets.length - 1);
+    final preset = presets[next];
+    applySpeedPreset(preset);
+    return preset;
+  }
+
+  void _overlaySpeedStep(int delta) {
+    final preset = stepSpeedPreset(delta);
+    unawaited(
+      NativeBridge.tryCall(
+        'toast',
+        '速度 ${AppState.fmtSpeedKmh(preset.speedMps)} · ${preset.label}',
+      ),
+    );
   }
 
   void setRouteMode(RouteMode mode) {
@@ -794,6 +931,7 @@ class AppState extends ChangeNotifier {
   Future<void> _syncOverlayState() => NativeBridge.tryCall('overlayState', {
     'paused': engine.userPaused,
     'waitingRoute': waitingRouteStart,
+    'speedKmh': engine.speed * 3.6,
   });
 
   Future<bool> startSimulation() async {
@@ -898,7 +1036,7 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       final cancelled = generation != _generation || _disposed;
       if (!cancelled) {
-        message = e.toString().replaceFirst('Bad state: ', '');
+        message = _friendlyErrorText(e.toString());
         engine.stopWithReason(message!);
       } else if (engine.running) {
         engine.stopWithReason('模拟启动已取消');
@@ -928,7 +1066,7 @@ class AppState extends ChangeNotifier {
       return false;
     }
     if (!mockAllowed) {
-      message = '请到开发者选项把「位置模拟」设为模拟位置信息应用';
+      message = '请到开发者选项把「WaySpace」设为模拟位置信息应用';
       _notify();
       return false;
     }
@@ -975,7 +1113,7 @@ class AppState extends ChangeNotifier {
       try {
         await NativeBridge.call('mockStop');
       } catch (_) {}
-      message = '无法启动前台服务：$e';
+      message = '无法启动前台服务';
       _notify();
       return false;
     }
@@ -1063,7 +1201,7 @@ class AppState extends ChangeNotifier {
       if (_tickCount % 4 == 0) _notify();
     } catch (e) {
       if (generation != _generation || _disposed) return;
-      message = '系统定位输出失败：$e';
+      message = '系统定位输出失败，请重试';
       engine.stopWithReason(message!);
       await _finishRun();
     } finally {
@@ -1079,6 +1217,8 @@ class AppState extends ChangeNotifier {
     if (!running) return;
     engine.togglePause(_now());
     unawaited(_syncOverlayState());
+    // 立即同步暂停状态到步频桥，避免目标应用在暂停后继续收到模拟步态。
+    _publishStepBridge();
     // Publish speed=0 immediately instead of waiting for the next timer tick.
     _requestImmediatePush();
     _notify();
@@ -1143,8 +1283,12 @@ class AppState extends ChangeNotifier {
       _saveRecords();
     }
     await refreshStatus();
+    // 结束前把尚未落盘的尾段步数刷新进 Health Connect，再重置会话计数。
+    await _flushHealthSteps(force: true);
+    _healthSession++;
     _healthLastMs = 0;
     _healthLastSteps = 0;
+    _healthWriting = false;
     unawaited(
       NativeBridge.tryCall('stepBridgeUpdate', {
         'steps': engine.totalStepsIntValue(),
@@ -1391,8 +1535,10 @@ class AppState extends ChangeNotifier {
   void setHealthWrite(bool value) {
     healthWrite = value;
     _prefs?.setBool(_kHealthWrite, value);
+    _healthSession++;
     _healthLastMs = 0;
     _healthLastSteps = 0;
+    _healthWriting = false;
     _notify();
   }
 
@@ -1402,41 +1548,77 @@ class AppState extends ChangeNotifier {
     await refreshHealthState();
   }
 
+  /// 对外共享的步频快照：暂停或静止（含定点/起点等待）时不输出步频，
+  /// 避免目标应用在暂停后仍收到模拟步态；摇杆移动或路线运行时按实际步频输出。
+  ({int steps, double cadence, double distance, bool running})
+  get stepBridgeSnapshot {
+    final active = engine.running && !engine.userPaused;
+    final moving = active && engine.currentEffectiveSpeed() > 0.05;
+    return (
+      steps: engine.totalStepsIntValue(),
+      cadence: moving ? engine.effectiveCadence() : 0.0,
+      distance: engine.totalDistance,
+      running: active,
+    );
+  }
+
   void _publishStepBridge() {
-    final steps = engine.totalStepsIntValue();
-    final cadence = engine.effectiveCadence();
+    final snap = stepBridgeSnapshot;
     unawaited(
       NativeBridge.tryCall('stepBridgeUpdate', {
-        'steps': steps,
-        'cadence': cadence,
-        'distance': engine.totalDistance,
-        'running': engine.running,
+        'steps': snap.steps,
+        'cadence': snap.cadence,
+        'distance': snap.distance,
+        'running': snap.running,
       }),
     );
-    if (!healthWrite || !healthGranted) return;
+    unawaited(_flushHealthSteps(force: false));
+  }
+
+  /// 批量写入 Health Connect（每 15 秒或满 25 步写一条记录，结束时强制冲刷），
+  /// 避免每秒频繁写碎片记录；仅在原生返回成功时推进游标，失败时下次合并重试。
+  Future<void> _flushHealthSteps({required bool force}) async {
+    if (!healthWrite || !healthGranted || _healthWriting || _disposed) return;
+    final steps = engine.totalStepsIntValue();
     final now = DateTime.now().millisecondsSinceEpoch;
     if (_healthLastMs == 0) {
-      _healthLastMs = now;
-      _healthLastSteps = steps;
-      return;
+      if (force && steps > 0 && engine.startDate > 0 && now > engine.startDate) {
+        _healthLastMs = engine.startDate;
+        _healthLastSteps = 0;
+      } else {
+        _healthLastMs = now;
+        _healthLastSteps = steps;
+        return;
+      }
     }
     final delta = steps - _healthLastSteps;
-    if (delta > 0 && now > _healthLastMs) {
-      unawaited(
-        NativeBridge.tryCall('healthWriteSteps', {
-          'steps': delta,
-          'startMs': _healthLastMs,
-          'endMs': now,
-        }),
-      );
-      _healthLastMs = now;
-      _healthLastSteps = steps;
+    final elapsedMs = now - _healthLastMs;
+    if (delta <= 0 || elapsedMs <= 0) return;
+    if (!force && delta < 25 && elapsedMs < 15000) return;
+    final session = _healthSession;
+    final startMs = _healthLastMs;
+    _healthWriting = true;
+    try {
+      final res = await NativeBridge.tryCall('healthWriteSteps', {
+        'steps': delta,
+        'startMs': startMs,
+        'endMs': now,
+      });
+      if (!_disposed && session == _healthSession && res == true) {
+        _healthLastMs = now;
+        _healthLastSteps = steps;
+      }
+    } finally {
+      if (session == _healthSession) {
+        _healthWriting = false;
+      }
     }
   }
 
   String get statusLabel {
-    if (message != null && message!.isNotEmpty && !engine.running) {
-      return message!;
+    final hint = displayMessage;
+    if (hint != null && !engine.running) {
+      return hint;
     }
     if (starting) return '正在启动模拟定位…';
     if (engine.running && engine.userPaused) return '已暂停 · 位置保持不动';

@@ -6,6 +6,7 @@ import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/models.dart';
 import 'package:position_simulator/src/core/nfc_card.dart';
 import 'package:position_simulator/src/platform/amap.dart';
+import 'package:position_simulator/src/platform/native_bridge.dart';
 import 'package:position_simulator/src/state/app_state.dart';
 import 'package:position_simulator/src/ui/coordinate_dialog.dart';
 import 'package:position_simulator/src/ui/prism_kit.dart';
@@ -14,7 +15,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  const channel = MethodChannel('com.positionsimulator/native');
+  const channel = MethodChannel('com.wayspace/native');
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -31,9 +32,9 @@ void main() {
               };
             case 'amapConfig':
               return {
-                'consent': false,
-                'hasKey': false,
-                'package': 'com.positionsimulator',
+                'consent': true,
+                'hasKey': true,
+                'package': 'com.wayspace',
                 'sha1': 'AA:BB',
               };
             case 'mockStart':
@@ -85,14 +86,31 @@ void main() {
       await tester.pumpWidget(PositionSimulatorApp(state: state));
       await tester.pumpAndSettle();
 
-      // Home tab uses PrismApp + NavigationDock, two-stage start & no checkpoint toggle
+      // 开始页控制台：PrismApp + NavigationDock + 二段式模拟
       expect(find.byType(PrismApp), findsOneWidget);
       expect(find.byType(NavigationDock), findsOneWidget);
-      expect(find.text('位置模拟'), findsOneWidget);
+      expect(find.text('WaySpace'), findsOneWidget);
       expect(find.text('模拟起点'), findsOneWidget);
       expect(find.text('打卡点停顿'), findsNothing);
+      // 环境已就绪（权限、高德 Key、悬浮窗全部满足）时不显示准备清单
+      expect(find.textContaining('开始前还差'), findsNothing);
 
-      // Two-stage start: first click mocks start point, second click starts route
+      // 速度档位：直接集成在控制卡内，应用内随时切换
+      expect(find.text('快跑'), findsOneWidget);
+      await tester.ensureVisible(find.text('快跑'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('快跑'));
+      await tester.pumpAndSettle();
+      expect(state.engine.speed, closeTo(4.2, 0.01));
+      expect(state.activeSpeedPreset?.label, '快跑');
+      await tester.tap(find.text('慢跑'));
+      await tester.pumpAndSettle();
+      expect(state.engine.speed, closeTo(2.5, 0.01));
+      expect(state.engine.cadence, 170.0);
+
+      // 二段式启动：第一次点击模拟起点，第二次点击模拟路线
+      await tester.ensureVisible(find.text('模拟起点'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('模拟起点'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(state.running, isTrue);
@@ -103,14 +121,19 @@ void main() {
       expect(state.running, isTrue);
       expect(state.engine.fixedMode, isFalse);
       expect(find.text('停止模拟'), findsOneWidget);
+      await tester.ensureVisible(find.text('停止模拟'));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('停止模拟'));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(state.running, isFalse);
 
-      // Tuning lives on level-2 pages reached from Home, not stacked on it
-      expect(find.text('速度'), findsNothing);
+      // 二级配置页从首页「更多设置」进入
       expect(find.text('循环次数'), findsNothing);
-      await tester.ensureVisible(find.text('运动参数'));
+      await tester.scrollUntilVisible(
+        find.text('运动参数'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('运动参数'));
       await tester.pumpAndSettle();
@@ -120,51 +143,55 @@ void main() {
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('定位输出与海拔'));
+      await tester.scrollUntilVisible(
+        find.text('权限与环境'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('定位输出与海拔'));
-      await tester.pumpAndSettle();
-      expect(find.text('报告精度'), findsOneWidget);
-      await tester.tap(find.byTooltip('返回'));
-      await tester.pumpAndSettle();
-
-      await tester.ensureVisible(find.text('权限与定位环境'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('权限与定位环境'));
+      await tester.tap(find.text('权限与环境'));
       await tester.pumpAndSettle();
       expect(find.text('精确定位权限'), findsOneWidget);
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
 
-      // Switch to Routes tab via NavigationDock
+      // 路线 tab
       await tester.tap(find.text('路线').last);
       await tester.pumpAndSettle();
       expect(find.text('测试路线'), findsOneWidget);
       expect(find.textContaining('公园晨跑'), findsOneWidget);
 
-      // Switch to History tab
-      await tester.tap(find.text('记录').last);
-      await tester.pumpAndSettle();
-      expect(find.text('总里程 · 公里'), findsOneWidget);
-      expect(find.text('已完成往返设定趟数 · 正常结束'), findsOneWidget);
-
-      // Switch to Settings tab: it is a hub of level-2 entries, not a dumping ground
-      await tester.tap(find.text('设置').last);
-      await tester.pumpAndSettle();
-      expect(find.text('NFC 工具'), findsNothing);
-      expect(find.text('外观与主题'), findsOneWidget);
-      expect(find.text('高德地图设置'), findsOneWidget);
-      expect(find.text('地形海拔数据'), findsOneWidget);
-      expect(find.text('外观模式'), findsNothing);
-
-      // NFC 卡片入口 → 二级 NFC 页面
-      expect(find.text('NFC 卡片'), findsOneWidget);
-      await tester.ensureVisible(find.text('NFC 卡片'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('NFC 卡片'));
+      // NFC tab：一级入口
+      await tester.tap(find.text('NFC').last);
       await tester.pumpAndSettle();
       expect(find.text('读取 NFC 标签'), findsOneWidget);
       expect(find.text('还没有保存的 NFC 卡片'), findsOneWidget);
+
+      // 设置 tab：分组入口
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      expect(find.text('外观与主题'), findsOneWidget);
+      expect(find.text('高德地图设置'), findsOneWidget);
+      expect(find.text('外观模式'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('步频模拟（免 root）'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('步频模拟（免 root）'), findsOneWidget);
+
+      // 设置 → 运行记录（二级页）
+      await tester.scrollUntilVisible(
+        find.text('运行记录'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('运行记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('总里程 · 公里'), findsOneWidget);
+      expect(find.text('已完成往返设定趟数 · 正常结束'), findsOneWidget);
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
 
@@ -177,16 +204,30 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('外观与主题'));
       await tester.pumpAndSettle();
-      expect(find.text('外观模式'), findsOneWidget);
-      expect(find.text('色彩风格'), findsOneWidget);
-      expect(find.text('主题主色'), findsOneWidget);
+      expect(find.text('主题模式'), findsOneWidget);
+      expect(find.text('纯黑模式'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('减少透明效果'),
+        find.text('主题色彩'),
         200,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      expect(find.text('减少透明效果'), findsOneWidget);
+      expect(find.text('主题色彩'), findsOneWidget);
+      expect(find.text('配色风格'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('液态玻璃'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('液态玻璃'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('文本缩放'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('文本缩放'), findsOneWidget);
 
       state.setThemeModeIndex(2); // dark mode
       state.setColorStyleIndex(1); // tinted style
@@ -262,7 +303,7 @@ void main() {
                 'keyHint': savedKey.length == 32
                     ? '${savedKey.substring(0, 4)}••••${savedKey.substring(28)}'
                     : '',
-                'package': 'com.positionsimulator',
+                'package': 'com.wayspace',
                 'sha1': 'AA:BB:CC',
               };
             }
@@ -274,7 +315,7 @@ void main() {
                 'keyHint': savedKey.length == 32
                     ? '${savedKey.substring(0, 4)}••••${savedKey.substring(28)}'
                     : '',
-                'package': 'com.positionsimulator',
+                'package': 'com.wayspace',
                 'sha1': 'AA:BB:CC',
               };
             }
@@ -354,17 +395,18 @@ void main() {
       await tester.pumpWidget(PositionSimulatorApp(state: state));
       await tester.pumpAndSettle();
 
-      // 设置 → NFC 卡片
-      await tester.tap(find.text('设置').last);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('NFC 卡片'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('NFC 卡片'));
+      // 底部「NFC」标签页
+      await tester.tap(find.text('NFC').last);
       await tester.pumpAndSettle();
       expect(find.text('碰一下'), findsOneWidget);
+      // 列表只显示简短类型，不把 NDEF 原始内容铺到前台
+      expect(find.text('网址 · 点按运行'), findsOneWidget);
+      expect(find.textContaining('https://example.com/open'), findsNothing);
 
-      // ⋯ → 删除 → 取消：卡片保留
+      // ⋯ → 删除 → 取消：卡片保留（弹出菜单带有打开动画）
       await tester.tap(find.byTooltip('更多'));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.binding.transientCallbackCount, greaterThan(0));
       await tester.pumpAndSettle();
       await tester.tap(find.text('删除'));
       await tester.pumpAndSettle();
@@ -387,4 +429,221 @@ void main() {
       state.dispose();
     },
   );
+
+  test(
+    'stepSpeedPreset cycles through presets and responds to overlay speed events',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final s = AppState(autoLocate: false);
+      await s.init();
+      s.applySpeedPreset(SpeedPreset.walk);
+      expect(s.stepSpeedPreset(1).label, '慢跑');
+      expect(s.engine.cadence, 170.0);
+      expect(s.stepSpeedPreset(1).label, '快跑');
+      expect(s.stepSpeedPreset(-1).label, '慢跑');
+
+      // 已到最慢档时继续减速保持不变
+      s.applySpeedPreset(SpeedPreset.walk);
+      expect(s.stepSpeedPreset(-1).label, '步行');
+      expect(s.engine.speed, closeTo(SpeedPreset.walk.speedMps, 0.01));
+
+      // 模拟原生悬浮窗「加速」广播 → speedUp 事件
+      NativeBridge.onEvent?.call('speedUp', null);
+      expect(s.activeSpeedPreset?.label, '慢跑');
+      NativeBridge.onEvent?.call('speedDown', null);
+      expect(s.activeSpeedPreset?.label, '步行');
+      s.dispose();
+    },
+  );
+
+  testWidgets(
+    'incomplete setup shows one compact hint on home and the full checklist only in the guide sheet',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'getStatus') {
+              return {
+                'fineLocation': true,
+                'mockAllowed': true,
+                'locationEnabled': true,
+                'overlayAllowed': false,
+                'overlayVisible': false,
+              };
+            }
+            if (call.method == 'amapConfig') {
+              return {
+                'consent': false,
+                'hasKey': false,
+                'package': 'com.wayspace',
+                'sha1': 'AA:BB',
+              };
+            }
+            return true;
+          });
+
+      final state = AppState(autoLocate: false);
+      await state.init();
+      await tester.pumpWidget(PositionSimulatorApp(state: state));
+      await tester.pumpAndSettle();
+
+      // 首页只显示一行提示，完整清单不重复铺在首页
+      expect(find.text('开始前还差 2 项'), findsOneWidget);
+      expect(find.textContaining('缺少：高德地图 Key、悬浮窗权限'), findsOneWidget);
+      expect(find.text('3 / 5'), findsOneWidget);
+      expect(find.text('精确定位权限'), findsNothing);
+
+      // 点按提示打开「使用说明」抽屉，里面才显示完整准备清单
+      await tester.tap(find.text('开始前还差 2 项'));
+      await tester.pumpAndSettle();
+      expect(find.text('使用说明'), findsOneWidget);
+      expect(find.text('精确定位权限'), findsOneWidget);
+      expect(find.text('高德地图 Key'), findsOneWidget);
+      state.dispose();
+    },
+  );
+
+  testWidgets(
+    'about page shows version, license, update channel and project links',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final state = AppState(autoLocate: false);
+      await state.init();
+      await tester.pumpWidget(PositionSimulatorApp(state: state));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('关于'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关于'));
+      await tester.pumpAndSettle();
+      expect(find.text('WaySpace'), findsOneWidget);
+      expect(find.text('检查更新'), findsOneWidget);
+      expect(find.text('自动检查更新'), findsOneWidget);
+      expect(find.text('更新渠道'), findsOneWidget);
+      expect(find.text('GPL-3.0'), findsOneWidget);
+      expect(find.text('v6.0.0'), findsOneWidget);
+      state.dispose();
+    },
+  );
+
+  test('appearance settings persist glass level, nav bar, tab motion and text scale', () async {
+    SharedPreferences.setMockInitialValues({});
+    final s = AppState(autoLocate: false);
+    await s.init();
+    expect(s.glassLevel, 1);
+    s.setGlassLevel(0);
+    expect(s.reduceTransparency, isTrue);
+    expect(s.glassLevel, 0);
+    s.setGlassLevel(2);
+    expect(s.reduceTransparency, isFalse);
+    expect(s.ultraGlass, isTrue);
+    expect(s.glassLevel, 2);
+    s.setGlassLevel(1);
+    expect(s.glassLevel, 1);
+    s.setFixedNavBar(true);
+    expect(s.fixedNavBar, isTrue);
+    s.setTabTransitionIndex(1);
+    expect(s.tabTransitionIndex, 1);
+    s.setTextScaleMode(1);
+    s.setTextScaleValue(1.25);
+    expect(s.textScaleMode, 1);
+    expect(s.textScaleValue, closeTo(1.25, 1e-9));
+    s.setUpdateChannelIndex(1);
+    expect(s.updateChannelIndex, 1);
+    s.dispose();
+  });
+
+  testWidgets('pick row menu opens right next to its row and applies the choice', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState(autoLocate: false);
+    await state.init();
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('外观与主题'));
+    await tester.pumpAndSettle();
+
+    final scrollable = find.byType(Scrollable).last;
+    final scrollState = tester.state<ScrollableState>(scrollable);
+    await tester.scrollUntilVisible(
+      find.text('配色风格'),
+      200,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
+    // 滚到页面底部，让该行贴近屏幕下缘（复现真机位置）。
+    scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final row = tester.getRect(find.byType(PrismPickRow));
+    expect(row.bottom, lessThanOrEqualTo(800));
+
+    await tester.tap(find.text('配色风格'));
+    await tester.pumpAndSettle();
+    final menu = tester.getRect(find.byType(PopupMenuCard));
+    // 右边缘与行右边缘对齐，竖直方向紧贴行的上方或下方。
+    expect(menu.right, closeTo(row.right, 1.0));
+    expect(menu.bottom <= row.top ? row.top - menu.bottom : menu.top - row.bottom,
+        lessThan(12.0));
+    expect(menu.bottom <= row.top || menu.top >= row.bottom, isTrue);
+
+    await tester.tap(find.text('柔和'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuCard), findsNothing);
+    expect(state.colorStyleIndex, 2);
+
+    // 再次打开菜单后触发返回键：应先关闭菜单，不退出主题页。
+    await tester.tap(find.text('配色风格'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuCard), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuCard), findsNothing);
+    expect(find.text('配色风格'), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets('tall route more menu fits inside short viewport without clipping', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState(autoLocate: false);
+    await state.init();
+    state.saveRoute('操场环线', [
+      Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+      Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+    ]);
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('路线').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多').first);
+    await tester.pumpAndSettle();
+
+    final rect = tester.getRect(find.byType(PopupMenuCard));
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.bottom, lessThanOrEqualTo(540));
+    expect(rect.left, greaterThanOrEqualTo(0));
+    expect(rect.right, lessThanOrEqualTo(360));
+    state.dispose();
+  });
 }

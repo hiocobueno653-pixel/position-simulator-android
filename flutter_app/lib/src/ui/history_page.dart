@@ -18,7 +18,9 @@ class HistoryPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return PrismScaffold(
       bar: buildPrismBar(
-        title: '记录',
+        title: '运行记录',
+        rootPage: false,
+        leading: prismBackButton(context),
         listenable: state,
         groupActions: true,
         actions: [
@@ -193,7 +195,7 @@ class HistoryPage extends StatelessWidget {
                   title: '历史明细（${state.records.length}）',
                   atTop: true,
                   last: true,
-                  footer: '记录仅保存在本机，长按条目可复制摘要或删除，支持导出标准 CSV 表格。',
+                  footer: '长按条目可复制或删除。',
                   items: [
                     for (final r in state.records) _recordCard(context, r),
                   ],

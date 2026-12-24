@@ -1,4 +1,4 @@
-package com.positionsimulator.nfc
+package com.wayspace.nfc
 
 import android.nfc.cardemulation.HostApduService
 import android.os.Bundle

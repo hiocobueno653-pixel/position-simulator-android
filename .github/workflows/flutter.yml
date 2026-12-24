@@ -125,4 +125,4 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" artifacts/position-simulator-flutter-release.apk artifacts/position-simulator-flutter-release-arm64-v8a.apk artifacts/position-simulator-flutter-debug.apk artifacts/SHA256SUMS.txt --verify-tag --title "位置模拟 $RELEASE_TAG" --generate-notes
+          gh release create "$RELEASE_TAG" artifacts/position-simulator-flutter-release.apk artifacts/position-simulator-flutter-release-arm64-v8a.apk artifacts/position-simulator-flutter-debug.apk artifacts/SHA256SUMS.txt --verify-tag --title "WaySpace $RELEASE_TAG" --generate-notes

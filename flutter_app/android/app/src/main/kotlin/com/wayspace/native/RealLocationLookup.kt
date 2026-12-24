@@ -1,4 +1,4 @@
-package com.positionsimulator.native
+package com.wayspace.native
 
 import android.app.Activity
 import android.Manifest

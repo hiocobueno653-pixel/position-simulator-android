@@ -54,6 +54,20 @@ void main() {
     expect(records[1].value, 'com.example.campusrun');
   });
 
+  test('NfcCard kindSummary lists record kinds only', () {
+    final card = NfcCard(
+      id: 'c-kind',
+      name: '卡',
+      bytes: const [],
+      records: const [
+        NdefRecordView('uri', 'https://example.com/a?b=c'),
+        NdefRecordView('app', 'com.example.app'),
+      ],
+    );
+    expect(card.kindSummary, '网址 + 应用');
+    expect(card.summary, contains('https://example.com/a?b=c'));
+  });
+
   test('NfcCard autoActions includes ndef, uri and package jumps', () {
     final card = NfcCard(
       id: 'c1',
@@ -234,7 +248,7 @@ void main() {
     () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       SharedPreferences.setMockInitialValues({});
-      const channel = MethodChannel('com.positionsimulator/native');
+      const channel = MethodChannel('com.wayspace/native');
       final calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
@@ -273,7 +287,7 @@ void main() {
   test('AppState runNfcCard sends actions with raw NDEF bytes to native', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
-    const channel = MethodChannel('com.positionsimulator/native');
+    const channel = MethodChannel('com.wayspace/native');
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {

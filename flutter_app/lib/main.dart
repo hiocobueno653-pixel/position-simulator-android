@@ -27,7 +27,8 @@ class _PositionSimulatorAppState extends State<PositionSimulatorApp> {
 
   String get _themeSignatureOfState =>
       '${state.seedColorValue}/${state.colorStyleIndex}/${state.themeModeIndex}/'
-      '${state.reduceTransparency}/${state.pureBlackDark}/${state.ultraGlass}';
+      '${state.reduceTransparency}/${state.pureBlackDark}/${state.ultraGlass}/'
+      '${state.textScaleMode}/${state.textScaleValue.toStringAsFixed(2)}';
 
   @override
   void initState() {
@@ -65,7 +66,7 @@ class _PositionSimulatorAppState extends State<PositionSimulatorApp> {
     final seed = Color(state.seedColorValue);
     final style = colorStyleOfIndex(state.colorStyleIndex);
     return PrismApp(
-      title: '位置模拟',
+      title: 'WaySpace',
       debugShowCheckedModeBanner: false,
       theme: buildPrismTheme(
         seedColor: seed,
@@ -79,6 +80,7 @@ class _PositionSimulatorAppState extends State<PositionSimulatorApp> {
         pureBlack: state.pureBlackDark,
       ),
       themeMode: themeModeOfIndex(state.themeModeIndex),
+      textScale: state.textScaleMode == 1 ? state.textScaleValue : null,
       liquidGlass: state.reduceTransparency
           ? null
           : (state.ultraGlass

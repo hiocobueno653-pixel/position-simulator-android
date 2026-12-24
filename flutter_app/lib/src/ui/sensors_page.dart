@@ -6,7 +6,8 @@ import '../state/app_state.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 传感器与计步预览页：原生 `LineChart` 实时步态波形 + 跨应用步数共享 + LSPosed 注入说明。
+/// 二级页「步频与计步」：前台只呈现免 root 步频与跨应用步数共享；
+/// 应用内步态波形与实时传感器读数收进「步态波形与实时读数」抽屉。
 class SensorsPage extends StatelessWidget {
   final AppState state;
   const SensorsPage({super.key, required this.state});
@@ -15,7 +16,7 @@ class SensorsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return PrismScaffold(
       bar: buildPrismBar(
-        title: '传感器与计步预览',
+        title: '步频与计步',
         rootPage: false,
         leading: prismBackButton(context),
       ),
@@ -23,10 +24,8 @@ class SensorsPage extends StatelessWidget {
         state: state,
         builder: (context) {
           final cs = context.colorScheme;
-          final m = state.motion;
           final e = state.engine;
-          final a = m.acceleration;
-          final r = m.rotationRate;
+          final m = state.motion;
           return PrismScrollBody(
             includeDockInset: false,
             children: [
@@ -40,8 +39,8 @@ class SensorsPage extends StatelessWidget {
                     Row(
                       children: [
                         const GlyphBadge(
-                          glyph: AppGlyphs.sensors,
-                          tone: GlyphTone.settings,
+                          glyph: AppGlyphs.speed,
+                          tone: GlyphTone.connection,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -49,14 +48,14 @@ class SensorsPage extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '对外步数与步态波形',
+                                '步频模拟 · 免 root',
                                 style: AppTextStyle.headline.of(context),
                               ),
                               Text(
-                                m.enabled
-                                    ? '波形采样中 · ${m.profileTitle}'
-                                    : '波形预览未开启 · 可在下方开关启用',
-                                maxLines: 1,
+                                e.running
+                                    ? '运行中 · 当前${e.activityMode == 'cycle' ? '踏频' : '步频'} ${e.effectiveCadence().toStringAsFixed(0)} ${e.activityMode == 'cycle' ? '转/分' : '步/分'}'
+                                    : '运行中按步频产生步数',
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: AppTextStyle.caption1
                                     .of(context)
@@ -65,6 +64,7 @@ class SensorsPage extends StatelessWidget {
                             ],
                           ),
                         ),
+                        const SizedBox(width: 8),
                         TonalChip(
                           label: e.running ? '运行中' : '待机',
                           color: e.running
@@ -96,76 +96,23 @@ class SensorsPage extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
-                    Surface(
-                      color: SurfaceLevel.block.colorOf(cs),
-                      shape: AppShape.lg,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  '合成加速度幅值波形',
-                                  style: AppTextStyle.caption1
-                                      .of(context, emphasized: true)
-                                      .copyWith(color: cs.onSurfaceVariant),
-                                ),
-                                const Spacer(),
-                                Text(
-                                  '步长 ${e.strideLength().toStringAsFixed(2)} 米',
-                                  style: AppTextStyle.caption2
-                                      .of(context)
-                                      .copyWith(
-                                        color: cs.onSurfaceVariant,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            SizedBox(
-                              height: 76,
-                              child: LineChart(
-                                values: state.sensorWaveSamples,
-                                revision: state.sensorWaveRevision,
-                                capacity: 36,
-                                minScale: 0.35,
-                                color: m.enabled ? cs.primary : cs.outline,
-                                baselineRatio: 0.92,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
               generateSection(
-                title: '步频模拟 · 跨应用步数共享',
-                footer:
-                    'Health Connect 是 Android 官方跨应用健康数据平台，其他应用获授权后可读取这里的 StepsRecord。\n'
-                    '也可读取 content://com.positionsimulator.steps/current（列：steps、cadence、distance_m、running、updated_at），'
-                    '运行中每 1 秒发出 com.positionsimulator.STEP_SNAPSHOT 广播。',
+                title: '跨应用步数共享（免 root）',
+                footer: '其他应用授权后可读取步数记录。',
                 items: [
                   PrismRowCard(
                     leading: const GlyphBadge(
-                      glyph: AppGlyphs.speed,
+                      glyph: AppGlyphs.haptic,
                       tone: GlyphTone.data,
                     ),
                     title: '写入 Health Connect 步数',
                     subtitle: switch (state.healthStatus) {
-                      3 =>
-                        state.healthGranted
-                            ? '已授权 · 其他应用可读取 StepsRecord'
-                            : '可用但未授权 · 点按下方授权',
-                      2 => 'Health Connect 需要更新后才能使用',
-                      _ => '此设备未安装 Health Connect（Android 14+ 已内置）',
+                      3 => state.healthGranted ? '已授权' : '未授权',
+                      2 => '需要更新 Health Connect',
+                      _ => '未安装 Health Connect',
                     },
                     trailing: Switch(
                       value: state.healthWrite,
@@ -180,19 +127,20 @@ class SensorsPage extends StatelessWidget {
                   ),
                   PrismRowCard(
                     title: '授权 Health Connect 步数权限',
-                    subtitle:
-                        '授予写入 StepsRecord 权限（Android 14+ 系统内置 Health Connect）',
+                    subtitle: state.healthGranted ? '已授权' : '写入 StepsRecord',
+                    subtitleColor: state.healthGranted ? cs.success : null,
                     showChevron: true,
                     onPressed: state.requestHealthPermission,
                   ),
                   PrismRowCard(
                     title: '复制跨应用读取入口',
-                    subtitle: 'content://com.positionsimulator.steps/current · STEP_SNAPSHOT',
+                    subtitle: 'ContentProvider 与广播',
                     showChevron: true,
                     onPressed: () {
                       Clipboard.setData(
                         const ClipboardData(
-                          text: 'content://com.positionsimulator.steps/current\ncom.positionsimulator.STEP_SNAPSHOT',
+                          text:
+                              'content://com.wayspace.steps/current\ncom.wayspace.STEP_SNAPSHOT',
                         ),
                       );
                       showPrismBanner(
@@ -205,43 +153,117 @@ class SensorsPage extends StatelessWidget {
                 ],
               ),
               generateSection(
-                title: 'LSPosed 步频传感器注入',
-                footer:
-                    '本 APK 内置 LSPosed 模块 com.positionsimulator.StepSensorHook（assets/xposed_init）。'
-                    '在 LSPosed 模块列表启用「位置模拟」，作用域勾选目标校园跑 App，强制停止并重开目标 App 后即可生效。',
+                title: '预览',
+                last: true,
                 items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      12,
-                      context.listInsets.leading,
-                      12,
+                  PrismRowCard(
+                    leading: const GlyphBadge(
+                      glyph: AppGlyphs.sensors,
+                      tone: GlyphTone.settings,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text('如何生效', style: AppTextStyle.headline.of(context)),
-                        const SizedBox(height: 6),
-                        Text(
-                          '1. 在 LSPosed 中启用「位置模拟」并将目标 App 加入作用域\n'
-                          '2. 目标 App 注册加速度计时，模块按当前步频输出正弦步态波形\n'
-                          '3. 同步按步频合成 STEP_DETECTOR / STEP_COUNTER 事件\n'
-                          '4. 实时数据来自 content://com.positionsimulator.steps/current',
-                          style: AppTextStyle.caption1
-                              .of(context)
-                              .copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
+                    title: '步态波形与实时读数',
+                    subtitle: m.enabled ? '已开启 · ${m.profileTitle}' : '波形与实时读数',
+                    showChevron: true,
+                    onPressed: () => _showWaveSheet(context),
                   ),
                 ],
               ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showWaveSheet(BuildContext context) {
+    showTallFormSheet<void>(
+      context: context,
+      builder: (ctx) => PrismScaffold(
+        bar: buildPrismSheetBar(
+          title: '步态波形与实时读数',
+          actions: [prismCloseButton(ctx)],
+        ),
+        body: _WaveSheet(state: state),
+      ),
+    );
+  }
+}
+
+class _WaveSheet extends StatelessWidget {
+  final AppState state;
+  const _WaveSheet({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    return AppStateListener(
+      state: state,
+      builder: (context) {
+        final cs = context.colorScheme;
+        final m = state.motion;
+        final e = state.engine;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            context.listInsets.margin,
+            sheetBodyTopPadding(context),
+            context.listInsets.margin,
+            MediaQuery.paddingOf(context).bottom + 24,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Card(
+                inert: true,
+                radius: AppCorner.xl,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            m.enabled
+                                ? '合成加速度幅值 · ${m.profileTitle}'
+                                : '波形预览未开启',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.caption1
+                                .of(context, emphasized: true)
+                                .copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '步长 ${e.strideLength().toStringAsFixed(2)} 米',
+                          style: AppTextStyle.caption2.of(context).copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 96,
+                      child: LineChart(
+                        values: state.sensorWaveSamples,
+                        revision: state.sensorWaveRevision,
+                        capacity: 36,
+                        minScale: 0.35,
+                        color: m.enabled ? cs.primary : cs.outline,
+                        baselineRatio: 0.92,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               generateSection(
                 title: '预览设置',
-                footer: '以下为应用内传感器波形预览，不写入系统 SensorManager（Android 不允许普通应用直接改硬件传感器）；对外共享请用上方通道。',
                 items: [
                   PrismRowCard(
                     title: '启用传感器模拟预览',
+                    subtitle: '仅应用内预览',
                     trailing: Switch(
                       value: m.enabled,
                       onChanged: (v) {
@@ -310,15 +332,15 @@ class SensorsPage extends StatelessWidget {
                 title: '实时向量读数',
                 last: true,
                 footer:
-                    '步频设定 ${e.cadence.toStringAsFixed(0)} 步/分 · 实际 ${e.effectiveCadence().toStringAsFixed(0)} 步/分 · 步长 ${e.strideLength().toStringAsFixed(2)} 米',
+                    '设定 ${e.cadence.toStringAsFixed(0)} · 实际 ${e.effectiveCadence().toStringAsFixed(0)} 步/分 · 步长 ${e.strideLength().toStringAsFixed(2)} 米',
                 items: [
                   PrismGroupedCard(
                     padding: EdgeInsets.all(context.listInsets.leading),
                     child: Column(
                       children: [
-                        _axisRow(context, '加速度', a),
+                        _axisRow(context, '加速度', m.acceleration),
                         const SizedBox(height: 12),
-                        _axisRow(context, '旋转率', r),
+                        _axisRow(context, '旋转率', m.rotationRate),
                         const SizedBox(height: 12),
                         _vectorRow(context, '重力', m.gravity, cs),
                         const SizedBox(height: 10),
@@ -331,9 +353,9 @@ class SensorsPage extends StatelessWidget {
                 ],
               ),
             ],
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -372,12 +394,10 @@ class SensorsPage extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.fade,
           softWrap: false,
-          style: AppTextStyle.caption1
-              .of(context)
-              .copyWith(
-                color: cs.onSurface,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+          style: AppTextStyle.caption1.of(context).copyWith(
+            color: cs.onSurface,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
       ],
     );
@@ -406,12 +426,10 @@ class SensorsPage extends StatelessWidget {
           overflow: TextOverflow.fade,
           softWrap: false,
           textAlign: TextAlign.end,
-          style: AppTextStyle.caption1
-              .of(context)
-              .copyWith(
-                color: cs.onSurface,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+          style: AppTextStyle.caption1.of(context).copyWith(
+            color: cs.onSurface,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
       ),
     ],

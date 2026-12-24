@@ -1,4 +1,4 @@
-package com.positionsimulator.native
+package com.wayspace.native
 
 import android.app.AppOpsManager
 import android.content.Context
@@ -112,7 +112,7 @@ class MockLocationEngine(private val ctx: Context) {
     @Synchronized fun start(): Boolean {
         if (active) return true
         if (!isMockLocationApp()) {
-            lastError = "请在开发者选项中将位置模拟设为模拟位置信息应用"
+            lastError = "请在开发者选项中将 WaySpace 设为模拟位置信息应用"
             return false
         }
         clearStaleProviders()

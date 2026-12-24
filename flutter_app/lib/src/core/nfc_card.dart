@@ -94,6 +94,12 @@ class NfcCard {
     return records.map((r) => '${r.label} · ${r.display}').join('  |  ');
   }
 
+  /// 列表里使用的简短类型摘要（详细 NDEF 内容留在卡片详情页）。
+  String get kindSummary {
+    if (records.isEmpty) return '空 NDEF 卡片';
+    return records.map((r) => r.label).toSet().join(' + ');
+  }
+
   /// 可自动执行的动作（按“最可能打开应用内指定页面”的顺序排列）：
   /// 1. 系统 NFC 标签直达：对 URI 记录以 ACTION_NDEF_DISCOVERED 启动（附带同卡 AAR 包名与原始 NDEF 消息），
   ///    与贴卡时系统 NFC 服务的派发方式一致——支付宝“碰一下”等标签只认这个入口；

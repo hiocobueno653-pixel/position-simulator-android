@@ -1,18 +1,19 @@
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../state/app_state.dart';
-import 'floating_controls.dart';
-import 'history_page.dart';
-import 'home_page.dart';
+import 'console_page.dart';
+import 'nfc_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'routes_page.dart';
 import 'settings_page.dart';
 
 /// 响应式应用主壳：
-/// - 手机端采用 `prism_ui` 真液态玻璃悬浮底栏 `NavigationDock`
+/// - 手机端默认采用 `prism_ui` 真液态玻璃悬浮底栏 `NavigationDock`，可在外观设置中切换为固定 `NavigationBar`
 /// - 宽屏／平板端自动切换为可折叠侧边栏 `NavigationSidebar`
+/// - 一级页切换支持「淡入 / 滑动」两种选项卡动画
 class AppShell extends StatefulWidget {
   final AppState state;
   const AppShell({super.key, required this.state});
@@ -24,52 +25,71 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int _index = 0;
+  int _direction = 1;
   bool _sidebarExpanded = true;
+  bool? _lastFixedNav;
+  int? _lastTabTransition;
   late final AnimationController _tabMotion = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 240),
     value: 1,
   );
-  late final Animation<double> _tabOpacity = _tabMotion.drive(
-    Tween(begin: 0.0, end: 1.0).chain(CurveTween(curve: Curves.easeOut)),
-  );
-  late final Animation<Offset> _tabOffset = _tabMotion.drive(
-    Tween(
-      begin: const Offset(0, 0.014),
-      end: Offset.zero,
-    ).chain(CurveTween(curve: Curves.easeOutCubic)),
-  );
+
+  static const _labels = ['开始', 'NFC', '路线', '设置'];
+  static const _glyphs = [
+    AppGlyphs.homePin,
+    AppGlyphs.nfc,
+    AppGlyphs.routePath,
+    AppGlyphs.settingsSliders,
+  ];
 
   static const _destinations = [
-    NavigationDockDestination(glyph: AppGlyphs.homePin, label: '首页'),
+    NavigationDockDestination(glyph: AppGlyphs.homePin, label: '开始'),
+    NavigationDockDestination(glyph: AppGlyphs.nfc, label: 'NFC'),
     NavigationDockDestination(glyph: AppGlyphs.routePath, label: '路线'),
-    NavigationDockDestination(glyph: AppGlyphs.historyClock, label: '记录'),
     NavigationDockDestination(glyph: AppGlyphs.settingsSliders, label: '设置'),
   ];
 
   static const _sidebarDestinations = [
-    SidebarDestination(glyph: AppGlyphs.homePin, label: '首页'),
+    SidebarDestination(glyph: AppGlyphs.homePin, label: '开始'),
+    SidebarDestination(glyph: AppGlyphs.nfc, label: 'NFC'),
     SidebarDestination(glyph: AppGlyphs.routePath, label: '路线'),
-    SidebarDestination(glyph: AppGlyphs.historyClock, label: '记录'),
     SidebarDestination(glyph: AppGlyphs.settingsSliders, label: '设置'),
   ];
 
   void _selectTab(int next) {
     if (next == _index) return;
     triggerPrismHaptic(widget.state);
-    setState(() => _index = next);
-    // 切页时新页面轻微上浮淡入；系统关闭动画时不播放。
+    setState(() {
+      _direction = next > _index ? 1 : -1;
+      _index = next;
+    });
+    // 切页动画（淡入 / 滑动）；系统关闭动画时不播放。
     if (!context.disableAnimations) _tabMotion.forward(from: 0);
+  }
+
+  void _onState() {
+    final s = widget.state;
+    if (s.fixedNavBar != _lastFixedNav ||
+        s.tabTransitionIndex != _lastTabTransition) {
+      _lastFixedNav = s.fixedNavBar;
+      _lastTabTransition = s.tabTransitionIndex;
+      if (mounted) setState(() {});
+    }
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _lastFixedNav = widget.state.fixedNavBar;
+    _lastTabTransition = widget.state.tabTransitionIndex;
+    widget.state.addListener(_onState);
   }
 
   @override
   void dispose() {
+    widget.state.removeListener(_onState);
     WidgetsBinding.instance.removeObserver(this);
     _tabMotion.dispose();
     super.dispose();
@@ -88,24 +108,36 @@ class _AppShellState extends State<AppShell>
     final cs = context.colorScheme;
     final isMobile = ViewScope.isMobileOf(context);
     final width = ViewScope.sizeOf(context).width;
+    final sliding = s.tabTransitionIndex == 1;
+    final opacity = _tabMotion.drive(
+      Tween(begin: sliding ? 0.55 : 0.25, end: 1.0).chain(
+        CurveTween(curve: Curves.easeOut),
+      ),
+    );
+    final offset = _tabMotion.drive(
+      Tween(
+        begin: sliding ? Offset(0.09 * _direction, 0) : Offset.zero,
+        end: Offset.zero,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
+    );
     final pages = FadeTransition(
-      opacity: _tabOpacity,
+      opacity: opacity,
       child: SlideTransition(
-        position: _tabOffset,
+        position: offset,
         child: IndexedStack(
           index: _index,
           children: [
             PageActivityScope(
               isActive: _index == 0,
-              child: HomePage(state: s),
+              child: ConsolePage(state: s, onSelectTab: _selectTab),
             ),
             PageActivityScope(
               isActive: _index == 1,
-              child: RoutesPage(state: s),
+              child: NfcPage(state: s),
             ),
             PageActivityScope(
               isActive: _index == 2,
-              child: HistoryPage(state: s),
+              child: RoutesPage(state: s),
             ),
             PageActivityScope(
               isActive: _index == 3,
@@ -114,28 +146,6 @@ class _AppShellState extends State<AppShell>
           ],
         ),
       ),
-    );
-    final overlay = AppStateListener(
-      state: s,
-      builder: (context) {
-        final show = s.overlayVisible;
-        final reduce = context.disableAnimations;
-        return AnimatedSwitcher(
-          duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(
-              scale: animation.drive(Tween(begin: 0.94, end: 1.0)),
-              child: child,
-            ),
-          ),
-          child: show
-              ? InAppFloatingControls(key: const ValueKey('overlay'), state: s)
-              : const SizedBox.shrink(key: ValueKey('overlay-none')),
-        );
-      },
     );
 
     if (!isMobile) {
@@ -156,10 +166,38 @@ class _AppShellState extends State<AppShell>
             Expanded(
               child: BottomInsetScope(
                 inset: 0,
-                child: Stack(fit: StackFit.expand, children: [pages, overlay]),
+                child: Stack(fit: StackFit.expand, children: [pages]),
               ),
             ),
           ],
+        ),
+      );
+    }
+
+    if (s.fixedNavBar) {
+      // 固定底栏：不悬浮，使用 prism_ui NavigationBar 贴在屏幕底部。
+      final bar = NavigationBar(
+        destinations: [
+          for (var i = 0; i < _labels.length; i++)
+            NavigationDestination(
+              icon: GlyphIcon(_glyphs[i], size: 22, fill: 1),
+              label: _labels[i],
+            ),
+        ],
+        selectedIndex: _index,
+        onDestinationSelected: _selectTab,
+      );
+      return Surface(
+        color: SurfaceLevel.page.colorOf(cs),
+        child: BottomInsetScope(
+          inset: 80.0,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              pages,
+              Align(alignment: Alignment.bottomCenter, child: bar),
+            ],
+          ),
         ),
       );
     }
@@ -173,7 +211,6 @@ class _AppShellState extends State<AppShell>
           fit: StackFit.expand,
           children: [
             pages,
-            overlay,
             Align(
               alignment: Alignment.bottomCenter,
               child: NavigationDock(

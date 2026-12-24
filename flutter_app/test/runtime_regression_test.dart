@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.positionsimulator/native');
+  const channel = MethodChannel('com.wayspace/native');
   final calls = <String>[];
   var failService = false;
   setUp(() {

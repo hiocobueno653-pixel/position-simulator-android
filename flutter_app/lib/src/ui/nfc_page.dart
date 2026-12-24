@@ -7,10 +7,11 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../core/nfc_card.dart';
 import '../state/app_state.dart';
+import 'nfc_actions.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 二级页「NFC 卡片」：读取 NFC → 保存 NDEF 信息 → 点击已保存卡片自动运行，支持长按菜单与抽屉详情。
+/// 一级页「NFC」：贴卡读取 → 保存卡片 → 点按直达对应应用页面；支持普通标签写入与 HCE 手机模拟。
 class NfcPage extends StatefulWidget {
   final AppState state;
   const NfcPage({super.key, required this.state});
@@ -23,7 +24,6 @@ class _NfcPageState extends State<NfcPage> {
   AppState get state => widget.state;
   bool _reading = false;
   bool _compat = false;
-  bool _launching = false;
   int _seenSeq = 0;
   final _writeCtrl = TextEditingController();
   bool _writeUri = false;
@@ -167,6 +167,94 @@ class _NfcPageState extends State<NfcPage> {
     }
   }
 
+  /// 写入普通标签表单抽屉：前台只保留一个入口行，模式、输入与状态都在抽屉里。
+  void _showWriteSheet() {
+    showFormSheet<void>(
+      context: context,
+      builder: (ctx) => PrismScaffold(
+        bar: buildPrismSheetBar(
+          title: '写入普通标签',
+          actions: [prismCloseButton(ctx)],
+        ),
+        body: StatefulBuilder(
+          builder: (ctx, setSheet) => ListenableBuilder(
+            listenable: state,
+            builder: (ctx, _) {
+              final cs = ctx.colorScheme;
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  ctx.listInsets.margin,
+                  sheetBodyTopPadding(ctx),
+                  ctx.listInsets.margin,
+                  MediaQuery.paddingOf(ctx).bottom + 24,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [
+                    Text(
+                      '仅支持可写 NDEF 标签，写入后读回核验。',
+                      style: AppTextStyle.caption1
+                          .of(ctx)
+                          .copyWith(color: cs.onSurfaceVariant),
+                    ),
+                    SegmentedControl<bool>(
+                      segments: const [(false, '文字'), (true, '网址 / 深链')],
+                      value: _writeUri,
+                      onChanged: (v) {
+                        triggerPrismHaptic(state);
+                        setState(() => _writeUri = v);
+                        setSheet(() {});
+                      },
+                    ),
+                    FilledInputTheme(
+                      child: TextField(
+                        controller: _writeCtrl,
+                        enabled: !state.nfcWriting,
+                        keyboardType: _writeUri
+                            ? TextInputType.url
+                            : TextInputType.text,
+                        autocorrect: !_writeUri,
+                        enableSuggestions: !_writeUri,
+                        decoration: InputDecoration(
+                          hintText: _writeUri
+                              ? 'https://… 或 campus://checkin?id=1'
+                              : '输入要写入标签的文字',
+                        ),
+                      ),
+                    ),
+                    PrismActionButton(
+                      label: state.nfcWriting
+                          ? '正在等待贴卡写入…（点按取消）'
+                          : '开始写入标签',
+                      glyph: state.nfcWriting
+                          ? AppGlyphs.stop
+                          : AppGlyphs.edit,
+                      backgroundColor: state.nfcWriting
+                          ? cs.errorFill
+                          : cs.primary,
+                      foregroundColor: state.nfcWriting
+                          ? cs.onErrorFill
+                          : cs.onPrimary,
+                      onPressed: _startWriting,
+                    ),
+                    if (state.nfcWriteStatus.isNotEmpty)
+                      Text(
+                        '状态：${state.nfcWriteStatus}',
+                        style: AppTextStyle.caption1
+                            .of(ctx)
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _showSaveDialog(NfcReadResult read) async {
     final nameCtl = TextEditingController(text: _suggestName(read));
     final saved = await showFloatingDialog<bool>(
@@ -191,16 +279,7 @@ class _NfcPageState extends State<NfcPage> {
             TextField(
               controller: nameCtl,
               autofocus: true,
-              decoration: const InputDecoration(hintText: '给这张 NFC 卡片起个名字'),
-            ),
-            const SizedBox(height: 10),
-            _recordPreview(context, read.records),
-            const SizedBox(height: 8),
-            Text(
-              '保存后无需再次贴卡：在 NFC 卡片列表点击它，就会自动执行其中的网址 / 应用跳转。',
-              style: AppTextStyle.caption1
-                  .of(context)
-                  .copyWith(color: context.colorScheme.onSurfaceVariant),
+              decoration: const InputDecoration(hintText: '卡片名称'),
             ),
           ],
         ),
@@ -217,103 +296,16 @@ class _NfcPageState extends State<NfcPage> {
       );
       showPrismBanner(
         context,
-        '已保存 NFC 卡片，下次点击即可直接运行',
+        '已保存 NFC 卡片，点按即可直接运行',
         level: BannerLevel.success,
       );
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => nameCtl.dispose());
   }
 
-  Widget _recordPreview(BuildContext context, List<NdefRecordView> records) {
-    final cs = context.colorScheme;
-    if (records.isEmpty) {
-      return Text(
-        '未解析到 NDEF 记录',
-        style: AppTextStyle.caption1
-            .of(context)
-            .copyWith(color: cs.onSurfaceVariant),
-      );
-    }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final r in records)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TonalChip(
-                  label: r.label,
-                  color: cs.primaryContainer,
-                  foregroundColor: cs.onPrimaryContainer,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    r.display,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.subheadline
-                        .of(context)
-                        .copyWith(color: cs.onSurface),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
   Future<void> _runCard(NfcCard card) async {
-    if (_launching) return;
-    triggerPrismHaptic(state);
-    if (card.canAutoRun) {
-      _launching = true;
-      Map<String, dynamic> res;
-      try {
-        res = await state.runNfcCard(card);
-      } finally {
-        _launching = false;
-      }
-      if (!mounted) return;
-      final ok = (res['ok'] as num?)?.toInt() ?? 0;
-      final notes = (res['notes'] as List? ?? const []).join('；');
-      final exact = res['exact'] == true;
-      final launchedBy = '${res['launchedBy'] ?? ''}';
-      if (ok > 0) {
-        if (exact) {
-          showPrismBanner(
-            context,
-            launchedBy == 'web' || launchedBy == 'scheme'
-                ? '已打开「${card.name}」的链接页面'
-                : launchedBy == 'ndef'
-                ? '已按系统 NFC 标签方式打开「${card.name}」对应页面'
-                : '已打开「${card.name}」对应的应用内页面',
-            level: BannerLevel.success,
-          );
-        } else {
-          final fallback = '${res['fallbackReason'] ?? ''}';
-          showPrismBanner(
-            context,
-            fallback.isEmpty
-                ? '「${card.name}」仅匹配到应用首页，未找到卡片中的页面直达入口'
-                : '未匹配到页面直达入口（$fallback），已启动应用首页',
-            level: BannerLevel.warning,
-          );
-        }
-        return;
-      } else {
-        showPrismBanner(
-          context,
-          notes.isEmpty ? '「${card.name}」没有可自动跳转的内容' : notes,
-          level: BannerLevel.warning,
-        );
-      }
-    }
-    if (mounted) _showCardDetail(card);
+    final handled = await runNfcCardWithFeedback(context, state, card);
+    if (!handled && mounted) _showCardDetail(card);
   }
 
   Future<void> _deleteCard(NfcCard card) async {
@@ -342,39 +334,26 @@ class _NfcPageState extends State<NfcPage> {
           body: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
               ctx.listInsets.margin,
-              ctx.sectionsTopPadding,
+              sheetBodyTopPadding(ctx),
               ctx.listInsets.margin,
               MediaQuery.paddingOf(ctx).bottom + 24,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                generateSection(
-                  title: 'NDEF 记录',
-                  atTop: true,
-                  footer:
-                      '${card.sizeText}${card.uid.isEmpty ? '' : ' · UID ${card.uid}'}${card.tech.isEmpty ? '' : ' · ${card.tech}'}\n'
-                      '${card.canAutoRun ? '点击卡片时自动执行：${card.actionSummary}' : '该卡片没有可自动跳转的网址或应用记录'}',
-                  items: [
-                    PrismGroupedCard(
-                      padding: EdgeInsets.all(ctx.listInsets.leading),
-                      child: _recordPreview(ctx, card.records),
-                    ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final kind in card.records.map((r) => r.label).toSet())
+                      TonalChip(
+                        label: kind,
+                        color: cs.primaryContainer,
+                        foregroundColor: cs.onPrimaryContainer,
+                      ),
                   ],
                 ),
-                if (card.autoActions.isNotEmpty)
-                  generateSection(
-                    title: '跳转执行顺序',
-                    footer: '优先按系统 NFC 标签方式直达（与贴卡时系统派发 ACTION_NDEF_DISCOVERED 一致），其次原始链接与深链；只有全部页面入口不可用时才启动应用首页兜底。',
-                    items: [
-                      for (var i = 0; i < card.autoActions.length; i++)
-                        PrismRowCard(
-                          title: _actionTitle(card.autoActions[i], i),
-                          subtitle: card.autoActions[i]['value'] ?? '',
-                        ),
-                    ],
-                  ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -433,20 +412,6 @@ class _NfcPageState extends State<NfcPage> {
     if (name != null) state.renameNfcCard(card.id, name);
   }
 
-  String _actionTitle(Map<String, String> action, int index) {
-    final type = action['type'];
-    final value = action['value'] ?? '';
-    final pkg = action['package'] ?? '';
-    if (type == 'package') return '${index + 1}. 启动应用首页兜底（$value）';
-    if (type == 'ndef') {
-      return '${index + 1}. 系统 NFC 标签直达${pkg.isEmpty ? '' : '（$pkg）'}';
-    }
-    final isWeb = value.startsWith('http://') || value.startsWith('https://');
-    return isWeb
-        ? '${index + 1}. App Link / 网页链接${pkg.isEmpty ? '' : '（限定 $pkg）'}'
-        : '${index + 1}. 应用内页面直达${pkg.isEmpty ? '' : '（限定 $pkg）'}';
-  }
-
   Future<void> _toggleHce(NfcCard card) async {
     final active = state.nfcHceCardId == card.id;
     if (state.nfcWriting) await state.nfcCancelWrite();
@@ -467,29 +432,35 @@ class _NfcPageState extends State<NfcPage> {
     }
   }
 
-  List<PopupMenuItem> _menuItems(NfcCard card, bool active) => [
-    PopupMenuItem(
-      label: '查看详情',
-      glyph: AppGlyphs.info,
-      onPressed: () => _showCardDetail(card),
-    ),
-    PopupMenuItem(
+  List<PrismMenuEntry> _menuEntries(NfcCard card, bool active) => [
+    PrismMenuEntry(
       label: '重命名',
       glyph: AppGlyphs.edit,
       onPressed: () => _renameCard(card),
     ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: active ? '停止手机模拟' : '手机模拟此卡片（HCE）',
       glyph: AppGlyphs.nfc,
       onPressed: () => _toggleHce(card),
     ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: '删除',
       glyph: AppGlyphs.trash,
       danger: true,
-      section: const PopupMenuSection(),
+      sectionStart: true,
       onPressed: () => _deleteCard(card),
     ),
+  ];
+
+  List<PopupMenuItem> _menuItems(NfcCard card, bool active) => [
+    for (final e in _menuEntries(card, active))
+      PopupMenuItem(
+        label: e.label,
+        glyph: e.glyph,
+        danger: e.danger,
+        section: e.sectionStart ? const PopupMenuSection() : null,
+        onPressed: e.onPressed,
+      ),
   ];
 
   Widget _cardRow(BuildContext context, NfcCard card) {
@@ -503,7 +474,9 @@ class _NfcPageState extends State<NfcPage> {
           tone: active ? GlyphTone.data : GlyphTone.connection,
         ),
         title: card.name,
-        subtitle: card.canAutoRun ? '${card.summary} · 点击运行' : card.summary,
+        subtitle: card.canAutoRun
+            ? '${card.kindSummary} · 点按运行'
+            : '${card.kindSummary} · 仅查看',
         onPressed: () => _runCard(card),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -514,8 +487,9 @@ class _NfcPageState extends State<NfcPage> {
                 color: cs.successContainer,
                 foregroundColor: cs.onSuccessContainer,
               ),
-            PopupAnchor(
-              targetBuilder: (open) => IconButton(
+            PrismMenuAnchor(
+              alignEnd: true,
+              targetBuilder: (context, open) => IconButton(
                 tooltip: '更多',
                 onPressed: open,
                 icon: GlyphIcon(
@@ -524,7 +498,7 @@ class _NfcPageState extends State<NfcPage> {
                   color: cs.onSurfaceVariant,
                 ),
               ),
-              popupBuilder: (_) => PopupMenu(items: _menuItems(card, active)),
+              menuBuilder: (_) => _menuEntries(card, active),
             ),
           ],
         ),
@@ -537,8 +511,16 @@ class _NfcPageState extends State<NfcPage> {
     return PrismScaffold(
       bar: buildPrismBar(
         title: 'NFC 卡片',
-        rootPage: false,
-        leading: prismBackButton(context),
+        listenable: state,
+        actions: [
+          AppBarActionButton(
+            data: IconButtonData(
+              glyph: AppGlyphs.refresh,
+              tooltip: '刷新 NFC 状态',
+              onPressed: state.refreshStatus,
+            ),
+          ),
+        ],
       ),
       body: AppStateListener(
         state: state,
@@ -546,238 +528,193 @@ class _NfcPageState extends State<NfcPage> {
           final cs = context.colorScheme;
           final cards = state.nfcCards;
           final statusLabel = !state.hasNfc
-              ? '无 NFC 硬件'
+              ? '无硬件'
               : !state.nfcOn
-              ? 'NFC 未开启'
+              ? '未开启'
               : _reading
-              ? '等待贴卡…'
+              ? '等待中'
               : '已就绪';
-          final statusChipBg = !state.hasNfc || !state.nfcOn
+          final goodStatus = state.hasNfc && state.nfcOn;
+          final statusChipBg = !goodStatus
               ? cs.warningContainer
               : _reading
               ? cs.primaryContainer
               : cs.successContainer;
-          final statusChipFg = !state.hasNfc || !state.nfcOn
+          final statusChipFg = !goodStatus
               ? cs.onWarningContainer
               : _reading
               ? cs.onPrimaryContainer
               : cs.onSuccessContainer;
           return PrismScrollBody(
             startsWithSection: true,
-            includeDockInset: false,
             children: [
-              generateSection(
-                title: '读取 NFC 标签',
-                atTop: true,
-                footer:
-                    '普通模式读取普通 NDEF 标签；另一台手机发出的 HCE 模拟标签可开启「兼容读取」。'
-                    '读取成功后立即弹出保存框，保存后无需再次贴卡。',
-                items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      14,
-                      context.listInsets.leading,
-                      14,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+              PrismGlassCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            const GlyphBadge(
-                              glyph: AppGlyphs.nfc,
-                              tone: GlyphTone.connection,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _reading ? '请将 NFC 标签贴近手机背面' : '贴卡读取并保存',
-                                    style: AppTextStyle.headline.of(context),
-                                  ),
-                                  Text(
-                                    state.hceSupported
-                                        ? '支持读卡保存与手机模拟（HCE）'
-                                        : '当前设备支持读卡保存',
-                                    style: AppTextStyle.caption1
-                                        .of(context)
-                                        .copyWith(color: cs.onSurfaceVariant),
-                                  ),
-                                ],
+                        GlyphBadge(
+                          glyph: AppGlyphs.nfc,
+                          tone: _reading
+                              ? GlyphTone.data
+                              : GlyphTone.connection,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _reading ? '等待贴卡' : '读取 NFC 标签',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.headline.of(context),
                               ),
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_reading) ...[
-                                  PrismStatusDot(color: cs.primary, active: true),
-                                  const SizedBox(width: 2),
-                                ],
-                                TonalChip(
-                                  label: statusLabel,
-                                  color: statusChipBg,
-                                  foregroundColor: statusChipFg,
-                                ),
-                              ],
+                              Text(
+                                _reading ? '请将标签贴近手机背面' : '贴卡读取并保存',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.caption1
+                                    .of(context)
+                                    .copyWith(color: cs.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_reading) ...[
+                              PrismStatusDot(color: cs.primary, active: true),
+                              const SizedBox(width: 2),
+                            ],
+                            TonalChip(
+                              label: statusLabel,
+                              color: statusChipBg,
+                              foregroundColor: statusChipFg,
                             ),
                           ],
                         ),
-                        const SizedBox(height: 14),
-                        PrismActionButton(
-                          label: _reading
-                              ? '正在等待 NFC 标签…（点按停止）'
-                              : (state.nfcOn ? '开始读取 NFC 标签' : '重新检查 NFC 状态'),
-                          glyph: _reading ? AppGlyphs.stop : AppGlyphs.nfc,
-                          backgroundColor: _reading ? cs.errorFill : cs.primary,
-                          foregroundColor: _reading
-                              ? cs.onErrorFill
-                              : cs.onPrimary,
-                          onPressed: () {
-                            triggerPrismHaptic(state, selection: false);
-                            if (!state.nfcOn && !_reading) {
-                              state.refreshStatus();
-                              return;
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    AnimatedSwitcher(
+                      duration: context.disableAnimations
+                          ? Duration.zero
+                          : const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(
+                          scale: animation.drive(
+                            Tween(begin: 0.96, end: 1.0),
+                          ),
+                          child: child,
+                        ),
+                      ),
+                      child: PrismActionButton(
+                        key: ValueKey(_reading),
+                        label: _reading
+                            ? '点按停止读取'
+                            : (state.nfcOn ? '开始读取 NFC 标签' : '重新检查 NFC 状态'),
+                        glyph: _reading ? AppGlyphs.stop : AppGlyphs.nfc,
+                        backgroundColor: _reading
+                            ? cs.errorFill
+                            : cs.primary,
+                        foregroundColor: _reading
+                            ? cs.onErrorFill
+                            : cs.onPrimary,
+                        onPressed: () {
+                          triggerPrismHaptic(state, selection: false);
+                          if (!state.nfcOn && !_reading) {
+                            state.refreshStatus();
+                            return;
+                          }
+                          _startReading();
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '兼容读取手机模拟标签',
+                                style: AppTextStyle.subheadline.of(context),
+                              ),
+                              Text(
+                                '读取手机 HCE 标签时开启',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.caption2
+                                    .of(context)
+                                    .copyWith(color: cs.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _compat,
+                          onChanged: (v) {
+                            triggerPrismHaptic(state);
+                            setState(() => _compat = v);
+                            if (_reading) {
+                              state.nfcStopReader();
+                              setState(() => _reading = false);
                             }
-                            _startReading();
                           },
                         ),
                       ],
                     ),
-                  ),
-                  PrismRowCard(
-                    title: '兼容读取手机模拟标签',
-                    subtitle: '普通贴纸标签用普通模式；另一台手机 HCE 的 AID 标签需开启此项',
-                    trailing: Switch(
-                      value: _compat,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state);
-                        setState(() => _compat = v);
-                        if (_reading) {
-                          state.nfcStopReader();
-                          setState(() => _reading = false);
-                        }
-                      },
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               if (cards.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 16),
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
                   child: PrismEmptyCard(
                     illustration: AppIllustration.nfc,
+                    dimension: 84,
                     title: '还没有保存的 NFC 卡片',
-                    description: '读取一次 NFC 标签并保存后，下次点击卡片即可自动运行其中的网址或应用跳转。',
+                    description: '读取并保存后，点按卡片即可直达对应页面。',
+                    action: TonalButton(
+                      glyph: AppGlyphs.nfc,
+                      label: '读取第一个标签',
+                      onPressed: _startReading,
+                    ),
                   ),
                 )
               else
                 generateSection(
                   title: '已保存 NFC 卡片（${cards.length}）',
-                  footer: '点按卡片立即运行跳转；长按或点右侧 ⋯ 可查看详情、重命名、启用手机模拟（HCE）或删除。',
+                  footer: '点按运行 · 长按或 ⋯ 更多操作',
                   items: [for (final c in cards) _cardRow(context, c)],
                 ),
               generateSection(
-                title: '写入普通标签',
-                footer: '写入前请确认标签为可写 NDEF 或可格式化标签，且容量足够；只读标签会明确报错。写入成功后会读回核验。',
+                title: '更多',
+                last: true,
                 items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      14,
-                      context.listInsets.leading,
-                      14,
+                  PrismRowCard(
+                    leading: const GlyphBadge(
+                      glyph: AppGlyphs.edit,
+                      tone: GlyphTone.data,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 10,
-                      children: [
-                        Row(
-                          children: [
-                            const GlyphBadge(
-                              glyph: AppGlyphs.edit,
-                              tone: GlyphTone.data,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    state.nfcWriting
-                                        ? '写入模式 · 请贴卡'
-                                        : '写入文字 / 网址 / 应用深链',
-                                    style: AppTextStyle.headline.of(context),
-                                  ),
-                                  Text(
-                                    state.nfcWriting
-                                        ? state.nfcWriteStatus
-                                        : (state.nfcWriteStatus.isEmpty
-                                              ? '普通 NDEF 标签写入，支持 URL 与自定义 Scheme'
-                                              : '上次结果：${state.nfcWriteStatus}'),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTextStyle.caption1
-                                        .of(context)
-                                        .copyWith(
-                                          color: state.nfcWriting
-                                              ? cs.primary
-                                              : cs.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: segmentedControlOverhangY / 2,
-                          ),
-                          child: SegmentedControl<bool>(
-                            segments: const [(false, '文字'), (true, '网址 / 深链')],
-                            value: _writeUri,
-                            onChanged: (v) {
-                              triggerPrismHaptic(state);
-                              setState(() => _writeUri = v);
-                            },
-                          ),
-                        ),
-                        FilledInputTheme(
-                          child: TextField(
-                            controller: _writeCtrl,
-                            enabled: !state.nfcWriting,
-                            keyboardType: _writeUri
-                                ? TextInputType.url
-                                : TextInputType.text,
-                            autocorrect: !_writeUri,
-                            enableSuggestions: !_writeUri,
-                            decoration: InputDecoration(
-                              hintText: _writeUri
-                                  ? 'https://… 或 campus://checkin?id=1'
-                                  : '输入要写入标签的文字',
-                            ),
-                          ),
-                        ),
-                        PrismActionButton(
-                          label: state.nfcWriting
-                              ? '正在等待贴卡写入…（点按取消）'
-                              : '开始写入标签',
-                          glyph: state.nfcWriting
-                              ? AppGlyphs.stop
-                              : AppGlyphs.edit,
-                          backgroundColor: state.nfcWriting
-                              ? cs.errorFill
-                              : cs.primary,
-                          foregroundColor: state.nfcWriting
-                              ? cs.onErrorFill
-                              : cs.onPrimary,
-                          onPressed: _startWriting,
-                        ),
-                      ],
-                    ),
+                    title: state.nfcWriting ? '正在等待贴卡写入…' : '写入普通标签',
+                    subtitle: state.nfcWriting
+                        ? state.nfcWriteStatus
+                        : (state.nfcWriteStatus.isEmpty
+                              ? '写入文字或网址深链'
+                              : '上次结果：${state.nfcWriteStatus}'),
+                    subtitleColor: state.nfcWriting ? cs.primary : null,
+                    showChevron: true,
+                    onPressed: _showWriteSheet,
                   ),
                 ],
               ),

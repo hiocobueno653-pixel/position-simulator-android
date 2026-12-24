@@ -1,15 +1,15 @@
-package com.positionsimulator.native
+package com.wayspace.native
 
 import android.content.Context
 import android.content.Intent
 
 /**
  * 步频模拟对外共享：把当前累计步数 / 步频写入 SharedPreferences，并广播变化。
- * 其它应用可通过 [StepSnapshotProvider]（content://com.positionsimulator.steps）或
+ * 其它应用可通过 [StepSnapshotProvider]（content://com.wayspace.steps）或
  * 动态注册 [StepBridge.ACTION] 广播接收器读取。
  */
 object StepBridge {
-    const val ACTION = "com.positionsimulator.STEP_SNAPSHOT"
+    const val ACTION = "com.wayspace.STEP_SNAPSHOT"
     const val PREFS = "step_bridge"
     val COLUMNS = listOf("steps", "cadence", "distance_m", "running", "updated_at")
 

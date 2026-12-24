@@ -1,4 +1,4 @@
-package com.positionsimulator.nfc
+package com.wayspace.nfc
 
 import android.content.Context
 

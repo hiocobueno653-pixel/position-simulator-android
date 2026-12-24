@@ -20,7 +20,7 @@
 | 后台服务 | location 类型前台服务、运行通知、单调时钟、运行期间续期唤醒锁 |
 | 悬浮窗 | 可选，拖动／暂停继续／停止／收起 |
 | 权限 | 精确定位必需、通知建议、悬浮窗可选、模拟位置由系统开发者选项选择 |
-| 步频跨应用共享 | Health Connect StepsRecord（授权后写入）；content://com.positionsimulator.steps/current 只读查询；STEP_SNAPSHOT 广播 |
+| 步频跨应用共享 | Health Connect StepsRecord（授权后写入）；content://com.wayspace.steps/current 只读查询；STEP_SNAPSHOT 广播 |
 | NFC 卡片 | 读取 NDEF（文字／网址／应用记录／MIME）→ 保存 → 点击自动运行（网址 ACTION_VIEW / 应用记录直接拉起）；ISO-DEP 手机标签兼容读取 |
 | NFC 手机模拟（HCE） | 已保存卡片可设为只读 Type 4 NDEF 标签（AID D2760000850101）；有状态 APDU、分段读取、会话快照；无硬件禁用 |
 | 卡密／授权服务器／公告 | 已删除，不构成运行前置条件 |

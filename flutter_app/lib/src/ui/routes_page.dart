@@ -33,51 +33,62 @@ class _RoutesPageState extends State<RoutesPage> {
     super.dispose();
   }
 
-  List<PopupMenuItem> _menuItemsFor(BuildContext context, SavedRoute r) => [
-    PopupMenuItem(
+  List<PrismMenuEntry> _menuEntriesFor(BuildContext context, SavedRoute r) => [
+    PrismMenuEntry(
       label: '地图编辑',
       glyph: AppGlyphs.map,
       onPressed: () => _editMap(context, r),
     ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: '重命名',
       glyph: AppGlyphs.edit,
       onPressed: () => _renameRoute(context, r),
     ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: '编辑备注',
       glyph: AppGlyphs.compass,
       onPressed: () => _editNote(context, r),
     ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: r.favorite ? '取消收藏' : '设为收藏',
       glyph: AppGlyphs.star,
       onPressed: () => state.toggleFavoriteRoute(r.id),
     ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: '复制路线',
       glyph: AppGlyphs.copy,
-      section: const PopupMenuSection(),
+      sectionStart: true,
       onPressed: () => _duplicateRoute(context, r),
     ),
     if (!r.isFixedPoint)
-      PopupMenuItem(
+      PrismMenuEntry(
         label: '翻转路线顺序',
         glyph: AppGlyphs.swap,
         onPressed: () => _reverseRoute(context, r),
       ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: '导出 GPX',
       glyph: AppGlyphs.exportDoc,
       onPressed: () => _exportGpx(context, r),
     ),
-    PopupMenuItem(
+    PrismMenuEntry(
       label: '删除路线',
       glyph: AppGlyphs.trash,
       danger: true,
-      section: const PopupMenuSection(),
+      sectionStart: true,
       onPressed: () => _deleteRoute(context, r),
     ),
+  ];
+
+  List<PopupMenuItem> _menuItemsFor(BuildContext context, SavedRoute r) => [
+    for (final e in _menuEntriesFor(context, r))
+      PopupMenuItem(
+        label: e.label,
+        glyph: e.glyph,
+        danger: e.danger,
+        section: e.sectionStart ? const PopupMenuSection() : null,
+        onPressed: e.onPressed,
+      ),
   ];
 
   @override
@@ -198,7 +209,7 @@ class _RoutesPageState extends State<RoutesPage> {
                   title: '已保存（${routes.length}）',
                   atTop: true,
                   last: true,
-                  footer: '点按切换当前模拟目标；长按或点右侧菜单可编辑、翻转顺序、导出 GPX 或删除。',
+                  footer: '点按切换 · 长按更多操作',
                   items: [for (final r in routes) _routeRow(context, r)],
                 ),
             ],
@@ -273,8 +284,9 @@ class _RoutesPageState extends State<RoutesPage> {
                 color: r.favorite ? cs.warningFill : cs.onSurfaceVariant,
               ),
             ),
-            PopupAnchor(
-              targetBuilder: (open) => IconButton(
+            PrismMenuAnchor(
+              alignEnd: true,
+              targetBuilder: (context, open) => IconButton(
                 tooltip: '更多',
                 onPressed: open,
                 icon: GlyphIcon(
@@ -283,7 +295,7 @@ class _RoutesPageState extends State<RoutesPage> {
                   color: cs.onSurfaceVariant,
                 ),
               ),
-              popupBuilder: (ctx) => PopupMenu(items: _menuItemsFor(ctx, r)),
+              menuBuilder: (ctx) => _menuEntriesFor(ctx, r),
             ),
           ],
         ),

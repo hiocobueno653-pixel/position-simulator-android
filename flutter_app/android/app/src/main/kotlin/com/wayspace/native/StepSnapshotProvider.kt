@@ -1,4 +1,4 @@
-package com.positionsimulator.native
+package com.wayspace.native
 
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -11,7 +11,7 @@ import android.net.Uri
  * 只读步数快照 ContentProvider。
  *
  * 其他应用读取方式：
- *   ContentResolver.query(Uri.parse("content://com.positionsimulator.steps/current"), null, null, null, null)
+ *   ContentResolver.query(Uri.parse("content://com.wayspace.steps/current"), null, null, null, null)
  * 返回单行：steps（累计步数）、cadence（当前步频，步/分）、distance_m（累计米）、
  * running（0/1）、updated_at（毫秒时间戳）。
  */
@@ -47,7 +47,7 @@ class StepSnapshotProvider : ContentProvider() {
         return cursor
     }
 
-    override fun getType(uri: Uri): String = "vnd.android.cursor.item/vnd.positionsimulator.step"
+    override fun getType(uri: Uri): String = "vnd.android.cursor.item/vnd.wayspace.step"
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0

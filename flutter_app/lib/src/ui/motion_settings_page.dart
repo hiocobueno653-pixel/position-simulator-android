@@ -52,8 +52,8 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               PrismRowCard(
                 title: '定点模式',
                 subtitle: e.fixedMode
-                    ? '仅保持起点定位 · 速度/步数为 0'
-                    : '先模拟起点，确认后再次点击开始路线',
+                    ? '仅保持起点定位'
+                    : '先模拟起点，再开始路线',
                 trailing: Switch(
                   value: e.fixedMode,
                   onChanged: e.running
@@ -72,17 +72,17 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           generateSection(
             title: '扩展预览',
             last: true,
-            footer: '步数共享通过 Health Connect、ContentProvider 与广播对外提供；传感器预览不改写系统硬件传感器。',
+            footer: '步频与步数共享见「步频与计步」。',
             items: [
               PrismRowCard(
                 leading: const GlyphBadge(
                   glyph: AppGlyphs.sensors,
                   tone: GlyphTone.settings,
                 ),
-                title: '传感器与计步预览',
+                title: '步频与计步',
                 subtitle: state.motion.enabled
                     ? '已开启 · ${state.motion.profileTitle}'
-                    : '未开启 · 查看实时步态波形与跨应用步数共享',
+                    : '波形与步数共享',
                 showChevron: true,
                 onPressed: () async {
                   await pushPrismPage(context, SensorsPage(state: state));
@@ -218,7 +218,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           if (e.activityMode == 'run' && e.closedRoute) ...[
             const SizedBox(height: 8),
             Text(
-              '跑步闭合路线自动启用自然变速：每圈平缓加减速，单圈均速校正接近设定值',
+              '闭合路线自动自然变速',
               style: AppTextStyle.caption1
                   .of(context)
                   .copyWith(color: cs.primary),
@@ -304,7 +304,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    '最低 100 · 自然波动',
+                    '最低 100 步/分',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
@@ -392,7 +392,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
     final cs = context.colorScheme;
     return PrismRowCard(
       title: '循环次数',
-      subtitle: e.loopCount == 0 ? '无限循环直到手动停止' : '跑满设定次数后自动停止',
+      subtitle: e.loopCount == 0 ? '无限循环' : '跑满设定次数停止',
       trailing: TonalButtonGroup(
         size: TonalButtonSize.compact,
         children: [

@@ -28,12 +28,13 @@ assert f"versionName='{version}'" in badging and any(f"versionCode='{c}'" in bad
 if os.environ.get('GITHUB_REF_TYPE') == 'tag':
     assert os.environ.get('GITHUB_REF_NAME') == f'v{version}', 'Release tag differs from APK version'
 with zipfile.ZipFile(args.apk) as apk:
-    maps = [p for p in apk.namelist() if p.startswith('lib/') and 'AMapSDK_MAP' in p]
-    abis = sorted({p.split('/')[1] for p in apk.namelist() if p.startswith('lib/') and p.count('/') >= 2})
+    names = apk.namelist()
+    maps = [p for p in names if p.startswith('lib/') and 'AMapSDK_MAP' in p]
+    abis = sorted({p.split('/')[1] for p in names if p.startswith('lib/') and p.count('/') >= 2})
     assert any('/arm64-v8a/' in p for p in maps), 'AMap ARM64 renderer missing; a coordinate canvas is not a map'
     if args.require_abi:
         assert args.require_abi in abis, f'{args.require_abi} ABI missing from APK (found {abis})'
-    assert not any(p.endswith(('.jks', '.keystore', 'signing.properties', 'amap.properties')) for p in apk.namelist()), 'Private build configuration packaged'
+    assert not any(p.endswith(('.jks', '.keystore', 'signing.properties', 'amap.properties')) for p in names), 'Private build configuration packaged'
 manifest = subprocess.check_output([str(aapt), 'dump', 'xmltree', str(args.apk), '--file', 'AndroidManifest.xml'], text=True, encoding='utf-8')
 lines = manifest.splitlines()
 key_configured = False

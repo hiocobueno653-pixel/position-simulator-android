@@ -1,4 +1,4 @@
-package com.positionsimulator
+package com.wayspace
 
 import android.Manifest
 import android.app.Activity
@@ -27,16 +27,16 @@ import com.amap.api.services.core.LatLonPoint
 import com.amap.api.services.geocoder.GeocodeQuery
 import com.amap.api.services.geocoder.GeocodeSearch
 import com.amap.api.services.poisearch.PoiSearchV2
-import com.positionsimulator.maps.AmapAccess
-import com.positionsimulator.maps.AmapPlatformView
-import com.positionsimulator.native.LocationKeepAliveService
-import com.positionsimulator.native.MockLocationEngine
-import com.positionsimulator.native.OverlayControlService
-import com.positionsimulator.native.RealLocationLookup
-import com.positionsimulator.native.StepBridge
-import com.positionsimulator.nfc.CampusHceService
-import com.positionsimulator.nfc.HceStore
-import com.positionsimulator.nfc.Type4Reader
+import com.wayspace.maps.AmapAccess
+import com.wayspace.maps.AmapPlatformView
+import com.wayspace.native.LocationKeepAliveService
+import com.wayspace.native.MockLocationEngine
+import com.wayspace.native.OverlayControlService
+import com.wayspace.native.RealLocationLookup
+import com.wayspace.native.StepBridge
+import com.wayspace.nfc.CampusHceService
+import com.wayspace.nfc.HceStore
+import com.wayspace.nfc.Type4Reader
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -44,13 +44,14 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
+import java.util.concurrent.Executors
 
 /**
  * Flutter 版唯一 Activity：Flutter 负责 UI + Dart 引擎；这里提供 Android 专属桥
  * （TestProvider 定位、后台保活服务、高德地图平台视图及悬浮控制）。
  */
 class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
-    private val channelName = "com.positionsimulator/native"
+    private val channelName = "com.wayspace/native"
     private var channel: MethodChannel? = null
     private lateinit var mock: MockLocationEngine
     private val maps = linkedSetOf<AmapPlatformView>()
@@ -59,10 +60,11 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private var documentContent: String? = null
     private val realLookup by lazy { RealLocationLookup(this) }
     private var pendingOverlayPermission = false
+    private val healthExecutor = Executors.newSingleThreadExecutor()
     private var nfcAdapter: NfcAdapter? = null
-    private var nfcReaderOn = false
-    private var nfcReaderCompat = false
-    private var pendingWrite: ByteArray? = null
+    @Volatile private var nfcReaderOn = false
+    @Volatile private var nfcReaderCompat = false
+    @Volatile private var pendingWrite: ByteArray? = null
 
     private val runControls = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -71,6 +73,8 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     LocationKeepAliveService.STOP -> "stopSimulation"
                     OverlayControlService.CHANGED -> "overlayChanged"
                     OverlayControlService.START -> "startSimulation"
+                    OverlayControlService.SPEED_DOWN -> "speedDown"
+                    OverlayControlService.SPEED_UP -> "speedUp"
                     else -> "togglePause"
                 },
                 null,
@@ -88,6 +92,8 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             addAction(LocationKeepAliveService.TOGGLE)
             addAction(OverlayControlService.CHANGED)
             addAction(OverlayControlService.START)
+            addAction(OverlayControlService.SPEED_DOWN)
+            addAction(OverlayControlService.SPEED_UP)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(runControls, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -160,6 +166,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                         is Map<*, *> -> {
                             OverlayControlService.paused = arg["paused"] == true
                             OverlayControlService.waitingRoute = arg["waitingRoute"] == true
+                            (arg["speedKmh"] as? Number)?.let { OverlayControlService.speedKmh = it.toFloat() }
                         }
                         else -> {
                             OverlayControlService.paused = arg == true
@@ -180,30 +187,45 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                         result.success(true)
                     } else {
                         pendingOverlayPermission = true
-                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        if (!startSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))) {
+                            pendingOverlayPermission = false
+                            result.error("NATIVE_ERROR", "无法打开悬浮窗权限设置，请手动前往系统设置", null)
+                            return
+                        }
                         result.success(false)
                     }
                 }
                 "openGpxDocument" -> {
                     check(documentResult == null) { "请先完成当前文件操作" }
                     documentResult = result
-                    startActivityForResult(
-                        Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),
-                        41201,
-                    )
+                    try {
+                        startActivityForResult(
+                            Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),
+                            41201,
+                        )
+                    } catch (e: Exception) {
+                        documentResult = null
+                        throw e
+                    }
                 }
                 "saveDocument" -> {
                     check(documentResult == null) { "请先完成当前文件操作" }
                     val a = call.arguments as Map<*, *>
                     documentContent = a["content"] as String
                     documentResult = result
-                    startActivityForResult(
-                        Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .setType(a["mime"] as? String ?: "text/plain")
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .putExtra(Intent.EXTRA_TITLE, a["name"] as? String ?: "位置模拟.txt"),
-                        41202,
-                    )
+                    try {
+                        startActivityForResult(
+                            Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .setType(a["mime"] as? String ?: "text/plain")
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .putExtra(Intent.EXTRA_TITLE, a["name"] as? String ?: "WaySpace.txt"),
+                            41202,
+                        )
+                    } catch (e: Exception) {
+                        documentResult = null
+                        documentContent = null
+                        throw e
+                    }
                 }
                 "amapConfig" -> result.success(amapAccess.config())
                 "amapSetConsent" -> {
@@ -227,23 +249,23 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 }
                 "getStatus" -> result.success(status())
                 "openDeveloperSettings" -> {
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-                    result.success(true)
+                    if (startSettings(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))) result.success(true)
+                    else result.error("NATIVE_ERROR", "无法打开系统设置，请手动前往系统设置", null)
                 }
                 "openLocationSettings" -> {
-                    startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                    result.success(true)
+                    if (startSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))) result.success(true)
+                    else result.error("NATIVE_ERROR", "无法打开定位设置，请手动前往系统设置", null)
                 }
                 "openOverlaySettings" -> {
                     pendingOverlayPermission = true
-                    if (Build.VERSION.SDK_INT >= 23) {
-                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                    }
-                    result.success(true)
+                    val ok = Build.VERSION.SDK_INT < 23 ||
+                        startSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    if (ok) result.success(true)
+                    else result.error("NATIVE_ERROR", "无法打开悬浮窗权限设置，请手动前往系统设置", null)
                 }
                 "openAppDetails" -> {
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                    result.success(true)
+                    if (startSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))) result.success(true)
+                    else result.error("NATIVE_ERROR", "无法打开应用详情，请手动前往系统设置", null)
                 }
                 "requestLocationPermission" -> {
                     requestPermissions(
@@ -428,18 +450,29 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     HealthStepWriter.requestPermission(this)
                     result.success(true)
                 }
-                "healthState" -> Thread {
+                "healthState" -> healthExecutor.execute {
                     val st = try { HealthStepWriter.sdkStatus(applicationContext) } catch (_: Throwable) { 1 }
                     val granted = try { HealthStepWriter.hasPermission(applicationContext) } catch (_: Throwable) { false }
-                    runOnUiThread { result.success(mapOf("status" to st, "granted" to granted)) }
-                }.start()
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            result.success(mapOf("status" to st, "granted" to granted))
+                        }
+                    }
+                }
                 "healthWriteSteps" -> {
                     val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                     val steps = (a["steps"] as? Number)?.toLong() ?: 0L
                     val startMs = (a["startMs"] as? Number)?.toLong() ?: 0L
                     val endMs = (a["endMs"] as? Number)?.toLong() ?: 0L
-                    HealthStepWriter.writeSteps(this, steps, startMs, endMs)
-                    result.success(true)
+                    // Health Connect insertRecords 是挂起 IPC，必须在单线程后台队列顺序执行，不能阻塞主线程。
+                    healthExecutor.execute {
+                        val ok = HealthStepWriter.writeSteps(applicationContext, steps, startMs, endMs)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                result.success(ok)
+                            }
+                        }
+                    }
                 }
                 "toast" -> {
                     Toast.makeText(this, call.arguments as? String ?: "", Toast.LENGTH_SHORT).show()
@@ -456,7 +489,18 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == HealthStepWriter.REQUEST_CODE) {
-            channel?.invokeMethod("onPermissionResult", mapOf("requestCode" to requestCode, "granted" to true))
+            // 真实查询授权结果，在后台队列执行避免阻塞主线程，也不无条件上报“已授权”。
+            healthExecutor.execute {
+                val granted = HealthStepWriter.hasPermission(applicationContext)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        channel?.invokeMethod(
+                            "onPermissionResult",
+                            mapOf("requestCode" to requestCode, "granted" to granted),
+                        )
+                    }
+                }
+            }
             return
         }
         if (requestCode != 41201 && requestCode != 41202) return
@@ -542,6 +586,9 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         realLookup.cancel()
         maps.toList().forEach { it.dispose() }
         runCatching { unregisterReceiver(runControls) }
+        healthExecutor.shutdownNow()
+        channel?.setMethodCallHandler(null)
+        channel = null
         super.onDestroy()
     }
 
@@ -696,6 +743,19 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         if (scheme == "http" || scheme == "https") return !uri.host.isNullOrBlank()
         if (scheme == "intent") return uri.toString().lowercase().endsWith(";end")
         return Regex("^[a-z][a-z0-9+.-]*$").matches(scheme)
+    }
+
+    /** 打开系统设置页；部分 ROM 缺少具体入口时退回系统设置首页，避免向界面抛出原始异常。 */
+    private fun startSettings(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: Exception) {
+        try {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun startSafely(intent: Intent): Exception? = try {

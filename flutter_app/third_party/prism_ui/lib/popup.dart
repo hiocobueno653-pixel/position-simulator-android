@@ -102,7 +102,7 @@ const _dropletAbsorbed = Interval(0.6, 0.9, curve: Curves.easeInOut);
 // As measured on iOS 27 (.agents/architecture.md, Popup Motion): one spring
 // opens the menu, a later one squares off its capsule corners.
 final _open = SpringSimulation(
-  SpringDescription.withDampingRatio(mass: 1, stiffness: 400, ratio: 0.754),
+  SpringDescription.withDampingRatio(mass: 1, stiffness: 210, ratio: 0.78),
   0,
   1,
   0,
@@ -197,6 +197,19 @@ class AnchoredPopupRoute<T> extends PopupRoute<T> {
 
   @override
   Duration get transitionDuration => _openDuration;
+
+  // 弹窗打开/关闭始终播放动画：即使系统关闭了「动画时长缩放 / 移除动画」，
+  // 也保留完整的变形与回弹过渡（行为等同 AnimationBehavior.preserve）。
+  @override
+  AnimationController createAnimationController() {
+    return AnimationController(
+      duration: transitionDuration,
+      reverseDuration: reverseTransitionDuration,
+      debugLabel: debugLabel,
+      vsync: navigator!,
+      animationBehavior: AnimationBehavior.preserve,
+    );
+  }
 
   @override
   Duration get reverseTransitionDuration =>
@@ -737,7 +750,7 @@ class _RenderPopupMorph extends RenderProxyBox {
     final dismissal = from <= 0
         ? 1.0
         : (1 - _animation.value / from).clamp(0.0, 1.0);
-    if (_sourceImage != null) {
+    if (_sourceImage?.value != null) {
       _paintReturn(context, offset, frame, dismissal * _dismissSeconds);
       return;
     }
@@ -834,8 +847,10 @@ class _RenderPopupMorph extends RenderProxyBox {
     final sourceImage = _sourceImage;
     final image = sourceImage?.value;
     // The source control stays visible until its snapshot exists, so the
-    // platter would only cover it.
-    if (sourceImage != null && image == null) {
+    // platter would only cover it. If the snapshot could not be taken
+    // (toImageSync unsupported on some devices), fall back to the plain
+    // platter morph after a short wait instead of staying blank until the end.
+    if (sourceImage != null && image == null && frame.time < 0.1) {
       return;
     }
     final content = _contentTransform(platter, platter.width / size.width);
@@ -2891,7 +2906,6 @@ class _RowPressRecognizer extends OneSequenceGestureRecognizer {
 /// A menu card, which a sub menu grows out of the item that opens it: its
 /// surface and clip move from that item at [grow] 0 to its own bounds at 1,
 /// over content laid out at full height.
-@visibleForTesting
 class PopupMenuCard extends SingleChildRenderObjectWidget {
   const PopupMenuCard({
     super.key,

@@ -1,4 +1,4 @@
-package com.positionsimulator.nfc
+package com.wayspace.nfc
 
 /** Read-only NFC Forum Type 4 NDEF application. Each RF session reads one immutable snapshot. */
 class Type4Tag(private val message: () -> ByteArray, private val enabled: () -> Boolean = { true }) {

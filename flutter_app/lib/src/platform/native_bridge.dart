@@ -1,10 +1,10 @@
 import 'package:flutter/services.dart';
 
-/// Android 平台桥（MethodChannel: com.positionsimulator/native）。
+/// Android 平台桥（MethodChannel: com.wayspace/native）。
 /// 纯 Dart 引擎负责所有计算；这里只调用 Android 专属能力。
 class NativeBridge {
   static const MethodChannel _channel = MethodChannel(
-    'com.positionsimulator/native',
+    'com.wayspace/native',
   );
   static void Function(String method, dynamic args)? onEvent;
 

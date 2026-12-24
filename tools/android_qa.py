@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(__file__).resolve().parents[1]
 ADB = Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe"
 SERIAL = "emulator-5554"
-PACKAGE = "com.positionsimulator"
+PACKAGE = "com.wayspace"
 OUT = ROOT / "docs/screenshots/v4.1"
 OUT.mkdir(parents=True, exist_ok=True)
 

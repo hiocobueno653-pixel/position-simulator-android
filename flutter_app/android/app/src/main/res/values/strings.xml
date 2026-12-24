@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">位置模拟</string>
-    <string name="hce_description">位置模拟 NFC 卡片</string>
-    <string name="hce_aid">位置模拟 NDEF 卡片</string>
+    <string name="app_name">WaySpace</string>
+    <string name="hce_description">WaySpace NFC 卡片</string>
+    <string name="hce_aid">WaySpace NDEF 卡片</string>
 </resources>
