@@ -13,12 +13,14 @@ void main() {
   const channel = MethodChannel('com.positionsimulator/native');
   final calls = <String>[];
   final pushArgs = <Map<String, dynamic>>[];
+  final overlayStates = <Map<String, dynamic>>[];
   bool active = false;
   Map<String, dynamic> bgProgress = const {'advanced': 0.0};
   Completer<dynamic>? realFix;
   setUp(() {
     calls.clear();
     pushArgs.clear();
+    overlayStates.clear();
     active = false;
     bgProgress = const {'advanced': 0.0};
     realFix = null;
@@ -58,6 +60,13 @@ void main() {
               return {'ok': true};
             case 'mockStop':
               active = false;
+              return true;
+            case 'overlayState':
+              if (call.arguments is Map) {
+                overlayStates.add(
+                  Map<String, dynamic>.from(call.arguments as Map),
+                );
+              }
               return true;
             default:
               return null;
@@ -131,21 +140,38 @@ void main() {
       ]),
     );
     calls.clear();
-    // 首次点按悬浮窗：仅在起点开启定点模拟
+    // 首次点按悬浮窗：仅在起点模拟位置（定点），不沿路线移动
+    final startPoint = s.engine.currentCoordinate();
     NativeBridge.onEvent?.call('startSimulation', null);
     await settle();
     expect(s.running, isTrue);
     expect(s.engine.fixedMode, isTrue);
     expect(s.waitingRouteStart, isTrue);
     expect(calls, isNot(contains('takeOverlayStart')));
+    // 悬浮窗通过 overlayState 得知“已在起点，等待开始路线”
+    expect(overlayStates.last['waitingRoute'], isTrue);
+    expect(s.engine.currentCoordinate().lat, closeTo(startPoint.lat, 1e-9));
+    expect(s.engine.currentCoordinate().lng, closeTo(startPoint.lng, 1e-9));
+    expect(s.engine.traveled, 0);
 
-    // 再次点按悬浮窗：开始沿路线移动并同步路线到后台原生引擎
+    // 再次点按悬浮窗：开始模拟路线并同步路线到后台原生引擎
     NativeBridge.onEvent?.call('startSimulation', null);
     await settle();
     expect(s.running, isTrue);
     expect(s.engine.fixedMode, isFalse);
     expect(s.waitingRouteStart, isFalse);
     expect(calls, contains('mockSetRoute'));
+    expect(overlayStates.last['waitingRoute'], isFalse);
+
+    // 路线运行中再点按：暂停 / 继续
+    NativeBridge.onEvent?.call('startSimulation', null);
+    await settle();
+    expect(s.engine.userPaused, isTrue);
+    expect(overlayStates.last['paused'], isTrue);
+    NativeBridge.onEvent?.call('startSimulation', null);
+    await settle();
+    expect(s.engine.userPaused, isFalse);
+    expect(overlayStates.last['paused'], isFalse);
 
     // 切回前台时吸收后台服务推进的里程
     bgProgress = {

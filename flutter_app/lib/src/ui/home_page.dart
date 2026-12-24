@@ -32,15 +32,16 @@ class HomePage extends StatelessWidget {
         loading: busyListenable,
         groupActions: true,
         actions: [
-          AppBarActionButton(
-            data: IconButtonData(
-              glyph: AppGlyphs.layers,
-              tooltip: '悬浮控制窗',
-              isSelected: state.overlayVisible,
-              onPressed: () {
-                triggerPrismHaptic(state);
-                state.callNative('toggleOverlay');
-              },
+          // 顶栏动作随 AppState 重建，悬浮窗开关后图标选中态立即同步。
+          ListenableBuilder(
+            listenable: state,
+            builder: (context, _) => AppBarActionButton(
+              data: IconButtonData(
+                glyph: AppGlyphs.layers,
+                tooltip: '悬浮控制窗',
+                isSelected: state.overlayVisible,
+                onPressed: () => _toggleOverlay(context),
+              ),
             ),
           ),
           AppBarActionButton(
@@ -137,6 +138,29 @@ class HomePage extends StatelessWidget {
         },
       ),
     );
+  }
+
+  Future<void> _toggleOverlay(BuildContext context) async {
+    triggerPrismHaptic(state);
+    final enabling = !state.overlayVisible;
+    if (enabling && !state.overlayAllowed) {
+      showPrismBanner(
+        context,
+        '请允许「位置模拟」的悬浮窗权限，授权返回后自动开启',
+        level: BannerLevel.info,
+      );
+    }
+    await state.callNative('toggleOverlay');
+    if (!context.mounted) return;
+    if (state.overlayVisible) {
+      showPrismBanner(
+        context,
+        '悬浮控制窗已开启：切到后台后显示贴边悬浮球',
+        level: BannerLevel.success,
+      );
+    } else if (!enabling && state.overlayAllowed) {
+      showPrismBanner(context, '已关闭悬浮控制窗', level: BannerLevel.info);
+    }
   }
 
   // ---------------- 实时状态 Hero 卡片 ----------------
@@ -363,7 +387,7 @@ class HomePage extends StatelessWidget {
                 flex: 2,
                 child: PrismActionButton(
                   label: !running
-                      ? '刷新'
+                      ? (state.locatingReal ? '定位中…' : '刷新定位')
                       : state.waitingRouteStart
                       ? '停止'
                       : (e.userPaused ? '继续' : '暂停'),
@@ -378,16 +402,26 @@ class HomePage extends StatelessWidget {
                   foregroundColor: state.waitingRouteStart
                       ? cs.onErrorContainer
                       : cs.onSurface,
-                  onPressed: () {
-                    triggerPrismHaptic(state);
-                    if (!running) {
-                      state.refreshStatus();
-                    } else if (state.waitingRouteStart) {
-                      state.stopSimulation();
-                    } else {
-                      state.pauseOrResume();
-                    }
-                  },
+                  onPressed: !running && (state.locatingReal || state.starting)
+                      ? null
+                      : () async {
+                          triggerPrismHaptic(state);
+                          if (!running) {
+                            await state.locateReal(requestPermission: true);
+                            if (state.realLocationError != null &&
+                                context.mounted) {
+                              showPrismBanner(
+                                context,
+                                state.realLocationError!,
+                                level: BannerLevel.warning,
+                              );
+                            }
+                          } else if (state.waitingRouteStart) {
+                            state.stopSimulation();
+                          } else {
+                            state.pauseOrResume();
+                          }
+                        },
                 ),
               ),
             ],
@@ -463,9 +497,17 @@ class HomePage extends StatelessWidget {
                 color: cs.primary,
                 onTap: e.running || state.locatingReal
                     ? null
-                    : () {
+                    : () async {
                         triggerPrismHaptic(state);
-                        state.locateReal(requestPermission: true);
+                        await state.locateReal(requestPermission: true);
+                        if (state.realLocationError != null &&
+                            context.mounted) {
+                          showPrismBanner(
+                            context,
+                            state.realLocationError!,
+                            level: BannerLevel.warning,
+                          );
+                        }
                       },
               ),
             ),
@@ -563,12 +605,15 @@ class _FixedJoystickState extends State<_FixedJoystick> {
   Offset _knob = Offset.zero;
   bool _dragging = false;
   Timer? _timer;
+  Timer? _nudgeTimer;
   int _lastNudge = -1;
-  static const double _radius = 38;
+  static const double _radius = 35;
+  static const double _travel = _radius; // 摇杆中心到最外圈的可移动距离
 
   @override
   void dispose() {
     _timer?.cancel();
+    _nudgeTimer?.cancel();
     super.dispose();
   }
 
@@ -577,6 +622,7 @@ class _FixedJoystickState extends State<_FixedJoystick> {
     final delta = local - center;
     final dist = delta.distance;
     final clamped = dist > _radius ? delta * (_radius / dist) : delta;
+    if (!_dragging) triggerPrismHaptic(widget.state, selection: false);
     setState(() {
       _knob = clamped;
       _dragging = true;
@@ -603,12 +649,18 @@ class _FixedJoystickState extends State<_FixedJoystick> {
   void _nudge(int idx, double dNorth, double dEast) {
     triggerPrismHaptic(widget.state);
     setState(() => _lastNudge = idx);
+    // 方向步进只做短暂高亮，避免按钮看起来一直处于选中态。
+    _nudgeTimer?.cancel();
+    _nudgeTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _lastNudge = -1);
+    });
     widget.state.nudgePosition(dNorth, dEast);
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
+    final reduceMotion = context.disableAnimations;
     const dirs = [
       (label: '北', dn: 5.0, de: 0.0),
       (label: '南', dn: -5.0, de: 0.0),
@@ -627,7 +679,11 @@ class _FixedJoystickState extends State<_FixedJoystick> {
               onPanUpdate: (d) => _update(d.localPosition),
               onPanEnd: (_) => _release(),
               onPanCancel: _release,
-              child: Container(
+              child: AnimatedContainer(
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
                 width: 104,
                 height: 104,
                 decoration: BoxDecoration(
@@ -670,8 +726,15 @@ class _FixedJoystickState extends State<_FixedJoystick> {
                             .copyWith(color: cs.onSurfaceVariant.opacity60),
                       ),
                     ),
-                    Transform.translate(
-                      offset: _knob,
+                    AnimatedAlign(
+                      alignment: Alignment(
+                        _knob.dx / _travel,
+                        _knob.dy / _travel,
+                      ),
+                      duration: reduceMotion || _dragging
+                          ? Duration.zero
+                          : const Duration(milliseconds: 240),
+                      curve: Curves.easeOutBack,
                       child: Container(
                         width: 34,
                         height: 34,
@@ -680,8 +743,10 @@ class _FixedJoystickState extends State<_FixedJoystick> {
                           color: cs.primary,
                           boxShadow: [
                             BoxShadow(
-                              color: cs.primary.withValues(alpha: 0.32),
-                              blurRadius: 10,
+                              color: cs.primary.withValues(
+                                alpha: _dragging ? 0.42 : 0.32,
+                              ),
+                              blurRadius: _dragging ? 14 : 10,
                               offset: const Offset(0, 3),
                             ),
                           ],

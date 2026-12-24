@@ -69,7 +69,7 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
             ? '开始路线'
             : e.running
             ? (e.userPaused ? '继续模拟' : '暂停模拟')
-            : '模拟起点';
+            : (s.hasMovableRoute ? '模拟起点' : '开始模拟');
 
         final row = Row(
           children: [
@@ -236,7 +236,13 @@ class _InAppFloatingControlsState extends State<InAppFloatingControls> {
 
   Future<void> _primaryAction() async {
     triggerPrismHaptic(widget.state, selection: false);
-    await widget.state.handleOverlayPrimaryAction();
+    final ok = await widget.state.handleOverlayPrimaryAction();
+    if (!ok && mounted) {
+      final text = widget.state.message;
+      if (text != null && text.isNotEmpty) {
+        showPrismBanner(context, text, level: BannerLevel.warning);
+      }
+    }
     _scheduleHide();
   }
 

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:position_simulator/main.dart';
 import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/models.dart';
+import 'package:position_simulator/src/core/nfc_card.dart';
 import 'package:position_simulator/src/platform/amap.dart';
 import 'package:position_simulator/src/state/app_state.dart';
 import 'package:position_simulator/src/ui/coordinate_dialog.dart';
@@ -332,6 +333,58 @@ void main() {
       expect(settings.hasKey, isTrue);
 
       settings.dispose();
+    },
+  );
+
+  testWidgets(
+    'NFC card delete asks for confirmation and removes the card after confirming',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final state = AppState(autoLocate: false);
+      await state.init();
+      state.addNfcCard(
+        name: '碰一下',
+        bytes: NdefCodec.uri('https://example.com/open').toList(),
+        records: const [NdefRecordView('uri', 'https://example.com/open')],
+      );
+
+      await tester.pumpWidget(PositionSimulatorApp(state: state));
+      await tester.pumpAndSettle();
+
+      // 设置 → NFC 卡片
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('NFC 卡片'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NFC 卡片'));
+      await tester.pumpAndSettle();
+      expect(find.text('碰一下'), findsOneWidget);
+
+      // ⋯ → 删除 → 取消：卡片保留
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除 NFC 卡片'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(state.nfcCards, hasLength(1));
+
+      // 再次删除并确认：卡片移除，回到空状态
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(state.nfcCards, isEmpty);
+      expect(state.nfcHceCardId, isNull);
+      expect(find.text('还没有保存的 NFC 卡片'), findsOneWidget);
+
+      state.dispose();
     },
   );
 }

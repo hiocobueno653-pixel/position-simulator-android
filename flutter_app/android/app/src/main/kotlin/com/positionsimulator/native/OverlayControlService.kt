@@ -25,6 +25,7 @@ import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Toast
 import com.positionsimulator.MainActivity
 import com.positionsimulator.R
 
@@ -60,6 +61,11 @@ class OverlayControlService : Service() {
             Context.MODE_PRIVATE,
         ).getBoolean("enabled", false)
 
+        fun setEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences("overlay_controls", Context.MODE_PRIVATE).edit()
+                .putBoolean("enabled", enabled).apply()
+        }
+
         fun setAppForeground(context: Context, foreground: Boolean) {
             appForeground = foreground
             context.sendBroadcast(
@@ -91,10 +97,19 @@ class OverlayControlService : Service() {
     private var downY = 0f
     private var originX = 0
     private var originY = 0
+    private var lastWaitingRoute: Boolean? = null
+    private var lastRunning: Boolean? = null
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private val hideRunnable = Runnable { tuckToEdge() }
+    // 停止按钮只通知 Dart 走有序停止；若 Dart 未响应（例如主界面已被销毁）再延迟兜底强停。
+    private val forceStop = Runnable {
+        if (MockLocationEngine.get(this).active) {
+            MockLocationEngine.get(this).stop()
+            stopService(Intent(this, LocationKeepAliveService::class.java))
+        }
+    }
     private val visibilityReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             appForeground = intent.getBooleanExtra("foreground", false)
@@ -148,8 +163,7 @@ class OverlayControlService : Service() {
             @Suppress("DEPRECATION")
             registerReceiver(visibilityReceiver, filter)
         }
-        getSharedPreferences("overlay_controls", MODE_PRIVATE).edit()
-            .putBoolean("enabled", true).apply()
+        setEnabled(this, true)
         updatePresentation()
         handler.post(refresh)
         sendBroadcast(Intent(CHANGED).setPackage(packageName))
@@ -208,16 +222,16 @@ class OverlayControlService : Service() {
                 if (expanded) collapseAndTuck() else expand()
             }
         }
-        toggle = iconButton(R.drawable.ic_overlay_play, "模拟起点") {
-            val engine = MockLocationEngine.get(this)
-            val action = if (!engine.active || waitingRoute) START else LocationKeepAliveService.TOGGLE
-            sendBroadcast(Intent(action).setPackage(packageName))
+        toggle = iconButton(R.drawable.ic_overlay_play, "模拟位置") {
+            // 与首页主按钮一致，全部状态交给 Dart 决策：待机→模拟位置（起点定点）；
+            // 已在起点→模拟路线（开始移动）；路线运行中→暂停/继续。
+            sendBroadcast(Intent(START).setPackage(packageName))
             scheduleTuck()
         }
         stop = iconButton(R.drawable.ic_overlay_stop, "停止模拟") {
-            MockLocationEngine.get(this).stop()
             sendBroadcast(Intent(LocationKeepAliveService.STOP).setPackage(packageName))
-            stopService(Intent(this, LocationKeepAliveService::class.java))
+            handler.removeCallbacks(forceStop)
+            handler.postDelayed(forceStop, 1500)
             collapseAndTuck()
         }
         close = iconButton(R.drawable.ic_overlay_close, "关闭悬浮控制") {
@@ -378,6 +392,25 @@ class OverlayControlService : Service() {
     private fun updateControls() {
         if (!::toggle.isInitialized) return
         val running = MockLocationEngine.get(this).active
+        // 后台只有图标，没有界面状态文字：在二段式启动切换时用 Toast 告知当前阶段。
+        if (attached) {
+            val prevWaiting = lastWaitingRoute
+            val prevRunning = lastRunning
+            if (prevWaiting != null && prevRunning != null) {
+                if (running && waitingRoute && !prevWaiting) {
+                    Toast.makeText(this, "已在起点模拟位置，再次点击开始模拟路线", Toast.LENGTH_SHORT).show()
+                } else if (running && prevWaiting && !waitingRoute && !paused) {
+                    Toast.makeText(this, "已开始模拟路线", Toast.LENGTH_SHORT).show()
+                } else if (!running && prevRunning) {
+                    Toast.makeText(this, "模拟已停止", Toast.LENGTH_SHORT).show()
+                }
+            }
+            lastWaitingRoute = waitingRoute
+            lastRunning = running
+        } else {
+            lastWaitingRoute = null
+            lastRunning = null
+        }
         toggle.setImageResource(
             when {
                 !running || waitingRoute -> R.drawable.ic_overlay_play
@@ -386,8 +419,8 @@ class OverlayControlService : Service() {
             },
         )
         toggle.contentDescription = when {
-            !running -> "模拟起点"
-            waitingRoute -> "开始路线"
+            !running -> "模拟位置"
+            waitingRoute -> "模拟路线"
             paused -> "继续模拟"
             else -> "暂停模拟"
         }
@@ -407,8 +440,7 @@ class OverlayControlService : Service() {
         visible = false
         serviceRunning = false
         waitingRoute = false
-        getSharedPreferences("overlay_controls", MODE_PRIVATE).edit()
-            .putBoolean("enabled", false).apply()
+        setEnabled(this, false)
         sendBroadcast(Intent(CHANGED).setPackage(packageName))
         super.onDestroy()
     }

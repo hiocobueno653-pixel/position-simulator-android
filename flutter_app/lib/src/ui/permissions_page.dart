@@ -152,9 +152,16 @@ class PermissionsPage extends StatelessWidget {
                         : '首次开启将引导授予悬浮窗权限',
                     trailing: Switch(
                       value: state.overlayVisible,
-                      onChanged: (_) {
+                      onChanged: (_) async {
                         triggerPrismHaptic(state);
-                        state.callNative('toggleOverlay');
+                        if (!state.overlayVisible && !state.overlayAllowed) {
+                          showPrismBanner(
+                            context,
+                            '请允许「位置模拟」的悬浮窗权限，授权返回后自动开启',
+                            level: BannerLevel.info,
+                          );
+                        }
+                        await state.callNative('toggleOverlay');
                       },
                     ),
                   ),

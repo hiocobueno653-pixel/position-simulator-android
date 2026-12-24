@@ -50,6 +50,17 @@ class LocationKeepAliveService : Service() {
         }
     }
 
+    // 通知栏“停止”先交给 Dart 有序收尾（保存记录、移除模拟提供器）；超时未响应再兜底强停。
+    private val forceStop = object : Runnable {
+        override fun run() {
+            val engine = MockLocationEngine.get(this@LocationKeepAliveService)
+            if (engine.active) {
+                engine.stop()
+                stopSelf()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -100,12 +111,14 @@ class LocationKeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == TOGGLE || intent?.action == STOP) {
-            sendBroadcast(Intent(intent.action).setPackage(packageName))
+        val action = intent?.action
+        if (action == TOGGLE || action == STOP) {
+            sendBroadcast(Intent(action).setPackage(packageName))
         }
-        if (intent?.action == STOP) {
-            MockLocationEngine.get(this).stop()
-            stopSelf()
+        if (action == STOP) {
+            // 不在这里直接 stop 引擎：否则下一帧 Dart 推送会因引擎已停而把记录原因误写成“模拟定位中断”。
+            handler.removeCallbacks(forceStop)
+            handler.postDelayed(forceStop, 1500)
         }
         return START_NOT_STICKY
     }

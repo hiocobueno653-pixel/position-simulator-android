@@ -21,9 +21,24 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+class _AppShellState extends State<AppShell>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int _index = 0;
   bool _sidebarExpanded = true;
+  late final AnimationController _tabMotion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+    value: 1,
+  );
+  late final Animation<double> _tabOpacity = _tabMotion.drive(
+    Tween(begin: 0.0, end: 1.0).chain(CurveTween(curve: Curves.easeOut)),
+  );
+  late final Animation<Offset> _tabOffset = _tabMotion.drive(
+    Tween(
+      begin: const Offset(0, 0.014),
+      end: Offset.zero,
+    ).chain(CurveTween(curve: Curves.easeOutCubic)),
+  );
 
   static const _destinations = [
     NavigationDockDestination(glyph: AppGlyphs.homePin, label: '首页'),
@@ -43,6 +58,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (next == _index) return;
     triggerPrismHaptic(widget.state);
     setState(() => _index = next);
+    // 切页时新页面轻微上浮淡入；系统关闭动画时不播放。
+    if (!context.disableAnimations) _tabMotion.forward(from: 0);
   }
 
   @override
@@ -54,6 +71,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _tabMotion.dispose();
     super.dispose();
   }
 
@@ -70,32 +88,54 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final cs = context.colorScheme;
     final isMobile = ViewScope.isMobileOf(context);
     final width = ViewScope.sizeOf(context).width;
-    final pages = IndexedStack(
-      index: _index,
-      children: [
-        PageActivityScope(
-          isActive: _index == 0,
-          child: HomePage(state: s),
+    final pages = FadeTransition(
+      opacity: _tabOpacity,
+      child: SlideTransition(
+        position: _tabOffset,
+        child: IndexedStack(
+          index: _index,
+          children: [
+            PageActivityScope(
+              isActive: _index == 0,
+              child: HomePage(state: s),
+            ),
+            PageActivityScope(
+              isActive: _index == 1,
+              child: RoutesPage(state: s),
+            ),
+            PageActivityScope(
+              isActive: _index == 2,
+              child: HistoryPage(state: s),
+            ),
+            PageActivityScope(
+              isActive: _index == 3,
+              child: SettingsPage(state: s),
+            ),
+          ],
         ),
-        PageActivityScope(
-          isActive: _index == 1,
-          child: RoutesPage(state: s),
-        ),
-        PageActivityScope(
-          isActive: _index == 2,
-          child: HistoryPage(state: s),
-        ),
-        PageActivityScope(
-          isActive: _index == 3,
-          child: SettingsPage(state: s),
-        ),
-      ],
+      ),
     );
     final overlay = AppStateListener(
       state: s,
-      builder: (context) => s.overlayVisible
-          ? InAppFloatingControls(state: s)
-          : const SizedBox.shrink(),
+      builder: (context) {
+        final show = s.overlayVisible;
+        final reduce = context.disableAnimations;
+        return AnimatedSwitcher(
+          duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: animation.drive(Tween(begin: 0.94, end: 1.0)),
+              child: child,
+            ),
+          ),
+          child: show
+              ? InAppFloatingControls(key: const ValueKey('overlay'), state: s)
+              : const SizedBox.shrink(key: ValueKey('overlay-none')),
+        );
+      },
     );
 
     if (!isMobile) {

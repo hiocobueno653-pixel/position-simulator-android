@@ -171,10 +171,12 @@ class AppState extends ChangeNotifier {
     NativeBridge.attach();
     NativeBridge.onEvent = (method, args) {
       if (method == 'stopSimulation') unawaited(stopSimulation());
-      if (method == 'startSimulation') unawaited(handleOverlayPrimaryAction());
+      if (method == 'startSimulation') {
+        unawaited(handleOverlayPrimaryAction().then(_overlayFeedback));
+      }
       if (method == 'togglePause' && running) {
         if (waitingRouteStart) {
-          unawaited(startRouteAfterPointSimulation());
+          unawaited(startRouteAfterPointSimulation().then(_overlayFeedback));
         } else {
           pauseOrResume();
         }
@@ -823,7 +825,7 @@ class AppState extends ChangeNotifier {
       if (origin != null) engine.replaceRoute([origin]);
     }
     if (engine.routeSize == 0) {
-      message = '请先获取真实位置，或在路线中选择一个起点';
+      message = realLocationError ?? '请先获取真实位置，或在路线中选择一个起点';
       _notify();
       return false;
     }
@@ -870,6 +872,7 @@ class AppState extends ChangeNotifier {
 
   /// 悬浮窗/快捷入口主按钮动作：待机→模拟起点；已模拟起点且有路线→开始路线；移动中→暂停/继续。
   Future<bool> handleOverlayPrimaryAction() async {
+    if (starting) return false;
     if (!running) {
       return startPointSimulation();
     }
@@ -878,6 +881,15 @@ class AppState extends ChangeNotifier {
     }
     pauseOrResume();
     return true;
+  }
+
+  /// 后台悬浮窗操作失败时用系统 Toast 说明原因（此时应用界面不在前台，横幅不可见）。
+  void _overlayFeedback(bool ok) {
+    if (ok || _disposed) return;
+    final text = message;
+    if (text != null && text.isNotEmpty) {
+      unawaited(NativeBridge.tryCall('toast', text));
+    }
   }
 
   Future<bool> _startSafely(int generation) async {

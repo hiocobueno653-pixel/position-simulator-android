@@ -23,6 +23,7 @@ class _NfcPageState extends State<NfcPage> {
   AppState get state => widget.state;
   bool _reading = false;
   bool _compat = false;
+  bool _launching = false;
   int _seenSeq = 0;
   final _writeCtrl = TextEditingController();
   bool _writeUri = false;
@@ -206,6 +207,7 @@ class _NfcPageState extends State<NfcPage> {
       ),
     );
     if (saved == true && mounted) {
+      triggerPrismHaptic(state, selection: false);
       state.addNfcCard(
         name: nameCtl.text,
         bytes: read.bytes,
@@ -266,9 +268,16 @@ class _NfcPageState extends State<NfcPage> {
   }
 
   Future<void> _runCard(NfcCard card) async {
+    if (_launching) return;
     triggerPrismHaptic(state);
     if (card.canAutoRun) {
-      final res = await state.runNfcCard(card);
+      _launching = true;
+      Map<String, dynamic> res;
+      try {
+        res = await state.runNfcCard(card);
+      } finally {
+        _launching = false;
+      }
       if (!mounted) return;
       final ok = (res['ok'] as num?)?.toInt() ?? 0;
       final notes = (res['notes'] as List? ?? const []).join('；');
@@ -305,6 +314,18 @@ class _NfcPageState extends State<NfcPage> {
       }
     }
     if (mounted) _showCardDetail(card);
+  }
+
+  Future<void> _deleteCard(NfcCard card) async {
+    final ok = await showPrismConfirmDialog(
+      context,
+      title: '删除 NFC 卡片',
+      message: '确定要删除「${card.name}」吗？此操作无法撤销。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    state.deleteNfcCard(card.id);
   }
 
   Future<void> _showCardDetail(NfcCard card) async {
@@ -467,7 +488,7 @@ class _NfcPageState extends State<NfcPage> {
       glyph: AppGlyphs.trash,
       danger: true,
       section: const PopupMenuSection(),
-      onPressed: () => state.deleteNfcCard(card.id),
+      onPressed: () => _deleteCard(card),
     ),
   ];
 
@@ -588,10 +609,19 @@ class _NfcPageState extends State<NfcPage> {
                                 ],
                               ),
                             ),
-                            TonalChip(
-                              label: statusLabel,
-                              color: statusChipBg,
-                              foregroundColor: statusChipFg,
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_reading) ...[
+                                  PrismStatusDot(color: cs.primary, active: true),
+                                  const SizedBox(width: 2),
+                                ],
+                                TonalChip(
+                                  label: statusLabel,
+                                  color: statusChipBg,
+                                  foregroundColor: statusChipFg,
+                                ),
+                              ],
                             ),
                           ],
                         ),

@@ -169,10 +169,13 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     result.success(true)
                 }
                 "toggleOverlay" -> {
-                    if (OverlayControlService.enabled(this)) {
+                    if (OverlayControlService.enabled(this) || OverlayControlService.serviceRunning) {
+                        // 立即落盘关闭状态，避免 stopService 异步销毁期间状态查询仍读到“已开启”。
+                        OverlayControlService.setEnabled(this, false)
                         stopService(Intent(this, OverlayControlService::class.java))
                         result.success(false)
                     } else if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
+                        OverlayControlService.setEnabled(this, true)
                         OverlayControlService.show(this)
                         result.success(true)
                     } else {
