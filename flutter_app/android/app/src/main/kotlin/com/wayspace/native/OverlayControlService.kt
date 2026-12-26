@@ -112,6 +112,8 @@ class OverlayControlService : Service() {
     private lateinit var slower: ImageButton
     private lateinit var faster: ImageButton
     private lateinit var speedValue: TextView
+    private lateinit var speedUnit: TextView
+    private lateinit var speedPill: LinearLayout
     private var attached = false
     private var expanded = false
     private var nearLeft = false
@@ -123,11 +125,24 @@ class OverlayControlService : Service() {
     private var lastWaitingRoute: Boolean? = null
     private var lastRunning: Boolean? = null
     private var lastStateColor = 0
+    private var lastNightMode: Boolean? = null
     private var lastControlsKey = ""
 
     private val bubbleSize get() = dp(54)
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun savePosition() {
+        val h = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val ratio = (params.y.toFloat() / h).coerceIn(0.02f, 0.90f)
+        getSharedPreferences("overlay_controls", Context.MODE_PRIVATE).edit()
+            .putBoolean("near_left", nearLeft)
+            .putFloat("y_ratio", ratio)
+            .apply()
+    }
 
     private val hideRunnable = Runnable { tuckToEdge() }
     // 停止按钮只通知 Dart 走有序停止；若 Dart 未响应（例如主界面已被销毁）再延迟兜底强停。
@@ -179,6 +194,16 @@ class OverlayControlService : Service() {
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val prefs = getSharedPreferences("overlay_controls", Context.MODE_PRIVATE)
+        nearLeft = prefs.getBoolean("near_left", false)
+        val savedRatio = prefs.getFloat("y_ratio", -1f)
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val initialY = if (savedRatio in 0f..1f) {
+            (savedRatio * screenH).toInt().coerceIn(dp(8), (screenH - bubbleSize - dp(16)).coerceAtLeast(dp(8)))
+        } else {
+            dp(160)
+        }
         params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -187,8 +212,8 @@ class OverlayControlService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = resources.displayMetrics.widthPixels - bubbleSize - dp(4)
-            y = dp(160)
+            x = if (nearLeft) dp(4) else (screenW - bubbleSize - dp(4)).coerceAtLeast(dp(4))
+            y = initialY
         }
         createPanel()
         val filter = IntentFilter(APP_VISIBILITY)
@@ -316,13 +341,13 @@ class OverlayControlService : Service() {
             includeFontPadding = false
             text = String.format(Locale.US, "%.0f", speedKmh)
         }
-        val speedUnit = TextView(this).apply {
+        speedUnit = TextView(this).apply {
             setTextColor(Color.argb(150, 15, 23, 42))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
             includeFontPadding = false
             text = "km/h"
         }
-        val speedPill = LinearLayout(this).apply {
+        speedPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), dp(2), dp(2), dp(2))
@@ -347,7 +372,39 @@ class OverlayControlService : Service() {
         rootView.addView(capsule, FrameLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         capsule.visibility = View.GONE
 
+        applyThemeColors(force = true)
         updateControls()
+    }
+
+    private fun applyThemeColors(force: Boolean = false) {
+        if (!::capsule.isInitialized) return
+        val dark = isNightMode()
+        if (!force && lastNightMode == dark) return
+        lastNightMode = dark
+        capsule.background = glassCapsuleDrawable(dark)
+        if (dark) {
+            speedValue.setTextColor(Color.rgb(241, 245, 249))
+            speedUnit.setTextColor(Color.argb(175, 203, 213, 225))
+            speedPill.background = pillDrawable(Color.argb(46, 59, 130, 246), Color.argb(66, 96, 165, 250))
+            slower.background = pillDrawable(Color.argb(36, 255, 255, 255), Color.argb(54, 148, 163, 184))
+            faster.background = pillDrawable(Color.argb(36, 255, 255, 255), Color.argb(54, 148, 163, 184))
+            slower.setColorFilter(Color.rgb(96, 165, 250))
+            faster.setColorFilter(Color.rgb(96, 165, 250))
+            close.background = pillDrawable(Color.argb(36, 255, 255, 255), Color.argb(54, 148, 163, 184))
+            close.setColorFilter(Color.rgb(203, 213, 225))
+        } else {
+            speedValue.setTextColor(Color.rgb(15, 23, 42))
+            speedUnit.setTextColor(Color.argb(150, 15, 23, 42))
+            speedPill.background = pillDrawable(Color.argb(26, 10, 122, 255), Color.argb(34, 10, 122, 255))
+            slower.background = pillDrawable(Color.argb(140, 255, 255, 255), Color.argb(70, 10, 122, 255))
+            faster.background = pillDrawable(Color.argb(140, 255, 255, 255), Color.argb(70, 10, 122, 255))
+            slower.setColorFilter(Color.rgb(10, 122, 255))
+            faster.setColorFilter(Color.rgb(10, 122, 255))
+            close.background = pillDrawable(Color.argb(140, 255, 255, 255), Color.argb(70, 10, 122, 255))
+            close.setColorFilter(Color.rgb(100, 112, 130))
+        }
+        lastControlsKey = ""
+        lastStateColor = 0
     }
 
     private fun iconButton(resource: Int, label: String, action: (() -> Unit)? = null) =
@@ -368,12 +425,16 @@ class OverlayControlService : Service() {
         setStroke(dp(2), Color.argb(120, 255, 255, 255))
     }
 
-    private fun glassCapsuleDrawable() = GradientDrawable(
+    private fun glassCapsuleDrawable(dark: Boolean = isNightMode()) = GradientDrawable(
         GradientDrawable.Orientation.TL_BR,
-        intArrayOf(Color.argb(240, 255, 255, 255), Color.argb(220, 236, 245, 255)),
+        if (dark) {
+            intArrayOf(Color.argb(236, 30, 34, 42), Color.argb(226, 19, 22, 29))
+        } else {
+            intArrayOf(Color.argb(240, 255, 255, 255), Color.argb(220, 236, 245, 255))
+        },
     ).apply {
         cornerRadius = dp(30).toFloat()
-        setStroke(dp(1), Color.argb(170, 255, 255, 255))
+        setStroke(dp(1), if (dark) Color.argb(72, 255, 255, 255) else Color.argb(170, 255, 255, 255))
     }
 
     private fun pillDrawable(color: Int, stroke: Int) = GradientDrawable().apply {
@@ -430,6 +491,7 @@ class OverlayControlService : Service() {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (moved) {
                     snapBubbleToEdge()
+                    savePosition()
                     scheduleTuck()
                 } else {
                     view.performClick()
@@ -654,12 +716,20 @@ class OverlayControlService : Service() {
         lastControlsKey = key
         if (stateColor != lastStateColor) {
             lastStateColor = stateColor
+            val dark = isNightMode()
             bubble.background = bubbleDrawable(stateColor)
             toggle.background = circleBackground(stateColor, dp(23), Color.argb(120, 255, 255, 255))
-            stop.background = pillDrawable(
-                if (running) Color.argb(230, 254, 226, 226) else Color.argb(140, 255, 255, 255),
-                if (running) Color.argb(60, 239, 68, 68) else Color.argb(70, 10, 122, 255),
-            )
+            stop.background = if (dark) {
+                pillDrawable(
+                    if (running) Color.argb(95, 239, 68, 68) else Color.argb(36, 255, 255, 255),
+                    if (running) Color.argb(110, 248, 113, 113) else Color.argb(54, 148, 163, 184),
+                )
+            } else {
+                pillDrawable(
+                    if (running) Color.argb(230, 254, 226, 226) else Color.argb(140, 255, 255, 255),
+                    if (running) Color.argb(60, 239, 68, 68) else Color.argb(70, 10, 122, 255),
+                )
+            }
         }
         toggle.setImageResource(
             when {
@@ -680,6 +750,8 @@ class OverlayControlService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        applyThemeColors()
+        updateControls()
         if (!::params.isInitialized || !attached) return
         // 旋转、折叠屏展开或分屏尺寸变化后把悬浮窗重新收回可见区域。
         val w = resources.displayMetrics.widthPixels

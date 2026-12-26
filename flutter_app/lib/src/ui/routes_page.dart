@@ -33,62 +33,51 @@ class _RoutesPageState extends State<RoutesPage> {
     super.dispose();
   }
 
-  List<PrismMenuEntry> _menuEntriesFor(BuildContext context, SavedRoute r) => [
-    PrismMenuEntry(
+  List<PopupMenuItem> _menuItemsFor(BuildContext context, SavedRoute r) => [
+    PopupMenuItem(
       label: '地图编辑',
       glyph: AppGlyphs.map,
       onPressed: () => _editMap(context, r),
     ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: '重命名',
       glyph: AppGlyphs.edit,
       onPressed: () => _renameRoute(context, r),
     ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: '编辑备注',
       glyph: AppGlyphs.compass,
       onPressed: () => _editNote(context, r),
     ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: r.favorite ? '取消收藏' : '设为收藏',
       glyph: AppGlyphs.star,
       onPressed: () => state.toggleFavoriteRoute(r.id),
     ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: '复制路线',
       glyph: AppGlyphs.copy,
-      sectionStart: true,
+      section: const PopupMenuSection(),
       onPressed: () => _duplicateRoute(context, r),
     ),
     if (!r.isFixedPoint)
-      PrismMenuEntry(
+      PopupMenuItem(
         label: '翻转路线顺序',
         glyph: AppGlyphs.swap,
         onPressed: () => _reverseRoute(context, r),
       ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: '导出 GPX',
       glyph: AppGlyphs.exportDoc,
       onPressed: () => _exportGpx(context, r),
     ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: '删除路线',
       glyph: AppGlyphs.trash,
       danger: true,
-      sectionStart: true,
+      section: const PopupMenuSection(),
       onPressed: () => _deleteRoute(context, r),
     ),
-  ];
-
-  List<PopupMenuItem> _menuItemsFor(BuildContext context, SavedRoute r) => [
-    for (final e in _menuEntriesFor(context, r))
-      PopupMenuItem(
-        label: e.label,
-        glyph: e.glyph,
-        danger: e.danger,
-        section: e.sectionStart ? const PopupMenuSection() : null,
-        onPressed: e.onPressed,
-      ),
   ];
 
   @override
@@ -154,30 +143,6 @@ class _RoutesPageState extends State<RoutesPage> {
                     triggerPrismHaptic(state);
                     setState(() => _filter = v);
                   },
-                ),
-              ),
-              const SizedBox(height: 10),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    TonalButton(
-                      glyph: AppGlyphs.map,
-                      label: '地图新建',
-                      onPressed: () => _newMap(context),
-                    ),
-                    TonalButton(
-                      glyph: AppGlyphs.compass,
-                      label: '坐标新建',
-                      onPressed: () => _newByCoord(context),
-                    ),
-                    TonalButton(
-                      glyph: AppGlyphs.importDoc,
-                      label: '导入 GPX',
-                      onPressed: () => _importGpx(context),
-                    ),
-                  ],
                 ),
               ),
               const SizedBox(height: 14),
@@ -271,31 +236,36 @@ class _RoutesPageState extends State<RoutesPage> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            IconButton(
-              tooltip: r.favorite ? '取消收藏' : '收藏',
-              onPressed: () {
-                triggerPrismHaptic(state);
-                state.toggleFavoriteRoute(r.id);
-              },
-              icon: GlyphIcon(
-                AppGlyphs.star,
-                size: 19,
-                fill: r.favorite ? 1 : 0,
-                color: r.favorite ? cs.warningFill : cs.onSurfaceVariant,
-              ),
-            ),
-            PrismMenuAnchor(
-              alignEnd: true,
-              targetBuilder: (context, open) => IconButton(
-                tooltip: '更多',
-                onPressed: open,
+            ElasticPress(
+              child: IconButton(
+                tooltip: r.favorite ? '取消收藏' : '收藏',
+                onPressed: () {
+                  triggerPrismHaptic(state);
+                  state.toggleFavoriteRoute(r.id);
+                },
                 icon: GlyphIcon(
-                  Glyphs.more,
+                  AppGlyphs.star,
                   size: 19,
-                  color: cs.onSurfaceVariant,
+                  fill: r.favorite ? 1 : 0,
+                  color: r.favorite ? cs.warningFill : cs.onSurfaceVariant,
                 ),
               ),
-              menuBuilder: (ctx) => _menuEntriesFor(ctx, r),
+            ),
+            PopupAnchor(
+              bare: true,
+              placement: PopupPlacement.overAnchorEnd,
+              targetBuilder: (open) => ElasticPress(
+                child: IconButton(
+                  tooltip: '更多',
+                  onPressed: open,
+                  icon: GlyphIcon(
+                    Glyphs.more,
+                    size: 19,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              popupBuilder: (ctx) => PopupMenu(items: _menuItemsFor(ctx, r)),
             ),
           ],
         ),

@@ -2,6 +2,7 @@ package com.wayspace
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ComponentName
@@ -20,6 +21,7 @@ import android.nfc.tech.NdefFormatable
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import com.amap.api.services.core.AMapException
@@ -126,6 +128,13 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private fun status(): Map<String, Any?> {
         val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
         val locationEnabled = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else lm.isProviderEnabled("gps")
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val notificationsAllowed = nm.areNotificationsEnabled() && (
+            Build.VERSION.SDK_INT < 33 ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            )
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        val batteryIgnored = runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
         return mapOf(
             "sdkInt" to Build.VERSION.SDK_INT,
             "manufacturer" to Build.MANUFACTURER,
@@ -143,6 +152,8 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             "lastReadbackAltitude" to mock.lastReadbackAltitude,
             "locationEnabled" to locationEnabled,
             "fineLocation" to (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED),
+            "notificationsAllowed" to notificationsAllowed,
+            "batteryOptimizationIgnored" to batteryIgnored,
             "overlayAllowed" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
             "overlayVisible" to OverlayControlService.enabled(this),
             "overlayServiceRunning" to OverlayControlService.serviceRunning,
@@ -266,6 +277,35 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 "openAppDetails" -> {
                     if (startSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))) result.success(true)
                     else result.error("NATIVE_ERROR", "无法打开应用详情，请手动前往系统设置", null)
+                }
+                "openBatteryOptimizationSettings" -> {
+                    val opened = try {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        true
+                    } catch (_: Exception) {
+                        startSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                    }
+                    if (opened) result.success(true)
+                    else result.error("NATIVE_ERROR", "无法打开电池优化设置，请手动前往系统设置", null)
+                }
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1002)
+                        result.success(true)
+                    } else {
+                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        val opened = try {
+                            startActivity(intent)
+                            true
+                        } catch (_: Exception) {
+                            startSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                        }
+                        if (opened) result.success(true)
+                        else result.error("NATIVE_ERROR", "无法打开通知设置，请手动前往系统设置", null)
+                    }
                 }
                 "requestLocationPermission" -> {
                     requestPermissions(
@@ -447,8 +487,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     result.success(true)
                 }
                 "healthRequestPermission" -> {
-                    HealthStepWriter.requestPermission(this)
-                    result.success(true)
+                    result.success(HealthStepWriter.requestPermission(this))
                 }
                 "healthState" -> healthExecutor.execute {
                     val st = try { HealthStepWriter.sdkStatus(applicationContext) } catch (_: Throwable) { 1 }

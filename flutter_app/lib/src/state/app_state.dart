@@ -35,7 +35,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '6.0.0';
+  String appVersion = '6.0.1';
   final MotionSimulator motion = MotionSimulator();
   final List<double> sensorWaveSamples = <double>[];
   int sensorWaveRevision = 0;
@@ -153,6 +153,11 @@ class AppState extends ChangeNotifier {
   bool get mockAllowed => native['mockAllowed'] == true;
   bool get locationEnabled => native['locationEnabled'] == true;
   bool get fineLocation => native['fineLocation'] == true;
+  bool get notificationsAllowed => native['notificationsAllowed'] != false;
+  bool get batteryOptimizationIgnored =>
+      native['batteryOptimizationIgnored'] == true;
+  /// 原生后台服务仍在注入定位，但当前页面重启后 Dart 引擎尚未接管。
+  bool get backgroundMockRunning => !running && native['mockActive'] == true;
   bool get overlayAllowed => native['overlayAllowed'] == true;
   bool get overlayVisible => native['overlayVisible'] == true;
   bool get hasNfc => native['hasNfc'] == true;
@@ -1542,10 +1547,12 @@ class AppState extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> requestHealthPermission() async {
-    await NativeBridge.tryCall('healthRequestPermission');
+  Future<Map<String, dynamic>> requestHealthPermission() async {
+    final raw = await NativeBridge.tryCall('healthRequestPermission');
     await refreshStatus();
     await refreshHealthState();
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return {'ok': raw == true};
   }
 
   /// 对外共享的步频快照：暂停或静止（含定点/起点等待）时不输出步频，
@@ -1616,6 +1623,7 @@ class AppState extends ChangeNotifier {
   }
 
   String get statusLabel {
+    if (backgroundMockRunning) return '后台模拟运行中 · 可直接停止';
     final hint = displayMessage;
     if (hint != null && !engine.running) {
       return hint;

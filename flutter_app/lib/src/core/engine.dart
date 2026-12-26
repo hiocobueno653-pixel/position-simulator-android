@@ -12,7 +12,7 @@ class _Hist {
   _Hist(this.t, this.steps, this.dist, this.cadence);
 }
 
-/// 「位置模拟」核心 Dart 定位引擎（支持跑步自然变速、二段启动、往返/单程/闭合与定点摇杆）。
+/// WaySpace 核心 Dart 定位引擎（支持跑步自然变速、二段启动、往返/单程/闭合与定点摇杆）。
 class CampusRunEngine {
   static const double minCadence = 100.0;
   static const double maxCadence = 260.0;

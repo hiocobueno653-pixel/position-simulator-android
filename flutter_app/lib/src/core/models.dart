@@ -1,4 +1,4 @@
-/// 位置模拟 Flutter 版的纯 Dart 数据模型（不依赖 Flutter/Android）。
+/// WaySpace 的纯 Dart 数据模型（不依赖 Flutter/Android）。
 library;
 
 void validateCoordinate(Coord point) {

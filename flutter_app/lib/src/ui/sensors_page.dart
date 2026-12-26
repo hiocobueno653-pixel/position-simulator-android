@@ -6,11 +6,24 @@ import '../state/app_state.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 二级页「步频与计步」：前台只呈现免 root 步频与跨应用步数共享；
+/// 二级页「步频与计步」：前台呈现步频统计与跨应用步数共享；
 /// 应用内步态波形与实时传感器读数收进「步态波形与实时读数」抽屉。
 class SensorsPage extends StatelessWidget {
   final AppState state;
   const SensorsPage({super.key, required this.state});
+
+  Future<void> _requestHealthPermission(BuildContext context) async {
+    triggerPrismHaptic(state);
+    final res = await state.requestHealthPermission();
+    if (!context.mounted) return;
+    if (res['ok'] != true) {
+      showPrismBanner(
+        context,
+        '${res['error'] ?? '无法打开 Health Connect 授权页面'}',
+        level: BannerLevel.warning,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +61,7 @@ class SensorsPage extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '步频模拟 · 免 root',
+                                '步频模拟',
                                 style: AppTextStyle.headline.of(context),
                               ),
                               Text(
@@ -100,7 +113,7 @@ class SensorsPage extends StatelessWidget {
                 ),
               ),
               generateSection(
-                title: '跨应用步数共享（免 root）',
+                title: '跨应用步数共享',
                 footer: '其他应用授权后可读取步数记录。',
                 items: [
                   PrismRowCard(
@@ -120,17 +133,17 @@ class SensorsPage extends StatelessWidget {
                         triggerPrismHaptic(state);
                         state.setHealthWrite(v);
                         if (v && !state.healthGranted) {
-                          state.requestHealthPermission();
+                          _requestHealthPermission(context);
                         }
                       },
                     ),
                   ),
                   PrismRowCard(
                     title: '授权 Health Connect 步数权限',
-                    subtitle: state.healthGranted ? '已授权' : '写入 StepsRecord',
+                    subtitle: state.healthGranted ? '已授权' : '点按前往授权写入步数',
                     subtitleColor: state.healthGranted ? cs.success : null,
                     showChevron: true,
-                    onPressed: state.requestHealthPermission,
+                    onPressed: () => _requestHealthPermission(context),
                   ),
                   PrismRowCard(
                     title: '复制跨应用读取入口',

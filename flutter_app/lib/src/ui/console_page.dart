@@ -154,25 +154,35 @@ class ConsolePage extends StatelessWidget {
     final e = state.engine;
     final cs = context.colorScheme;
     final running = e.running;
-    final accent = running ? cs.successFill : cs.primary;
+    final bgMock = state.backgroundMockRunning;
+    final activeVisual = running || bgMock;
+    final accent = activeVisual ? cs.successFill : cs.primary;
     final progress = e.fixedMode ? 0.0 : e.progress.clamp(0.0, 1.0);
 
-    final primaryLabel = !running
+    final primaryLabel = bgMock
+        ? '停止后台模拟'
+        : !running
         ? (state.hasMovableRoute ? '模拟起点' : '开始模拟')
         : state.waitingRouteStart
         ? '开始路线'
         : '停止模拟';
-    final primaryGlyph = !running
+    final primaryGlyph = bgMock
+        ? AppGlyphs.stop
+        : !running
         ? AppGlyphs.crosshair
         : state.waitingRouteStart
         ? AppGlyphs.play
         : AppGlyphs.stop;
-    final primaryBg = !running
+    final primaryBg = bgMock
+        ? cs.errorFill
+        : !running
         ? cs.primary
         : state.waitingRouteStart
         ? cs.successFill
         : cs.errorFill;
-    final primaryFg = !running
+    final primaryFg = bgMock
+        ? cs.onErrorFill
+        : !running
         ? cs.onPrimary
         : state.waitingRouteStart
         ? cs.onSuccessFill
@@ -193,7 +203,7 @@ class ConsolePage extends StatelessWidget {
         children: [
           Row(
             children: [
-              PrismStatusDot(color: accent, active: running),
+              PrismStatusDot(color: accent, active: activeVisual),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -219,7 +229,17 @@ class ConsolePage extends StatelessWidget {
               ),
             ],
           ),
-          if (!running && state.displayMessage != null) ...[
+          if (bgMock) ...[
+            const SizedBox(height: 4),
+            Text(
+              '后台定位服务仍在持续注入，点按下方按钮可立即停止',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: cs.success),
+            ),
+          ] else if (!running && state.displayMessage != null) ...[
             const SizedBox(height: 4),
             Text(
               state.displayMessage!,
@@ -299,7 +319,9 @@ class ConsolePage extends StatelessWidget {
                   height: 44,
                   onPressed: () async {
                     triggerPrismHaptic(state, selection: false);
-                    if (!e.running) {
+                    if (bgMock) {
+                      await state.stopSimulation();
+                    } else if (!e.running) {
                       final ok = await state.startPointSimulation();
                       if (!ok && state.displayMessage != null && context.mounted) {
                         showPrismBanner(
@@ -328,12 +350,14 @@ class ConsolePage extends StatelessWidget {
                 flex: 2,
                 child: PrismActionButton(
                   height: 44,
-                  label: !running
+                  label: bgMock
+                      ? '刷新状态'
+                      : !running
                       ? (state.locatingReal ? '定位中' : '刷新')
                       : state.waitingRouteStart
                       ? '停止'
                       : (e.userPaused ? '继续' : '暂停'),
-                  glyph: !running
+                  glyph: bgMock || !running
                       ? AppGlyphs.refresh
                       : state.waitingRouteStart
                       ? AppGlyphs.stop
@@ -344,11 +368,15 @@ class ConsolePage extends StatelessWidget {
                   foregroundColor: state.waitingRouteStart
                       ? cs.onErrorContainer
                       : cs.onSurface,
-                  onPressed: !running && (state.locatingReal || state.starting)
+                  onPressed: !bgMock &&
+                          !running &&
+                          (state.locatingReal || state.starting)
                       ? null
                       : () async {
                           triggerPrismHaptic(state);
-                          if (!running) {
+                          if (bgMock) {
+                            await state.refreshStatus();
+                          } else if (!running) {
                             await state.locateReal(requestPermission: true);
                             if (state.realLocationError != null &&
                                 context.mounted) {
@@ -717,7 +745,7 @@ class ConsolePage extends StatelessWidget {
               title: '步频与计步',
               subtitle: state.healthWrite && state.healthGranted
                   ? '步数写入已开启'
-                  : '免 root 步数共享',
+                  : '步频与步数共享',
               subtitleColor: state.healthWrite && state.healthGranted
                   ? cs.success
                   : null,
@@ -742,6 +770,7 @@ class ConsolePage extends StatelessWidget {
     final e = state.engine;
     final m = state.displayMessage;
     if (state.starting) return '正在启动…';
+    if (state.backgroundMockRunning) return '后台模拟运行中';
     if (e.running && e.userPaused) return '已暂停';
     if (state.waitingRouteStart) return '已在起点';
     if (e.running && e.fixedMode) return '定点模拟中';

@@ -623,8 +623,9 @@ class PrismGlassPill extends StatelessWidget {
   }
 }
 
-/// 带弹性按压手感的主操作按钮：启用液态玻璃时为着色玻璃材质（Liquid Glass），
-/// 关闭玻璃时退回实心按钮并带柔和投影；支持语义色与内置加载指示器。
+/// 统一的主／次操作按钮：基于 `prism_ui` 原生 `ElasticPress` + `FilledButton` +
+/// `LiquidGlass.buttonBackground` 实现，启用液态玻璃时带原生按压高光与着色／透明玻璃，
+/// 关闭玻璃时退回原生实心 `FilledButton` 与 `PressLook.tint` 按压反馈。
 class PrismActionButton extends StatelessWidget {
   final String label;
   final Glyph? glyph;
@@ -652,26 +653,25 @@ class PrismActionButton extends StatelessWidget {
     final fg = foregroundColor ?? cs.onPrimary;
     final glass = LiquidGlassScope.of(context);
     final enabled = !loading && onPressed != null;
-    final textStyle = AppTextStyle.headline
-        .of(context, emphasized: true)
-        .copyWith(color: enabled ? fg : cs.onSurface.opacity38);
+    final isNeutral =
+        backgroundColor != null && backgroundColor == cs.surfaceContainerHigh;
+    final textStyle = AppTextStyle.headline.of(context, emphasized: true);
     final labelWidget = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (loading) ...[
           ActivityIndicator(size: 16, color: cs.onSurface.opacity38),
           const SizedBox(width: 8),
-          Flexible(
+          const Flexible(
             child: Text(
               '启动中…',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: textStyle,
             ),
           ),
         ] else ...[
           if (glyph != null) ...[
-            GlyphIcon(glyph!, size: 19, fill: 1, color: textStyle.color),
+            GlyphIcon(glyph!, size: 19, fill: 1),
             const SizedBox(width: 8),
           ],
           Flexible(
@@ -680,64 +680,46 @@ class PrismActionButton extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               softWrap: false,
-              style: textStyle,
             ),
           ),
         ],
       ],
     );
-    final shadow = BoxShadow(
-      color: bg.withValues(alpha: enabled ? 0.30 : 0.0),
-      blurRadius: 16,
-      offset: const Offset(0, 6),
-    );
-    if (glass) {
-      return ElasticPress(
-        enabled: enabled,
-        child: PressRegion(
-          shape: AppShape.full,
-          onTap: enabled ? onPressed : null,
-          child: LiquidGlass(
-            style: LiquidGlassStyle.tinted(
-              cs,
-              enabled ? bg : cs.onSurface.opacity12,
-            ),
-            borderRadius: BorderRadius.circular(height / 2),
-            shadows: [shadow],
-            child: SizedBox(
-              height: height,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Center(child: labelWidget),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    final backgroundLayer = glass
+        ? LiquidGlass.buttonBackground(
+            cs,
+            (states) => (states.contains(WidgetState.disabled) || isNeutral)
+                ? null
+                : bg,
+          )
+        : null;
     final style = ButtonStyle(
       minimumSize: Size(0, height),
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      backgroundColor: WidgetStateProperty.resolveWith(
-        (states) =>
-            states.contains(WidgetState.disabled) ? cs.onSurface.opacity12 : bg,
-      ),
+      backgroundColor: glass
+          ? const WidgetStatePropertyAll(Color(0x00000000))
+          : WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? cs.onSurface.opacity12
+                  : bg,
+            ),
       foregroundColor: WidgetStateProperty.resolveWith(
         (states) =>
             states.contains(WidgetState.disabled) ? cs.onSurface.opacity38 : fg,
       ),
       shape: AppShape.full,
-      textStyle: AppTextStyle.headline.of(context, emphasized: true),
+      textStyle: textStyle,
+      tapTargetSize: TapTargetSize.shrinkWrap,
+      backgroundLayer: backgroundLayer,
+      pressLook: glass ? PressLook.none : PressLook.tint,
+      ringStandsOff: true,
     );
-    return DecoratedBox(
-      decoration: ShapeDecoration(shape: AppShape.full, shadows: [shadow]),
-      child: ElasticPress(
-        enabled: enabled,
-        child: FilledButton(
-          onPressed: enabled ? onPressed : null,
-          style: style,
-          child: labelWidget,
-        ),
+    return ElasticPress(
+      enabled: enabled,
+      child: FilledButton(
+        onPressed: enabled ? onPressed : null,
+        style: style,
+        child: labelWidget,
       ),
     );
   }
@@ -865,430 +847,9 @@ class PrismGlassRow extends StatelessWidget {
   }
 }
 
-/// 锚定菜单项：用于 [PrismMenuAnchor] 的紧凑下拉 / 更多菜单。
-class PrismMenuEntry {
-  final String label;
-  final Glyph? glyph;
-  final bool danger;
-  final bool? checked;
-  final bool sectionStart;
-  final VoidCallback? onPressed;
-
-  const PrismMenuEntry({
-    required this.label,
-    this.glyph,
-    this.danger = false,
-    this.checked,
-    this.sectionStart = false,
-    this.onPressed,
-  });
-}
-
-/// 以触发控件为锚点的弹出菜单。
-///
-/// 菜单通过 [CompositedTransformFollower] 跟随触发控件所在图层，紧贴控件下方展开
-/// （下方空间不足时翻到控件正上方），不依赖 navigator / 页面坐标换算；页面滚动、
-/// 转场动画或异形屏位移时位置依然准确。
-class PrismMenuAnchor extends StatefulWidget {
-  final Widget Function(BuildContext context, VoidCallback open) targetBuilder;
-  final List<PrismMenuEntry> Function(BuildContext context) menuBuilder;
-
-  /// 为 true 时菜单右边缘与触发控件右边缘对齐（下拉选择行 / 右上角 ⋯ 菜单），
-  /// 否则左边缘对齐。
-  final bool alignEnd;
-
-  const PrismMenuAnchor({
-    super.key,
-    required this.targetBuilder,
-    required this.menuBuilder,
-    this.alignEnd = true,
-  });
-
-  @override
-  State<PrismMenuAnchor> createState() => _PrismMenuAnchorState();
-}
-
-class _PrismMenuAnchorState extends State<PrismMenuAnchor> {
-  final LayerLink _link = LayerLink();
-  final GlobalKey _targetKey = GlobalKey();
-  final GlobalKey<_PrismMenuOverlayState> _overlayKey = GlobalKey();
-  OverlayEntry? _entry;
-  ScrollPosition? _scroll;
-  LocalHistoryEntry? _historyEntry;
-  bool _removingHistory = false;
-
-  void _open() {
-    if (_entry != null || !mounted) return;
-    final overlay = Overlay.of(context);
-    final box = _targetKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || !box.attached) return;
-    final target = box.localToGlobal(Offset.zero) & box.size;
-    final media = MediaQuery.of(context);
-    final entries = widget.menuBuilder(context);
-    if (entries.isEmpty) return;
-    final sections = entries.where((e) => e.sectionStart).length;
-    final rowExtent = MediaQuery.textScalerOf(
-      context,
-    ).scale(AppTextStyle.subheadline.leading);
-    final estimate = entries.length * (rowExtent + 24) + 16 + sections * 17;
-    final spaceBelow = math.max(
-      0.0,
-      media.size.height - media.padding.bottom - target.bottom,
-    );
-    final spaceAbove = math.max(0.0, target.top - media.padding.top);
-    final flip =
-        spaceBelow < estimate + 22 && spaceAbove > spaceBelow;
-    final width = (media.size.width * 0.5).clamp(176.0, 232.0);
-    // 水平方向保证菜单不越出屏幕左右 16dp 安全边距。
-    const edgeMargin = 16.0;
-    final desiredLeft = widget.alignEnd ? target.right - width : target.left;
-    final clampedLeft = desiredLeft.clamp(
-      edgeMargin,
-      math.max(edgeMargin, media.size.width - edgeMargin - width),
-    );
-    final dx = clampedLeft - desiredLeft;
-    final entry = OverlayEntry(
-      builder: (_) => _PrismMenuOverlay(
-        key: _overlayKey,
-        link: _link,
-        entries: entries,
-        width: width,
-        alignEnd: widget.alignEnd,
-        flip: flip,
-        dx: dx,
-        spaceBelow: spaceBelow,
-        spaceAbove: spaceAbove,
-        onClosed: _handleClosed,
-      ),
-    );
-    _entry = entry;
-    overlay.insert(entry);
-    final scrollable = Scrollable.maybeOf(context);
-    if (scrollable != null) {
-      _scroll = scrollable.position;
-      _scroll?.addListener(_handleScroll);
-    }
-    // 注册本地历史条目：菜单展开期间按系统返回键先收起菜单，不直接退出当前页面。
-    final route = ModalRoute.of(context);
-    if (route != null) {
-      final history = LocalHistoryEntry(onRemove: _handleHistoryRemoved);
-      _historyEntry = history;
-      route.addLocalHistoryEntry(history);
-    }
-  }
-
-  void _handleHistoryRemoved() {
-    _historyEntry = null;
-    if (_removingHistory) return;
-    _close();
-  }
-
-  void _handleScroll() => _close();
-
-  void _handleClosed(VoidCallback? action) {
-    if (!mounted) return;
-    _disposeEntry();
-    action?.call();
-  }
-
-  void _disposeEntry({bool removeHistory = true}) {
-    _scroll?.removeListener(_handleScroll);
-    _scroll = null;
-    final entry = _entry;
-    _entry = null;
-    entry?.remove();
-    final history = _historyEntry;
-    _historyEntry = null;
-    if (removeHistory && history != null) {
-      _removingHistory = true;
-      try {
-        history.remove();
-      } finally {
-        _removingHistory = false;
-      }
-    }
-  }
-
-  void _close() {
-    if (_entry == null) return;
-    final state = _overlayKey.currentState;
-    if (state != null && state.mounted) {
-      state.dismiss();
-    } else {
-      _disposeEntry();
-    }
-  }
-
-  @override
-  void dispose() {
-    _disposeEntry(removeHistory: false);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return CompositedTransformTarget(
-      link: _link,
-      child: KeyedSubtree(
-        key: _targetKey,
-        child: widget.targetBuilder(context, _open),
-      ),
-    );
-  }
-}
-
-class _PrismMenuOverlay extends StatefulWidget {
-  final LayerLink link;
-  final List<PrismMenuEntry> entries;
-  final double width;
-  final bool alignEnd;
-  final bool flip;
-  final double dx;
-  final double spaceBelow;
-  final double spaceAbove;
-  final ValueChanged<VoidCallback?> onClosed;
-
-  const _PrismMenuOverlay({
-    super.key,
-    required this.link,
-    required this.entries,
-    required this.width,
-    required this.alignEnd,
-    required this.flip,
-    required this.dx,
-    required this.spaceBelow,
-    required this.spaceAbove,
-    required this.onClosed,
-  });
-
-  @override
-  State<_PrismMenuOverlay> createState() => _PrismMenuOverlayState();
-}
-
-class _PrismMenuOverlayState extends State<_PrismMenuOverlay>
-    with SingleTickerProviderStateMixin {
-  static const _gap = 6.0;
-  static const _margin = 16.0;
-
-  final GlobalKey _panelKey = GlobalKey();
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 200),
-  )..forward();
-  late final CurvedAnimation _curve = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeInCubic,
-  );
-  late bool _flip = widget.flip;
-  bool _closing = false;
-  bool _adjusted = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _fitSpace());
-  }
-
-  @override
-  void dispose() {
-    _curve.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  /// 首帧布局后按真实菜单高度复核：下方放不下时若上方空间更大则翻到上方，反之亦然。
-  void _fitSpace() {
-    if (!mounted || _adjusted || _closing) return;
-    _adjusted = true;
-    final box = _panelKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-    final height = box.size.height;
-    final fitsBelow = widget.spaceBelow >= height + _gap + _margin;
-    final wantFlip = !fitsBelow && widget.spaceAbove > widget.spaceBelow;
-    if (wantFlip != _flip) {
-      setState(() => _flip = wantFlip);
-    }
-  }
-
-  void dismiss() {
-    if (_closing) return;
-    _closing = true;
-    _controller.reverse().whenCompleteOrCancel(() {
-      if (mounted) {
-        widget.onClosed(null);
-      }
-    });
-  }
-
-  void _pick(PrismMenuEntry entry) {
-    if (_closing) return;
-    _closing = true;
-    void finish() {
-      if (mounted) {
-        widget.onClosed(entry.onPressed);
-      }
-    }
-
-    _controller.reverse().whenCompleteOrCancel(finish);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.colorScheme;
-    final glass = LiquidGlassScope.of(context);
-    final menuStyle = glass ? LiquidGlassStyle.menu(cs) : null;
-    // 下方展开：控件右下角对齐菜单右上角；翻到上方：控件右上角对齐菜单右下角。
-    final followerAlignment = widget.alignEnd
-        ? Alignment.topRight
-        : Alignment.topLeft;
-    final flipAlignment = widget.alignEnd
-        ? Alignment.bottomRight
-        : Alignment.bottomLeft;
-    final targetAlignment = _flip
-        ? (widget.alignEnd ? Alignment.topRight : Alignment.topLeft)
-        : (widget.alignEnd ? Alignment.bottomRight : Alignment.bottomLeft);
-    final availableHeight = math.max(
-      120.0,
-      (_flip ? widget.spaceAbove : widget.spaceBelow) - _gap - _margin,
-    );
-    final children = <Widget>[];
-    for (final entry in widget.entries) {
-      if (entry.sectionStart && children.isNotEmpty) {
-        children.add(const Divider(height: 17, thickness: 1));
-      }
-      children.add(
-        _PrismMenuRow(entry: entry, onTap: () => _pick(entry)),
-      );
-    }
-    final panel = PopupMenuCard(
-      grow: 1,
-      origin: null,
-      shadows: menuShadows(cs),
-      fill: SurfaceLevel.floatingOf(cs).colorOf(cs),
-      dim: const Color(0x00000000),
-      glass: menuStyle,
-      rim: menuStyle == null ? null : LiquidGlassRim.menu(cs),
-      bare: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: availableHeight),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(8),
-          physics: const ClampingScrollPhysics(),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        ),
-      ),
-    );
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: dismiss,
-          ),
-        ),
-        CompositedTransformFollower(
-          link: widget.link,
-          showWhenUnlinked: false,
-          targetAnchor: targetAlignment,
-          followerAnchor: _flip ? flipAlignment : followerAlignment,
-          offset: Offset(widget.dx, _flip ? -_gap : _gap),
-          child: FadeTransition(
-            opacity: _curve,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.92, end: 1).animate(_curve),
-              alignment: _flip ? flipAlignment : followerAlignment,
-              child: SizedBox(
-                key: _panelKey,
-                width: widget.width,
-                child: panel,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PrismMenuRow extends StatefulWidget {
-  final PrismMenuEntry entry;
-  final VoidCallback onTap;
-
-  const _PrismMenuRow({required this.entry, required this.onTap});
-
-  @override
-  State<_PrismMenuRow> createState() => _PrismMenuRowState();
-}
-
-class _PrismMenuRowState extends State<_PrismMenuRow> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (_pressed != value && mounted) {
-      setState(() => _pressed = value);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.colorScheme;
-    final entry = widget.entry;
-    final enabled = entry.onPressed != null;
-    final color = entry.danger ? cs.error : cs.onSurface;
-    final foreground = enabled ? color : color.opacity30;
-    final pressedColor = cs.brightness == Brightness.dark
-        ? const Color(0x40CCCCCC)
-        : const Color(0x66BCBCBC);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => _setPressed(true),
-      onTapUp: (_) => _setPressed(false),
-      onTapCancel: () => _setPressed(false),
-      onTap: enabled ? widget.onTap : null,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        decoration: BoxDecoration(
-          color: _pressed ? pressedColor : null,
-          borderRadius: BorderRadius.circular(AppCorner.md),
-        ),
-        child: Row(
-          children: [
-            if (entry.glyph != null) ...[
-              GlyphIcon(entry.glyph!, size: 20, color: foreground),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: Text(
-                entry.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyle.subheadline
-                    .of(context)
-                    .copyWith(color: foreground),
-              ),
-            ),
-            if (entry.checked != null) ...[
-              const SizedBox(width: 8),
-              if (entry.checked!)
-                GlyphIcon(Glyphs.check, size: 16, color: foreground)
-              else
-                const SizedBox(width: 16),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 内联下拉选择行（FlClash 风格 ⇅）：右侧显示当前值，点按在该行处弹出紧凑菜单，
-/// 而不是打开整页抽屉。
+/// 基于 `prism_ui` 原生 `PopupAnchor` + `PopupValueText` + `Glyphs.picker` 的内联下拉选择行：
+/// 右侧选择按钮采用 iOS 27 液态玻璃水滴变形弹出与回弹收起动画，支持按住滑动松手直选，
+/// 点按整行或右侧选择按钮均可展开。
 class PrismPickRow extends StatelessWidget {
   final String title;
   final String value;
@@ -1312,40 +873,56 @@ class PrismPickRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final trailing = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          value,
-          style: AppTextStyle.subheadline
-              .of(context)
-              .copyWith(color: cs.onSurfaceVariant),
-        ),
-        const SizedBox(width: 4),
-        GlyphIcon(
-          Glyphs.sort,
-          size: 15,
-          color: cs.onSurfaceVariant.opacity60,
-        ),
-      ],
-    );
-    return PrismMenuAnchor(
-      // 下拉菜单紧贴该行下方（空间不足时翻到上方）、右侧对齐，位置始终跟随该行。
-      alignEnd: true,
-      targetBuilder: (context, open) => PrismRowCard(
-        leading: glyph == null ? null : GlyphBadge(glyph: glyph!, tone: tone),
-        title: title,
-        trailing: trailing,
-        onPressed: open,
-      ),
-      menuBuilder: (context) => [
-        for (var i = 0; i < options.length; i++)
-          PrismMenuEntry(
-            label: options[i],
-            checked: i == current,
-            onPressed: () => onPick(i),
+    PopupOpen? openMenu;
+    final picker = PopupAnchor(
+      bare: true,
+      placement: PopupPlacement.overAnchorEnd,
+      targetBuilder: (open) {
+        openMenu = open;
+        return ElasticPress(
+          child: TextButton(
+            onPressed: open,
+            style: ButtonStyle.from(
+              foregroundColor: cs.onSurfaceVariant,
+              textStyle: AppTextStyle.subheadline.of(context),
+              padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 4, 6),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: TapTargetSize.shrinkWrap,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PopupValueText(
+                  value,
+                  alignment: AlignmentDirectional.centerEnd,
+                ),
+                const SizedBox(width: 4),
+                GlyphIcon(
+                  Glyphs.picker,
+                  size: 16,
+                  color: cs.onSurfaceVariant.opacity60,
+                ),
+              ],
+            ),
           ),
-      ],
+        );
+      },
+      popupBuilder: (_) => PopupMenu(
+        items: [
+          for (var i = 0; i < options.length; i++)
+            PopupMenuItem(
+              label: options[i],
+              checked: i == current,
+              onPressed: () => onPick(i),
+            ),
+        ],
+      ),
+    );
+    return PrismRowCard(
+      leading: glyph == null ? null : GlyphBadge(glyph: glyph!, tone: tone),
+      title: title,
+      trailing: picker,
+      onPressed: () => openMenu?.call(),
     );
   }
 }

@@ -432,35 +432,24 @@ class _NfcPageState extends State<NfcPage> {
     }
   }
 
-  List<PrismMenuEntry> _menuEntries(NfcCard card, bool active) => [
-    PrismMenuEntry(
+  List<PopupMenuItem> _menuItems(NfcCard card, bool active) => [
+    PopupMenuItem(
       label: '重命名',
       glyph: AppGlyphs.edit,
       onPressed: () => _renameCard(card),
     ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: active ? '停止手机模拟' : '手机模拟此卡片（HCE）',
       glyph: AppGlyphs.nfc,
       onPressed: () => _toggleHce(card),
     ),
-    PrismMenuEntry(
+    PopupMenuItem(
       label: '删除',
       glyph: AppGlyphs.trash,
       danger: true,
-      sectionStart: true,
+      section: const PopupMenuSection(),
       onPressed: () => _deleteCard(card),
     ),
-  ];
-
-  List<PopupMenuItem> _menuItems(NfcCard card, bool active) => [
-    for (final e in _menuEntries(card, active))
-      PopupMenuItem(
-        label: e.label,
-        glyph: e.glyph,
-        danger: e.danger,
-        section: e.sectionStart ? const PopupMenuSection() : null,
-        onPressed: e.onPressed,
-      ),
   ];
 
   Widget _cardRow(BuildContext context, NfcCard card) {
@@ -487,18 +476,21 @@ class _NfcPageState extends State<NfcPage> {
                 color: cs.successContainer,
                 foregroundColor: cs.onSuccessContainer,
               ),
-            PrismMenuAnchor(
-              alignEnd: true,
-              targetBuilder: (context, open) => IconButton(
-                tooltip: '更多',
-                onPressed: open,
-                icon: GlyphIcon(
-                  Glyphs.more,
-                  size: 19,
-                  color: cs.onSurfaceVariant,
+            PopupAnchor(
+              bare: true,
+              placement: PopupPlacement.overAnchorEnd,
+              targetBuilder: (open) => ElasticPress(
+                child: IconButton(
+                  tooltip: '更多',
+                  onPressed: open,
+                  icon: GlyphIcon(
+                    Glyphs.more,
+                    size: 19,
+                    color: cs.onSurfaceVariant,
+                  ),
                 ),
               ),
-              menuBuilder: (_) => _menuEntries(card, active),
+              popupBuilder: (_) => PopupMenu(items: _menuItems(card, active)),
             ),
           ],
         ),

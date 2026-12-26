@@ -174,12 +174,13 @@ void main() {
       expect(find.text('高德地图设置'), findsOneWidget);
       expect(find.text('外观模式'), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('步频模拟（免 root）'),
+        find.text('步频模拟'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      expect(find.text('步频模拟（免 root）'), findsOneWidget);
+      expect(find.text('步频模拟'), findsOneWidget);
+      expect(find.textContaining('免 root'), findsNothing);
 
       // 设置 → 运行记录（二级页）
       await tester.scrollUntilVisible(
@@ -530,7 +531,7 @@ void main() {
       expect(find.text('自动检查更新'), findsOneWidget);
       expect(find.text('更新渠道'), findsOneWidget);
       expect(find.text('GPL-3.0'), findsOneWidget);
-      expect(find.text('v6.0.0'), findsOneWidget);
+      expect(find.text('v6.0.1'), findsOneWidget);
       state.dispose();
     },
   );
@@ -591,16 +592,17 @@ void main() {
     scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
     await tester.pumpAndSettle();
     final row = tester.getRect(find.byType(PrismPickRow));
+    final anchor = tester.getRect(find.byType(PopupAnchor));
     expect(row.bottom, lessThanOrEqualTo(800));
 
     await tester.tap(find.text('配色风格'));
     await tester.pumpAndSettle();
     final menu = tester.getRect(find.byType(PopupMenuCard));
-    // 右边缘与行右边缘对齐，竖直方向紧贴行的上方或下方。
-    expect(menu.right, closeTo(row.right, 1.0));
-    expect(menu.bottom <= row.top ? row.top - menu.bottom : menu.top - row.bottom,
-        lessThan(12.0));
-    expect(menu.bottom <= row.top || menu.top >= row.bottom, isTrue);
+    // 采用 prism_ui 原生 PopupAnchor(overAnchorEnd)：菜单右缘与右侧选择按钮对齐且完整落在视口内。
+    expect(menu.right, closeTo(anchor.right, 2.0));
+    expect(menu.top, greaterThanOrEqualTo(0));
+    expect(menu.bottom, lessThanOrEqualTo(800));
+    expect((menu.center.dy - anchor.center.dy).abs(), lessThan(220.0));
 
     await tester.tap(find.text('柔和'));
     await tester.pumpAndSettle();
@@ -615,6 +617,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PopupMenuCard), findsNothing);
     expect(find.text('配色风格'), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets('sensors page hides root wording and invokes Health Connect authorization', (
+    tester,
+  ) async {
+    var healthRequested = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'getStatus':
+              return {
+                'fineLocation': true,
+                'mockAllowed': true,
+                'locationEnabled': true,
+                'overlayAllowed': true,
+                'overlayVisible': true,
+              };
+            case 'healthState':
+              return {'status': 3, 'granted': false};
+            case 'healthRequestPermission':
+              healthRequested++;
+              return {'ok': true, 'status': 3, 'method': 'permission_controller'};
+            case 'amapConfig':
+              return {
+                'consent': true,
+                'hasKey': true,
+                'package': 'com.wayspace',
+                'sha1': 'AA:BB',
+              };
+            default:
+              return true;
+          }
+        });
+
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState(autoLocate: false);
+    await state.init();
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('步频模拟'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('步频模拟'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('免 root'), findsNothing);
+    expect(find.textContaining('免root'), findsNothing);
+    expect(find.text('授权 Health Connect 步数权限'), findsOneWidget);
+    await tester.tap(find.text('授权 Health Connect 步数权限'));
+    await tester.pumpAndSettle();
+    expect(healthRequested, 1);
     state.dispose();
   });
 
@@ -644,6 +707,63 @@ void main() {
     expect(rect.bottom, lessThanOrEqualTo(540));
     expect(rect.left, greaterThanOrEqualTo(0));
     expect(rect.right, lessThanOrEqualTo(360));
+    state.dispose();
+  });
+
+  testWidgets('background mock session after restart surfaces stop control and stops native engine', (
+    tester,
+  ) async {
+    var mockActive = true;
+    var stopCalls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'getStatus':
+              return {
+                'fineLocation': true,
+                'mockAllowed': true,
+                'locationEnabled': true,
+                'overlayAllowed': true,
+                'overlayVisible': true,
+                'notificationsAllowed': false,
+                'batteryOptimizationIgnored': false,
+                'mockActive': mockActive,
+              };
+            case 'mockStop':
+              mockActive = false;
+              stopCalls++;
+              return true;
+            case 'amapConfig':
+              return {
+                'consent': true,
+                'hasKey': true,
+                'package': 'com.wayspace',
+                'sha1': 'AA:BB',
+              };
+            default:
+              return true;
+          }
+        });
+
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState(autoLocate: false);
+    await state.init();
+    expect(state.backgroundMockRunning, isTrue);
+    expect(state.notificationsAllowed, isFalse);
+    expect(state.batteryOptimizationIgnored, isFalse);
+
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('后台模拟运行中'), findsOneWidget);
+    expect(find.text('停止后台模拟'), findsOneWidget);
+    await tester.tap(find.text('停止后台模拟'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(stopCalls, 1);
+    expect(state.backgroundMockRunning, isFalse);
     state.dispose();
   });
 }

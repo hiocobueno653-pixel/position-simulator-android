@@ -438,14 +438,12 @@ Future<void> requestMapConsent(
                   ],
                 ),
               ),
-              ElasticPress(
-                child: TonalButton(
-                  label: '查看高德隐私政策',
-                  glyph: AppGlyphs.info,
-                  onPressed: () => NativeBridge.call(
-                    'openUrl',
-                    'https://lbs.amap.com/pages/privacy/',
-                  ),
+              TonalButton(
+                label: '查看高德隐私政策',
+                glyph: AppGlyphs.info,
+                onPressed: () => NativeBridge.call(
+                  'openUrl',
+                  'https://lbs.amap.com/pages/privacy/',
                 ),
               ),
               Row(

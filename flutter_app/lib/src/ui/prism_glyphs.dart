@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:prism_ui/icons/icons.dart';
 
-/// 面向「位置模拟」定制的 24×24 线条矢量图标集，直接运行在 `prism_ui` 矢量描边与填充引擎上。
+/// 面向 WaySpace 定制的 24×24 线条矢量图标集，直接运行在 `prism_ui` 矢量描边与填充引擎上。
 /// 在 `NavigationDock` 选中放大镜下以及 `GlyphBadge` 中会自动渲染填充态。
 abstract final class AppGlyphs {
   /// 首页 / 定位准星

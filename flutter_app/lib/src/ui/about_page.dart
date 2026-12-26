@@ -234,11 +234,11 @@ class _AboutPageState extends State<AboutPage> {
               Center(
                 child: DecoratedBox(
                   decoration: ShapeDecoration(
-                    color: const Color(0xFFFFFFFF),
+                    color: const Color(0xFF000000),
                     shape: AppShape.of(BorderRadius.circular(AppCorner.xxl)),
                     shadows: [
                       BoxShadow(
-                        color: const Color(0xFF000000).withValues(alpha: 0.10),
+                        color: const Color(0xFF000000).withValues(alpha: 0.22),
                         blurRadius: 22,
                         offset: const Offset(0, 10),
                       ),

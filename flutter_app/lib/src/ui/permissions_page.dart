@@ -136,7 +136,7 @@ class PermissionsPage extends StatelessWidget {
               ),
               generateSection(
                 title: '悬浮窗与后台保活',
-                footer: '退出应用后显示悬浮球，点按不会跳回本应用。',
+                footer: '开启通知权限并关闭电池优化，可避免后台模拟与悬浮窗被系统误杀。',
                 items: [
                   PrismRowCard(
                     leading: const GlyphBadge(
@@ -147,7 +147,7 @@ class PermissionsPage extends StatelessWidget {
                     subtitle: state.overlayVisible
                         ? '已开启 · 退出应用后显示'
                         : state.overlayAllowed
-                        ? '已授权 · 可开启'
+                        ? '已授权 · 点按开启'
                         : '首次开启需授权',
                     trailing: Switch(
                       value: state.overlayVisible,
@@ -164,12 +164,29 @@ class PermissionsPage extends StatelessWidget {
                       },
                     ),
                   ),
-                  PrismRowCard(
-                    title: '悬浮窗权限状态',
-                    valueText: state.overlayAllowed ? '已授权' : '未授权',
-                    valueColor: state.overlayAllowed
-                        ? cs.success
-                        : cs.onSurfaceVariant,
+                  _permissionRow(
+                    context,
+                    glyph: AppGlyphs.info,
+                    tone: GlyphTone.connection,
+                    title: '通知权限',
+                    subtitle: state.notificationsAllowed
+                        ? '已允许 · 可显示运行状态与快捷控制'
+                        : '点按开启，便于在通知栏暂停或停止',
+                    ok: state.notificationsAllowed,
+                    onPressed: () =>
+                        state.callNative('requestNotificationPermission'),
+                  ),
+                  _permissionRow(
+                    context,
+                    glyph: AppGlyphs.speed,
+                    tone: GlyphTone.settings,
+                    title: '电池优化',
+                    subtitle: state.batteryOptimizationIgnored
+                        ? '不受限制'
+                        : '建议将「WaySpace」设为不受限制',
+                    ok: state.batteryOptimizationIgnored,
+                    onPressed: () =>
+                        state.callNative('openBatteryOptimizationSettings'),
                   ),
                 ],
               ),
@@ -179,11 +196,11 @@ class PermissionsPage extends StatelessWidget {
                 items: [
                   PrismRowCard(
                     leading: const GlyphBadge(
-                      glyph: AppGlyphs.info,
+                      glyph: AppGlyphs.gear,
                       tone: GlyphTone.settings,
                     ),
-                    title: '应用系统详情与电池优化',
-                    subtitle: '建议设为不受限制',
+                    title: '应用系统详情',
+                    subtitle: '管理自启动、权限与存储',
                     showChevron: true,
                     onPressed: () => state.callNative('openAppDetails'),
                   ),

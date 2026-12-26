@@ -131,7 +131,7 @@ class SettingsPage extends StatelessWidget {
                             ? GlyphTone.data
                             : GlyphTone.settings,
                       ),
-                      title: '步频模拟（免 root）',
+                      title: '步频模拟',
                       subtitle: state.healthWrite && state.healthGranted
                           ? '已开启 Health Connect 写入'
                           : 'Health Connect · 步数共享',

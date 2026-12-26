@@ -288,16 +288,18 @@ class HistoryPage extends StatelessWidget {
                   color: cs.secondaryContainer,
                   foregroundColor: cs.onSecondaryContainer,
                 ),
-                IconButton(
-                  tooltip: '删除记录',
-                  onPressed: () {
-                    triggerPrismHaptic(state);
-                    state.deleteRecord(r.id);
-                  },
-                  icon: GlyphIcon(
-                    AppGlyphs.trash,
-                    size: 17,
-                    color: cs.onSurfaceVariant,
+                ElasticPress(
+                  child: IconButton(
+                    tooltip: '删除记录',
+                    onPressed: () {
+                      triggerPrismHaptic(state);
+                      state.deleteRecord(r.id);
+                    },
+                    icon: GlyphIcon(
+                      AppGlyphs.trash,
+                      size: 17,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ],
