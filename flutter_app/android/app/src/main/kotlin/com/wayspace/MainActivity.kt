@@ -503,12 +503,13 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     val steps = (a["steps"] as? Number)?.toLong() ?: 0L
                     val startMs = (a["startMs"] as? Number)?.toLong() ?: 0L
                     val endMs = (a["endMs"] as? Number)?.toLong() ?: 0L
+                    val cadence = (a["cadence"] as? Number)?.toDouble() ?: 0.0
                     // Health Connect insertRecords 是挂起 IPC，必须在单线程后台队列顺序执行，不能阻塞主线程。
                     healthExecutor.execute {
-                        val ok = HealthStepWriter.writeSteps(applicationContext, steps, startMs, endMs)
+                        val res = HealthStepWriter.writeSteps(applicationContext, steps, startMs, endMs, cadence)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
-                                result.success(ok)
+                                result.success(res)
                             }
                         }
                     }

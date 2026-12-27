@@ -4,14 +4,6 @@ import 'geo.dart';
 import 'models.dart';
 import 'route_geometry.dart';
 
-class _Hist {
-  final int t;
-  final double steps;
-  final double dist;
-  final double cadence;
-  _Hist(this.t, this.steps, this.dist, this.cadence);
-}
-
 /// WaySpace 核心 Dart 定位引擎（支持跑步自然变速、二段启动、往返/单程/闭合与定点摇杆）。
 class CampusRunEngine {
   static const double minCadence = 100.0;
@@ -133,11 +125,9 @@ class CampusRunEngine {
   // ---- route ----
   final List<Coord> _routePoints = [];
   RouteGeometry? geometry;
-  bool _routeIsCustom = false;
   List<Coord> snapshotRoute() => List.of(_routePoints);
   int get routeSize => _routePoints.length;
   double get routeLength => geometry?.length ?? 0.0;
-  bool get routeIsCustom => _routeIsCustom;
 
   // ---- state ----
   bool _running = false;
@@ -203,15 +193,11 @@ class CampusRunEngine {
   double _totalSteps = 0.0;
   int _totalStepsInt = 0;
   double totalDistance = 0.0;
-  double _phaseBase = 0.0;
   double _resumeRamp = 0.0;
   final List<double> _jitterPh = List.generate(4, (_) => 0.0);
   List<double> _paceProfile = const [1.0, 1.0];
   int _lastTick = 0;
-  double _curvSmooth = 0.0;
 
-  final List<_Hist> _hist = [];
-  final int _histCap = 14400;
   String? lastStopReason;
   void Function()? stepHandler;
   void Function()? onChange;
@@ -219,9 +205,6 @@ class CampusRunEngine {
   /// 当前是否启用跑步自然变速曲线。
   bool get paceVariationActive =>
       _activityMode == 'run' && _closedRoute && !fixedMode && routeLength > 0;
-
-  /// 当前圈的节奏倍率（约 0.88～1.12，单圈平均速度校正为接近设定速度）。
-  double get currentPaceMultiplier => _paceMultiplierAt(traveled);
 
   /// 暴露当前圈的节奏曲线采样点（只读），便于测试校验每圈重新生成。
   List<double> get currentPaceProfile => List.unmodifiable(_paceProfile);
@@ -233,7 +216,6 @@ class CampusRunEngine {
     if (_routePoints.length >= 2000) throw ArgumentError('路线最多支持 2000 个点');
     validateCoordinate(c);
     _routePoints.add(c);
-    _routeIsCustom = true;
     rebuildCache();
   }
 
@@ -243,15 +225,7 @@ class CampusRunEngine {
     _routePoints
       ..clear()
       ..addAll(points);
-    _routeIsCustom = true;
     resetProgress();
-    rebuildCache();
-  }
-
-  void removeLastPoint() {
-    if (running) throw StateError('请先停止模拟再编辑路线');
-    if (_routePoints.isNotEmpty) _routePoints.removeLast();
-    _routeIsCustom = true;
     rebuildCache();
   }
 
@@ -259,29 +233,8 @@ class CampusRunEngine {
     if (running) throw StateError('请先停止模拟再编辑路线');
     _routePoints.clear();
     geometry = null;
-    _routeIsCustom = true;
     resetProgress();
     postChange();
-  }
-
-  void movePointAtIndex(int index, Coord c) {
-    if (running) throw StateError('请先停止模拟再编辑路线');
-    if (index < 0 || index >= _routePoints.length) return;
-    validateCoordinate(c);
-    _routePoints[index] = c;
-    _routeIsCustom = true;
-    rebuildCache();
-  }
-
-  Coord routeCenter() {
-    if (_routePoints.isEmpty) return const Coord(31.230416, 121.473701);
-    var lat = 0.0;
-    var lng = 0.0;
-    for (final p in _routePoints) {
-      lat += p.lat;
-      lng += p.lng;
-    }
-    return Coord(lat / _routePoints.length, lng / _routePoints.length);
   }
 
   void buildDefaultRouteAround(Coord center, [double radius = 40.0]) {
@@ -298,7 +251,6 @@ class CampusRunEngine {
         Geo.offset(center, r * math.cos(angle), r * math.sin(angle)),
       );
     }
-    _routeIsCustom = false;
     resetProgress();
     rebuildCache();
   }
@@ -355,8 +307,6 @@ class CampusRunEngine {
     _totalSteps = 0;
     _totalStepsInt = 0;
     _resumeRamp = 0;
-    _curvSmooth = 0;
-    _hist.clear();
     userPaused = false;
     startDate = now ?? _nowProvider();
     _lastTick = startDate;
@@ -434,14 +384,11 @@ class CampusRunEngine {
     _totalStepsInt = 0;
     totalDistance = 0;
     _stepAcc = 0;
-    _phaseBase = 0;
     _resumeRamp = 0;
-    _curvSmooth = 0;
     cadenceEff = _cadence;
     cadenceTarget = _cadence;
     cadenceAdjusted = false;
     _paceProfile = const [1.0, 1.0];
-    _hist.clear();
     lastStopReason = null;
   }
 
@@ -596,8 +543,6 @@ class CampusRunEngine {
           }
         }
       }
-      _updateCurvature();
-      recordSampleAt(now, _totalSteps, totalDistance);
       if (_loopCount > 0 && laps >= _loopCount) {
         stopWithReason('已完成往返设定趟数');
         return;
@@ -615,8 +560,6 @@ class CampusRunEngine {
       laps++;
       _createPaceProfile();
     }
-    _updateCurvature();
-    recordSampleAt(now, _totalSteps, totalDistance);
     if (!_closedRoute && traveled >= routeLength - 0.000001) {
       traveled = routeLength;
       laps = 1;
@@ -631,28 +574,11 @@ class CampusRunEngine {
     postChange();
   }
 
-  void _updateCurvature() {
-    _curvSmooth = _curvSmooth * 0.9 + rawCurvature() * 0.1;
-  }
-
-  double rawCurvature() => geometry?.curvatureAt(traveled) ?? 0.0;
-  double currentCurvature() => _curvSmooth;
-  double currentYawRateDegrees() =>
-      currentCurvature() * currentEffectiveSpeed() * 180 / math.pi;
-  double currentLateralAccel() =>
-      currentEffectiveSpeed() * currentEffectiveSpeed() * currentCurvature();
-
   Coord coordinateAtDistance(double d) =>
       geometry?.coordinateAt(d) ?? Coord.zero;
   Coord currentCoordinate() => fixedMode
       ? (_routePoints.isEmpty ? Coord.zero : _routePoints.first)
       : coordinateAtDistance(traveled);
-
-  double currentCourse() {
-    if (fixedMode) return _joystickCourse ?? 0.0;
-    final h = headingAtDistance(traveled);
-    return _reversing ? (h + 180.0) % 360.0 : h;
-  }
 
   double systemCourse() {
     if (fixedMode) return _joystickCourse ?? 0.0;
@@ -680,7 +606,6 @@ class CampusRunEngine {
   double currentAltitude() => terrainAltitude
       ? (currentCoordinate().altitude ?? _altitudeMeters)
       : _altitudeMeters;
-  double headingAtDistance(double d) => geometry?.headingAt(d) ?? 0.0;
 
   // ===================== natural pace variation =====================
 
@@ -799,8 +724,6 @@ class CampusRunEngine {
     _nowProvider(),
   );
 
-  void markStopReason(String reason) => lastStopReason = reason;
-
   // ===================== cadence / gait =====================
 
   ({double minStride, double maxStride}) _strideBoundsForSpeed(double v) {
@@ -895,7 +818,6 @@ class CampusRunEngine {
       _totalStepsInt++;
     }
     _totalSteps += add;
-    _phaseBase = (_phaseBase + add) % 2.0;
     return _totalStepsInt;
   }
 
@@ -923,37 +845,6 @@ class CampusRunEngine {
       return '步长 ${stride.toStringAsFixed(2)} 米偏小 → 建议 ${(liveSpeed * 60 / bounds.minStride).toStringAsFixed(0)} 步/分';
     }
     return '步长 ${stride.toStringAsFixed(2)} 米 · 正常 · 已跑 $_totalStepsInt 步';
-  }
-
-  double gaitPhaseRadians() => (_phaseBase * math.pi) % (2 * math.pi);
-
-  // ===================== history =====================
-
-  void recordSampleAt(int t, double steps, double dist) {
-    if (_hist.isEmpty || t - _hist.last.t >= 1000) {
-      _hist.add(_Hist(t, steps, dist, cadenceEff));
-      while (_hist.length > _histCap) {
-        _hist.removeAt(0);
-      }
-    }
-  }
-
-  double stepsSinceDate(int since) {
-    final matches = _hist.where((h) => h.t >= since).toList();
-    final first = matches.isEmpty ? null : matches.first;
-    return first == null ? 0.0 : _totalSteps - first.steps;
-  }
-
-  double distanceSinceDate(int since) {
-    final matches = _hist.where((h) => h.t >= since).toList();
-    final first = matches.isEmpty ? null : matches.first;
-    return first == null ? 0.0 : totalDistance - first.dist;
-  }
-
-  double averageCadenceFrom(int from, int to) {
-    final slice = _hist.where((h) => h.t >= from && h.t <= to).toList();
-    if (slice.isEmpty) return 0.0;
-    return slice.fold(0.0, (a, h) => a + h.cadence) / slice.length;
   }
 
   // ===================== config =====================

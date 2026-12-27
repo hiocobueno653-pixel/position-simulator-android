@@ -99,7 +99,9 @@ class SensorsPage extends StatelessWidget {
                         ),
                         PrismMetricTile(
                           label: '当前步频',
-                          value: e.effectiveCadence().toStringAsFixed(0),
+                          value: e.running && !e.userPaused
+                              ? e.effectiveCadence().toStringAsFixed(0)
+                              : '0',
                           unit: '步/分',
                         ),
                         PrismMetricTile(
@@ -114,7 +116,7 @@ class SensorsPage extends StatelessWidget {
               ),
               generateSection(
                 title: '跨应用步数共享',
-                footer: '其他应用授权后可读取步数记录。',
+                footer: '同时写入步数与步频到 Health Connect；后台受限时回到前台自动补写。',
                 items: [
                   PrismRowCard(
                     leading: const GlyphBadge(
@@ -123,10 +125,25 @@ class SensorsPage extends StatelessWidget {
                     ),
                     title: '写入 Health Connect 步数',
                     subtitle: switch (state.healthStatus) {
-                      3 => state.healthGranted ? '已授权' : '未授权',
+                      3 => !state.healthGranted
+                          ? '未授权'
+                          : !state.healthWrite
+                          ? '已授权 · 开关未开启'
+                          : state.healthLastError != null
+                          ? state.healthLastError!
+                          : state.healthPendingSteps > 0
+                          ? '已写入 ${state.healthWrittenSteps} 步 · 待补写 ${state.healthPendingSteps} 步'
+                          : state.healthWrittenSteps > 0
+                          ? '已开启 · 本次已写入 ${state.healthWrittenSteps} 步'
+                          : '已授权 · 运行路线时自动写入',
                       2 => '需要更新 Health Connect',
                       _ => '未安装 Health Connect',
                     },
+                    subtitleColor: state.healthLastError != null
+                        ? cs.warning
+                        : (state.healthGranted && state.healthWrite
+                              ? cs.success
+                              : null),
                     trailing: Switch(
                       value: state.healthWrite,
                       onChanged: (v) {
@@ -145,6 +162,26 @@ class SensorsPage extends StatelessWidget {
                     showChevron: true,
                     onPressed: () => _requestHealthPermission(context),
                   ),
+                  if (state.healthGranted)
+                    PrismRowCard(
+                      title: '测试写入步数与步频',
+                      subtitle: '立即写入 10 步并核验健康连接通道',
+                      showChevron: true,
+                      onPressed: () async {
+                        triggerPrismHaptic(state);
+                        final res = await state.testHealthWrite();
+                        if (!context.mounted) return;
+                        showPrismBanner(
+                          context,
+                          res['ok'] == true
+                              ? '已写入 10 步与步频记录，可在「健康连接」中查看'
+                              : '${res['error'] ?? '写入失败'}',
+                          level: res['ok'] == true
+                              ? BannerLevel.success
+                              : BannerLevel.warning,
+                        );
+                      },
+                    ),
                   PrismRowCard(
                     title: '复制跨应用读取入口',
                     subtitle: 'ContentProvider 与广播',

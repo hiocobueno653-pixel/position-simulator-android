@@ -7,11 +7,16 @@ import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.StepsCadenceRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 把模拟步数写入 Health Connect —— Android 官方的跨应用健康/步数数据平台。
@@ -79,28 +84,83 @@ object HealthStepWriter {
         return mapOf("ok" to false, "status" to status, "error" to error)
     }
 
-    fun writeSteps(context: Context, steps: Long, startMs: Long, endMs: Long): Boolean {
-        if (steps <= 0 || endMs <= startMs) return false
+    /**
+     * 同时写入 Health Connect 的步数（StepsRecord）与步频（StepsCadenceRecord，同属 WRITE_STEPS 权限）。
+     * 采用 phone autoRecorded 元数据（避免部分运动应用过滤 manualEntry 手动记录），并返回结构化结果与失败原因。
+     */
+    fun writeSteps(
+        context: Context,
+        steps: Long,
+        startMs: Long,
+        endMs: Long,
+        cadence: Double = 0.0,
+    ): Map<String, Any?> {
+        if (steps <= 0 || endMs <= startMs) {
+            return mapOf("ok" to false, "error" to "无效的步数或时间区间")
+        }
         return try {
             val client = HealthConnectClient.getOrCreate(context)
-            val offset = ZoneOffset.systemDefault().rules.getOffset(Instant.ofEpochMilli(endMs))
-            runBlocking {
-                client.insertRecords(
-                    listOf(
-                        StepsRecord(
-                            startTime = Instant.ofEpochMilli(startMs),
-                            endTime = Instant.ofEpochMilli(endMs),
-                            startZoneOffset = offset,
-                            endZoneOffset = offset,
-                            count = steps,
-                            metadata = Metadata.manualEntry(),
-                        ),
-                    ),
-                )
+            val startInstant = Instant.ofEpochMilli(startMs)
+            val endInstant = Instant.ofEpochMilli(endMs)
+            val startOffset = ZoneOffset.systemDefault().rules.getOffset(startInstant)
+            val endOffset = ZoneOffset.systemDefault().rules.getOffset(endInstant)
+            val device = Device(
+                type = Device.TYPE_PHONE,
+                manufacturer = Build.MANUFACTURER?.takeIf { it.isNotBlank() },
+                model = Build.MODEL?.takeIf { it.isNotBlank() },
+            )
+            val meta = Metadata.autoRecorded(device = device)
+            val stepsRecord = StepsRecord(
+                startTime = startInstant,
+                endTime = endInstant,
+                startZoneOffset = startOffset,
+                endZoneOffset = endOffset,
+                count = steps,
+                metadata = meta,
+            )
+            val durationMs = max(1L, endMs - startMs)
+            val derivedRate = steps * 60_000.0 / durationMs
+            val rate = (if (cadence.isFinite() && cadence > 1.0) cadence else derivedRate)
+                .coerceIn(1.0, 400.0)
+            val sampleCount = min(12, max(1, (durationMs / 5000L).toInt()))
+            val samples = buildList {
+                for (i in 0 until sampleCount) {
+                    val t = if (sampleCount == 1) {
+                        startMs + durationMs / 2
+                    } else {
+                        startMs + (durationMs * i) / (sampleCount - 1)
+                    }.coerceIn(startMs, endMs)
+                    add(StepsCadenceRecord.Sample(Instant.ofEpochMilli(t), rate))
+                }
             }
-            true
-        } catch (_: Throwable) {
-            false
+            val cadenceRecord = StepsCadenceRecord(
+                startTime = startInstant,
+                endTime = endInstant,
+                startZoneOffset = startOffset,
+                endZoneOffset = endOffset,
+                samples = samples,
+                metadata = meta,
+            )
+            runBlocking {
+                try {
+                    client.insertRecords(listOf<Record>(stepsRecord, cadenceRecord))
+                } catch (_: IllegalArgumentException) {
+                    // 极少数旧版实现不支持 StepsCadenceRecord 时退回仅写步数，不阻断步数入库。
+                    client.insertRecords(listOf<Record>(stepsRecord))
+                }
+            }
+            mapOf("ok" to true, "steps" to steps, "cadence" to rate)
+        } catch (e: Throwable) {
+            val raw = e.message.orEmpty()
+            val msg = when {
+                e is SecurityException &&
+                    (raw.contains("background", ignoreCase = true) ||
+                        raw.contains("foreground", ignoreCase = true)) ->
+                    "系统限制后台写入健康连接，回到前台后自动补写"
+                e is SecurityException -> "缺少 Health Connect 步数写入权限"
+                else -> raw.ifBlank { e.javaClass.simpleName }
+            }
+            mapOf("ok" to false, "error" to msg)
         }
     }
 }

@@ -531,7 +531,7 @@ void main() {
       expect(find.text('自动检查更新'), findsOneWidget);
       expect(find.text('更新渠道'), findsOneWidget);
       expect(find.text('GPL-3.0'), findsOneWidget);
-      expect(find.text('v6.0.1'), findsOneWidget);
+      expect(find.text('v6.0.2'), findsOneWidget);
       state.dispose();
     },
   );
@@ -588,35 +588,53 @@ void main() {
       scrollable: scrollable,
     );
     await tester.pumpAndSettle();
-    // 滚到页面底部，让该行贴近屏幕下缘（复现真机位置）。
-    scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
+    // 滚到页面中段（非 0 偏移），验证弹窗打开与关闭期间列表绝不复位到顶部。
+    final targetScroll = (scrollState.position.maxScrollExtent * 0.5).clamp(
+      120.0,
+      scrollState.position.maxScrollExtent,
+    );
+    scrollState.position.jumpTo(targetScroll);
     await tester.pumpAndSettle();
-    final row = tester.getRect(find.byType(PrismPickRow));
-    final anchor = tester.getRect(find.byType(PopupAnchor));
-    expect(row.bottom, lessThanOrEqualTo(800));
+    final scrollBefore = scrollState.position.pixels;
+    expect(scrollBefore, greaterThan(100.0));
+    final rowBefore = tester.getRect(find.byType(PrismPickRow));
+    final anchorBefore = tester.getRect(find.byType(PopupAnchor));
+    expect(rowBefore.bottom, lessThanOrEqualTo(800));
 
-    await tester.tap(find.text('配色风格'));
+    // 直接点右侧选择按钮（鲜明 ⌃⌄）展开菜单。
+    await tester.tap(find.byType(PopupAnchor));
     await tester.pumpAndSettle();
+    // 弹窗打开时页面本身绝不能卸载/重建，滚动位置与按钮锚点必须保持不变。
+    expect(scrollState.mounted, isTrue);
+    expect(scrollState.position.pixels, closeTo(scrollBefore, 0.5));
+    final anchorWhileOpen = tester.getRect(find.byType(PopupAnchor));
     final menu = tester.getRect(find.byType(PopupMenuCard));
-    // 采用 prism_ui 原生 PopupAnchor(overAnchorEnd)：菜单右缘与右侧选择按钮对齐且完整落在视口内。
-    expect(menu.right, closeTo(anchor.right, 2.0));
+    expect(anchorWhileOpen.top, closeTo(anchorBefore.top, 0.5));
+    // 采用 prism_ui 原生 PopupAnchor(overAnchorEnd)：菜单右缘与右侧选择按钮对齐，紧贴按钮处展开。
+    expect(menu.right, closeTo(anchorWhileOpen.right, 2.0));
     expect(menu.top, greaterThanOrEqualTo(0));
     expect(menu.bottom, lessThanOrEqualTo(800));
-    expect((menu.center.dy - anchor.center.dy).abs(), lessThan(220.0));
+    expect((menu.top - (anchorWhileOpen.top - 8.0)).abs(), lessThan(24.0));
 
     await tester.tap(find.text('柔和'));
     await tester.pumpAndSettle();
     expect(find.byType(PopupMenuCard), findsNothing);
     expect(state.colorStyleIndex, 2);
+    expect(scrollState.mounted, isTrue);
+    expect(scrollState.position.pixels, closeTo(scrollBefore, 0.5));
 
-    // 再次打开菜单后触发返回键：应先关闭菜单，不退出主题页。
+    // 点整行左侧文字再次打开菜单后触发返回键：滚动不复位、先关菜单且不退出主题页。
     await tester.tap(find.text('配色风格'));
     await tester.pumpAndSettle();
     expect(find.byType(PopupMenuCard), findsOneWidget);
+    expect(scrollState.mounted, isTrue);
+    expect(scrollState.position.pixels, closeTo(scrollBefore, 0.5));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(PopupMenuCard), findsNothing);
     expect(find.text('配色风格'), findsOneWidget);
+    expect(scrollState.mounted, isTrue);
+    expect(scrollState.position.pixels, closeTo(scrollBefore, 0.5));
     state.dispose();
   });
 

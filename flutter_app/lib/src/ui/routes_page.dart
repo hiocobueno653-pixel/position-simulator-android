@@ -251,11 +251,11 @@ class _RoutesPageState extends State<RoutesPage> {
                 ),
               ),
             ),
-            PopupAnchor(
-              bare: true,
-              placement: PopupPlacement.overAnchorEnd,
-              targetBuilder: (open) => ElasticPress(
-                child: IconButton(
+            ElasticPress(
+              child: PopupAnchor(
+                bare: true,
+                placement: PopupPlacement.overAnchorEnd,
+                targetBuilder: (open) => IconButton(
                   tooltip: '更多',
                   onPressed: open,
                   icon: GlyphIcon(
@@ -264,8 +264,8 @@ class _RoutesPageState extends State<RoutesPage> {
                     color: cs.onSurfaceVariant,
                   ),
                 ),
+                popupBuilder: (ctx) => PopupMenu(items: _menuItemsFor(ctx, r)),
               ),
-              popupBuilder: (ctx) => PopupMenu(items: _menuItemsFor(ctx, r)),
             ),
           ],
         ),

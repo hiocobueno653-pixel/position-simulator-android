@@ -35,11 +35,13 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '6.0.1';
+  String appVersion = '6.0.2';
   final MotionSimulator motion = MotionSimulator();
   final List<double> sensorWaveSamples = <double>[];
   int sensorWaveRevision = 0;
   SharedPreferences? _prefs;
+  String? _lastSavedConfig;
+  String? _lastSavedRoute;
 
   List<SavedRoute> routes = [];
   String selectedId = '';
@@ -85,14 +87,23 @@ class AppState extends ChangeNotifier {
   bool nfcWriting = false;
   String nfcWriteStatus = '';
 
-  /// 是否把模拟步数写入 Health Connect（其他应用可读）。
+  /// 是否把模拟步数与步频写入 Health Connect（其他应用可读）。
   bool healthWrite = false;
+  bool _healthWriteConfigured = false;
+  bool _healthAutoEnablePending = false;
   int healthStatus = 1; // Health Connect SDK 状态：1 不可用 2 需更新 3 可用
   bool healthGranted = false;
+  int healthWrittenSteps = 0;
+  String? healthLastError;
   int _healthLastMs = 0;
   int _healthLastSteps = 0;
   bool _healthWriting = false;
   int _healthSession = 0;
+  final List<({int steps, int startMs, int endMs, double cadence})>
+  _pendingHealthSegments = [];
+
+  int get healthPendingSteps =>
+      _pendingHealthSegments.fold(0, (sum, seg) => sum + seg.steps);
 
   // ---- persistence keys ----
   static const _kRoutes = 'position_simulator.routes.v1';
@@ -162,8 +173,6 @@ class AppState extends ChangeNotifier {
   bool get overlayVisible => native['overlayVisible'] == true;
   bool get hasNfc => native['hasNfc'] == true;
   bool get nfcOn => native['nfcEnabled'] == true;
-  bool get hceSupported => native['hceSupported'] == true;
-  bool get hceActive => native['hceActive'] == true;
   String get lastReadback => '${native['lastReadback'] ?? ''}';
   int get lastDelivered => (native['lastDelivered'] as num?)?.toInt() ?? 0;
 
@@ -172,13 +181,6 @@ class AppState extends ChangeNotifier {
       if (r.id == selectedId) return r.name;
     }
     return '当前路线';
-  }
-
-  SavedRoute? get selectedRoute {
-    for (final r in routes) {
-      if (r.id == selectedId) return r;
-    }
-    return null;
   }
 
   Future<void> init() async {
@@ -253,12 +255,15 @@ class AppState extends ChangeNotifier {
             );
             if (!engine.running) {
               await _finishRun();
+            } else {
+              _publishStepBridge();
             }
           }
         }
       }
       await refreshStatus();
       if (_disposed) return;
+      unawaited(_retryPendingHealthSegments());
       unawaited(_syncOverlayState());
       if (autoLocate &&
           !previewSelectedRoute &&
@@ -440,6 +445,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
 
     try {
+      _healthWriteConfigured = p.containsKey(_kHealthWrite);
       healthWrite = p.getBool(_kHealthWrite) ?? false;
     } catch (_) {}
   }
@@ -460,6 +466,24 @@ class AppState extends ChangeNotifier {
       if (_disposed || r is! Map) return;
       healthStatus = (r['status'] as num?)?.toInt() ?? 1;
       healthGranted = r['granted'] == true;
+      // 用户完成 Health Connect 授权后自动开启写入开关，避免“已授权但开关仍关闭”导致一步不写。
+      if (healthGranted &&
+          !healthWrite &&
+          (!_healthWriteConfigured || _healthAutoEnablePending)) {
+        healthWrite = true;
+        _healthWriteConfigured = true;
+        _healthAutoEnablePending = false;
+        _prefs?.setBool(_kHealthWrite, true);
+      }
+      if (healthGranted) {
+        if (healthLastError != null &&
+            healthLastError!.contains('权限')) {
+          healthLastError = null;
+        }
+        if (_pendingHealthSegments.isNotEmpty) {
+          unawaited(_retryPendingHealthSegments());
+        }
+      }
       _notify();
     } catch (_) {}
   }
@@ -502,19 +526,27 @@ class AppState extends ChangeNotifier {
   void saveSettings() {
     final p = _prefs;
     if (p == null) return;
-    p.setString(_kConfig, jsonEncode(engine.toConfig().toJson()));
-    p.setString(
-      _kRoute,
-      jsonEncode([
-        for (final c in engine.snapshotRoute())
-          {
-            'lat': c.lat,
-            'lng': c.lng,
-            if (c.altitude != null) 'altitude': c.altitude,
-          },
-      ]),
-    );
-    saveMotion();
+    final configJson = jsonEncode(engine.toConfig().toJson());
+    if (configJson != _lastSavedConfig) {
+      _lastSavedConfig = configJson;
+      p.setString(_kConfig, configJson);
+    }
+    final routeJson = jsonEncode([
+      for (final c in engine.snapshotRoute())
+        {
+          'lat': c.lat,
+          'lng': c.lng,
+          if (c.altitude != null) 'altitude': c.altitude,
+        },
+    ]);
+    if (routeJson != _lastSavedRoute) {
+      _lastSavedRoute = routeJson;
+      p.setString(_kRoute, routeJson);
+    }
+    if (motion.enabled != _savedMotionEnabled ||
+        motion.profile != _savedMotionProfile) {
+      saveMotion();
+    }
   }
 
   void saveMotion() {
@@ -568,20 +600,19 @@ class AppState extends ChangeNotifier {
     _notify();
   }
 
-  void setUltraGlass(bool value) {
-    if (ultraGlass == value) return;
-    ultraGlass = value;
-    _prefs?.setBool(_kUltraGlass, value);
-    _notify();
-  }
-
   /// 液态玻璃档位：0 无（纯色浮层）/ 1 标准 / 2 极致。
   int get glassLevel => reduceTransparency ? 0 : (ultraGlass ? 2 : 1);
 
   void setGlassLevel(int level) {
     final next = level.clamp(0, 2);
-    setReduceTransparency(next == 0);
-    setUltraGlass(next == 2);
+    final nextReduce = next == 0;
+    final nextUltra = next == 2;
+    if (reduceTransparency == nextReduce && ultraGlass == nextUltra) return;
+    reduceTransparency = nextReduce;
+    ultraGlass = nextUltra;
+    _prefs?.setBool(_kReduceTransparency, nextReduce);
+    _prefs?.setBool(_kUltraGlass, nextUltra);
+    _notify();
   }
 
   void setFixedNavBar(bool value) {
@@ -866,13 +897,6 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  void setRouteMode(RouteMode mode) {
-    if (busy) throw StateError('请先停止模拟再改变路线方式');
-    engine.routeMode = mode;
-    saveSettings();
-    _notify();
-  }
-
   void applyJoystickStep(
     double bearingDegrees,
     double intensity, {
@@ -996,6 +1020,8 @@ class AppState extends ChangeNotifier {
     previewSelectedRoute = true;
     message = null;
     _tickCount = 0;
+    // 从定点起点切入路线移动时重置步数时间窗起点，避免把起点等待时长算进步频记录区间。
+    _resetHealthAnchor(resetWritten: false);
     saveSettings();
     await NativeBridge.tryCall('mockSetRoute', _nativeRoutePayload());
     final first = await NativeBridge.mockPush(
@@ -1138,6 +1164,7 @@ class AppState extends ChangeNotifier {
     _lastRunNotified = false;
     _tickCount = 0;
     _pendingImmediatePush = false;
+    _resetHealthAnchor(resetWritten: true);
     await NativeBridge.tryCall('mockSetRoute', _nativeRoutePayload());
     // 首次定位点必须在 startSimulation 返回成功之前送进系统，并携带 prime 标记触发起点强锁定脉冲。
     final first = await NativeBridge.mockPush(
@@ -1200,7 +1227,6 @@ class AppState extends ChangeNotifier {
       sensorWaveRevision++;
       _tickCount++;
       if (_tickCount % 4 == 0) _publishStepBridge();
-      if (_tickCount % 20 == 0 && engine.running) saveSettings();
       if (!engine.running) await _finishRun();
       // 4 次/秒的 tick 不再每次都通知全树；界面时间、进度按秒刷新即可。
       if (_tickCount % 4 == 0) _notify();
@@ -1222,6 +1248,12 @@ class AppState extends ChangeNotifier {
     if (!running) return;
     engine.togglePause(_now());
     unawaited(_syncOverlayState());
+    if (engine.userPaused) {
+      // 暂停前立刻把已产生的步数冲刷入库，避免暂停时段被拉长算进下一条步频记录。
+      unawaited(_flushHealthSteps(force: true));
+    } else {
+      _resetHealthAnchor(resetWritten: false);
+    }
     // 立即同步暂停状态到步频桥，避免目标应用在暂停后继续收到模拟步态。
     _publishStepBridge();
     // Publish speed=0 immediately instead of waiting for the next timer tick.
@@ -1245,7 +1277,24 @@ class AppState extends ChangeNotifier {
     _generation++;
     _pendingImmediatePush = false;
     final wasRunning = engine.running;
-    if (wasRunning) engine.stop();
+    if (wasRunning && !engine.fixedMode && !engine.userPaused) {
+      // 悬浮窗后台停止前先同步原生后台服务推进的距离与步数，避免丢失后台步数。
+      final prog = await NativeBridge.tryCall('mockRouteProgress');
+      if (!_disposed && prog is Map) {
+        final advanced = (prog['advanced'] as num?)?.toDouble() ?? 0.0;
+        if (advanced > 0.5) {
+          engine.syncFromBackground(
+            traveledMeters:
+                (prog['traveled'] as num?)?.toDouble() ?? engine.traveled,
+            reversingState: prog['reversing'] == true,
+            completedLaps: (prog['laps'] as num?)?.toInt() ?? engine.laps,
+            addedDistance: advanced,
+            now: _now(),
+          );
+        }
+      }
+    }
+    if (engine.running) engine.stop();
     if (wasRunning || !_lastRunNotified) {
       await _finishRun();
     } else if (native['mockActive'] == true) {
@@ -1539,20 +1588,65 @@ class AppState extends ChangeNotifier {
 
   void setHealthWrite(bool value) {
     healthWrite = value;
+    _healthWriteConfigured = true;
+    _healthAutoEnablePending = value;
     _prefs?.setBool(_kHealthWrite, value);
     _healthSession++;
-    _healthLastMs = 0;
-    _healthLastSteps = 0;
+    _healthLastMs = DateTime.now().millisecondsSinceEpoch;
+    _healthLastSteps = engine.totalStepsIntValue();
     _healthWriting = false;
+    if (value && healthGranted && _pendingHealthSegments.isNotEmpty) {
+      unawaited(_retryPendingHealthSegments());
+    }
     _notify();
   }
 
+  void _resetHealthAnchor({required bool resetWritten}) {
+    _healthLastMs = DateTime.now().millisecondsSinceEpoch;
+    _healthLastSteps = engine.totalStepsIntValue();
+    if (resetWritten) {
+      healthWrittenSteps = 0;
+      healthLastError = null;
+    }
+  }
+
   Future<Map<String, dynamic>> requestHealthPermission() async {
+    _healthAutoEnablePending = true;
     final raw = await NativeBridge.tryCall('healthRequestPermission');
     await refreshStatus();
     await refreshHealthState();
     if (raw is Map) return Map<String, dynamic>.from(raw);
     return {'ok': raw == true};
+  }
+
+  /// 写入一条 10 步测试记录（含步频），用于验证 Health Connect 通道已真正打通。
+  Future<Map<String, dynamic>> testHealthWrite() async {
+    if (!healthGranted) {
+      return {'ok': false, 'error': '请先授权 Health Connect 步数权限'};
+    }
+    final endMs = DateTime.now().millisecondsSinceEpoch;
+    final startMs = endMs - 4000;
+    final cadence = engine.cadence.clamp(100.0, 260.0);
+    final outcome = await _invokeHealthWrite(
+      steps: 10,
+      startMs: startMs,
+      endMs: endMs,
+      cadence: cadence,
+    );
+    if (outcome.ok) {
+      healthWrittenSteps += 10;
+      healthLastError = null;
+      if (!healthWrite) {
+        healthWrite = true;
+        _healthWriteConfigured = true;
+        _prefs?.setBool(_kHealthWrite, true);
+      }
+      _notify();
+      return {'ok': true, 'steps': 10, 'cadence': cadence};
+    }
+    healthLastError = outcome.error ?? '写入失败';
+    _notify();
+    return {'ok': false, 'error': healthLastError};
   }
 
   /// 对外共享的步频快照：暂停或静止（含定点/起点等待）时不输出步频，
@@ -1582,8 +1676,83 @@ class AppState extends ChangeNotifier {
     unawaited(_flushHealthSteps(force: false));
   }
 
-  /// 批量写入 Health Connect（每 15 秒或满 25 步写一条记录，结束时强制冲刷），
-  /// 避免每秒频繁写碎片记录；仅在原生返回成功时推进游标，失败时下次合并重试。
+  Future<({bool ok, String? error})> _invokeHealthWrite({
+    required int steps,
+    required int startMs,
+    required int endMs,
+    required double cadence,
+  }) async {
+    final res = await NativeBridge.tryCall('healthWriteSteps', {
+      'steps': steps,
+      'startMs': startMs,
+      'endMs': endMs,
+      'cadence': cadence,
+    });
+    if (res == true) return (ok: true, error: null);
+    if (res is Map) {
+      if (res['ok'] == true) return (ok: true, error: null);
+      final err = res['error']?.toString();
+      return (ok: false, error: (err == null || err.isEmpty) ? '写入失败' : err);
+    }
+    return (ok: false, error: '健康连接未响应');
+  }
+
+  void _enqueuePendingHealthSegment(
+    ({int steps, int startMs, int endMs, double cadence}) seg,
+  ) {
+    if (_pendingHealthSegments.length >= 64) {
+      final last = _pendingHealthSegments.removeLast();
+      _pendingHealthSegments.add((
+        steps: last.steps + seg.steps,
+        startMs: last.startMs,
+        endMs: seg.endMs,
+        cadence: seg.cadence,
+      ));
+      return;
+    }
+    _pendingHealthSegments.add(seg);
+  }
+
+  /// 切回前台或下次成功写入时补写此前因后台限制失败的 Health Connect 步数分段。
+  Future<void> _retryPendingHealthSegments() async {
+    if (!healthWrite ||
+        !healthGranted ||
+        _healthWriting ||
+        _disposed ||
+        _pendingHealthSegments.isEmpty) {
+      return;
+    }
+    _healthWriting = true;
+    var changed = false;
+    try {
+      while (_pendingHealthSegments.isNotEmpty && !_disposed) {
+        final seg = _pendingHealthSegments.first;
+        final outcome = await _invokeHealthWrite(
+          steps: seg.steps,
+          startMs: seg.startMs,
+          endMs: seg.endMs,
+          cadence: seg.cadence,
+        );
+        if (_disposed) return;
+        if (outcome.ok) {
+          _pendingHealthSegments.removeAt(0);
+          healthWrittenSteps += seg.steps;
+          healthLastError = null;
+          changed = true;
+        } else {
+          healthLastError = outcome.error;
+          changed = true;
+          break;
+        }
+      }
+    } finally {
+      _healthWriting = false;
+      if (changed && !_disposed) _notify();
+    }
+  }
+
+  /// 批量写入 Health Connect（每 10 秒或满 20 步写一条含步频的记录，暂停/结束时强制冲刷）；
+  /// 写入失败（如系统限制后台写入）时保留在待补写队列，回到前台后自动补写，不丢步数。
   Future<void> _flushHealthSteps({required bool force}) async {
     if (!healthWrite || !healthGranted || _healthWriting || _disposed) return;
     final steps = engine.totalStepsIntValue();
@@ -1600,25 +1769,55 @@ class AppState extends ChangeNotifier {
     }
     final delta = steps - _healthLastSteps;
     final elapsedMs = now - _healthLastMs;
-    if (delta <= 0 || elapsedMs <= 0) return;
-    if (!force && delta < 25 && elapsedMs < 15000) return;
-    final session = _healthSession;
-    final startMs = _healthLastMs;
-    _healthWriting = true;
-    try {
-      final res = await NativeBridge.tryCall('healthWriteSteps', {
-        'steps': delta,
-        'startMs': startMs,
-        'endMs': now,
-      });
-      if (!_disposed && session == _healthSession && res == true) {
-        _healthLastMs = now;
-        _healthLastSteps = steps;
+    if (delta <= 0 || (!force && elapsedMs <= 0)) {
+      if (force && _pendingHealthSegments.isNotEmpty) {
+        await _retryPendingHealthSegments();
       }
+      return;
+    }
+    if (!force && delta < 20 && elapsedMs < 10000) return;
+    final session = _healthSession;
+    final cadence = engine.effectiveCadence();
+    final int startMs = elapsedMs > 0
+        ? _healthLastMs
+        : now -
+              math.max<int>(
+                1000,
+                (delta * 60000 / math.max(cadence, 60.0)).round(),
+              );
+    _healthLastMs = now;
+    _healthLastSteps = steps;
+    _healthWriting = true;
+    var ok = false;
+    try {
+      final outcome = await _invokeHealthWrite(
+        steps: delta,
+        startMs: startMs,
+        endMs: now,
+        cadence: cadence,
+      );
+      if (_disposed || session != _healthSession) return;
+      if (outcome.ok) {
+        ok = true;
+        healthWrittenSteps += delta;
+        healthLastError = null;
+      } else {
+        healthLastError = outcome.error;
+        _enqueuePendingHealthSegment((
+          steps: delta,
+          startMs: startMs,
+          endMs: now,
+          cadence: cadence,
+        ));
+      }
+      _notify();
     } finally {
       if (session == _healthSession) {
         _healthWriting = false;
       }
+    }
+    if (ok && _pendingHealthSegments.isNotEmpty) {
+      await _retryPendingHealthSegments();
     }
   }
 
@@ -1649,7 +1848,6 @@ class AppState extends ChangeNotifier {
   }
 
   double get routeLength => engine.routeLength;
-  double get speedPace => engine.speed;
   String get formattedCoordinate {
     if (!showingTarget && realLocation != null) {
       final p = realLocation!;

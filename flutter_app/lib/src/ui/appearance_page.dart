@@ -12,6 +12,34 @@ class AppearancePage extends StatelessWidget {
   final AppState state;
   const AppearancePage({super.key, required this.state});
 
+  Widget _segmentSection(
+    BuildContext context, {
+    required String title,
+    required List<(int, String)> segments,
+    required int value,
+    required ValueChanged<int> onChanged,
+  }) => generateSection(
+    title: title,
+    items: [
+      PrismGroupedCard(
+        padding: EdgeInsets.fromLTRB(
+          context.listInsets.leading,
+          14,
+          context.listInsets.trailing,
+          14,
+        ),
+        child: SegmentedControl<int>(
+          segments: segments,
+          value: value,
+          onChanged: (v) {
+            triggerPrismHaptic(state);
+            onChanged(v);
+          },
+        ),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     return PrismScaffold(
@@ -28,47 +56,19 @@ class AppearancePage extends StatelessWidget {
             includeDockInset: false,
             children: [
               _PreviewCard(state: state),
-              generateSection(
+              _segmentSection(
+                context,
                 title: '主题模式',
-                items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      14,
-                      context.listInsets.trailing,
-                      14,
-                    ),
-                    child: SegmentedControl<int>(
-                      segments: const [(0, '自动'), (1, '浅色'), (2, '深色')],
-                      value: state.themeModeIndex,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state);
-                        state.setThemeModeIndex(v);
-                      },
-                    ),
-                  ),
-                ],
+                segments: const [(0, '自动'), (1, '浅色'), (2, '深色')],
+                value: state.themeModeIndex,
+                onChanged: state.setThemeModeIndex,
               ),
-              generateSection(
+              _segmentSection(
+                context,
                 title: '纯黑模式',
-                items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      14,
-                      context.listInsets.trailing,
-                      14,
-                    ),
-                    child: SegmentedControl<int>(
-                      segments: const [(0, '标准'), (1, '纯黑')],
-                      value: state.pureBlackDark ? 1 : 0,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state);
-                        state.setPureBlackDark(v == 1);
-                      },
-                    ),
-                  ),
-                ],
+                segments: const [(0, '标准'), (1, '纯黑')],
+                value: state.pureBlackDark ? 1 : 0,
+                onChanged: (v) => state.setPureBlackDark(v == 1),
               ),
               generateSection(
                 title: '主题色彩',
@@ -119,68 +119,26 @@ class AppearancePage extends StatelessWidget {
                   ),
                 ],
               ),
-              generateSection(
+              _segmentSection(
+                context,
                 title: '底栏',
-                items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      14,
-                      context.listInsets.trailing,
-                      14,
-                    ),
-                    child: SegmentedControl<int>(
-                      segments: const [(0, '悬浮'), (1, '固定')],
-                      value: state.fixedNavBar ? 1 : 0,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state);
-                        state.setFixedNavBar(v == 1);
-                      },
-                    ),
-                  ),
-                ],
+                segments: const [(0, '悬浮'), (1, '固定')],
+                value: state.fixedNavBar ? 1 : 0,
+                onChanged: (v) => state.setFixedNavBar(v == 1),
               ),
-              generateSection(
+              _segmentSection(
+                context,
                 title: '选项卡动画',
-                items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      14,
-                      context.listInsets.trailing,
-                      14,
-                    ),
-                    child: SegmentedControl<int>(
-                      segments: const [(0, '淡入'), (1, '滑动')],
-                      value: state.tabTransitionIndex,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state);
-                        state.setTabTransitionIndex(v);
-                      },
-                    ),
-                  ),
-                ],
+                segments: const [(0, '淡入'), (1, '滑动')],
+                value: state.tabTransitionIndex,
+                onChanged: state.setTabTransitionIndex,
               ),
-              generateSection(
+              _segmentSection(
+                context,
                 title: '液态玻璃',
-                items: [
-                  PrismGroupedCard(
-                    padding: EdgeInsets.fromLTRB(
-                      context.listInsets.leading,
-                      14,
-                      context.listInsets.trailing,
-                      14,
-                    ),
-                    child: SegmentedControl<int>(
-                      segments: const [(0, '无'), (1, '标准'), (2, '极致')],
-                      value: state.glassLevel,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state);
-                        state.setGlassLevel(v);
-                      },
-                    ),
-                  ),
-                ],
+                segments: const [(0, '无'), (1, '标准'), (2, '极致')],
+                value: state.glassLevel,
+                onChanged: state.setGlassLevel,
               ),
               generateSection(
                 title: '文本缩放',

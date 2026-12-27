@@ -476,11 +476,11 @@ class _NfcPageState extends State<NfcPage> {
                 color: cs.successContainer,
                 foregroundColor: cs.onSuccessContainer,
               ),
-            PopupAnchor(
-              bare: true,
-              placement: PopupPlacement.overAnchorEnd,
-              targetBuilder: (open) => ElasticPress(
-                child: IconButton(
+            ElasticPress(
+              child: PopupAnchor(
+                bare: true,
+                placement: PopupPlacement.overAnchorEnd,
+                targetBuilder: (open) => IconButton(
                   tooltip: '更多',
                   onPressed: open,
                   icon: GlyphIcon(
@@ -489,8 +489,9 @@ class _NfcPageState extends State<NfcPage> {
                     color: cs.onSurfaceVariant,
                   ),
                 ),
+                popupBuilder: (_) =>
+                    PopupMenu(items: _menuItems(card, active)),
               ),
-              popupBuilder: (_) => PopupMenu(items: _menuItems(card, active)),
             ),
           ],
         ),

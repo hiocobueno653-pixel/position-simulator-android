@@ -468,10 +468,4 @@ abstract final class AppGlyphs {
     ], role: GlyphRole.line),
   ]);
 
-  /// 纯黑深色 / 月亮
-  static const moon = Glyph([
-    GlyphPath(
-      'M18.8 14.4 C17.6 15.1 16.2 15.4 14.7 15.4 C10.8 15.4 7.7 12.3 7.7 8.4 C7.7 6.9 8.1 5.5 8.8 4.4 C6 5.5 4.2 8.2 4.2 11.4 C4.2 15.6 7.6 19 11.8 19 C15 19 17.7 17.1 18.8 14.4 Z',
-    ),
-  ]);
 }

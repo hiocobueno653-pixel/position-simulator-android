@@ -351,8 +351,10 @@ class PrismScrollBody extends StatelessWidget {
   }
 }
 
-/// 只在页面处于当前路由且所在标签页激活时监听 AppState，防止后台页面因高频模拟 tick 无谓重建。
-class AppStateListener extends StatelessWidget {
+/// 只在页面处于当前路由且所在标签页激活时响应 AppState 通知，防止后台页面因高频模拟 tick 无谓重建。
+/// 始终保持同一子树结构（不通过条件包裹切换节点类型），避免弹窗、抽屉、二级页或切 Tab 导致
+/// 页面重建、滚动位置重置、`PopupAnchor` 锚点丢失或地图视图重载。
+class AppStateListener extends StatefulWidget {
   final AppState state;
   final WidgetBuilder builder;
 
@@ -363,15 +365,47 @@ class AppStateListener extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final current = ModalRoute.of(context)?.isCurrent ?? true;
-    final active = PageActivityScope.isActiveOf(context) && current;
-    if (!active) return builder(context);
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) => builder(context),
-    );
+  State<AppStateListener> createState() => _AppStateListenerState();
+}
+
+class _AppStateListenerState extends State<AppStateListener> {
+  bool _active = true;
+
+  void _onState() {
+    if (!mounted || !_active) return;
+    setState(() {});
   }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state.addListener(_onState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.of(context)?.isCurrent ?? true;
+    _active = PageActivityScope.isActiveOf(context) && current;
+  }
+
+  @override
+  void didUpdateWidget(covariant AppStateListener oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) {
+      oldWidget.state.removeListener(_onState);
+      widget.state.addListener(_onState);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.state.removeListener(_onState);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
 }
 
 /// 兼容 `generateSection` / `generateGroup` 分组圆角与像素对齐分割线的卡片容器。
@@ -850,7 +884,7 @@ class PrismGlassRow extends StatelessWidget {
 /// 基于 `prism_ui` 原生 `PopupAnchor` + `PopupValueText` + `Glyphs.picker` 的内联下拉选择行：
 /// 右侧选择按钮采用 iOS 27 液态玻璃水滴变形弹出与回弹收起动画，支持按住滑动松手直选，
 /// 点按整行或右侧选择按钮均可展开。
-class PrismPickRow extends StatelessWidget {
+class PrismPickRow extends StatefulWidget {
   final String title;
   final String value;
   final List<String> options;
@@ -871,16 +905,22 @@ class PrismPickRow extends StatelessWidget {
   });
 
   @override
+  State<PrismPickRow> createState() => _PrismPickRowState();
+}
+
+class _PrismPickRowState extends State<PrismPickRow> {
+  PopupOpen? _openMenu;
+
+  @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    PopupOpen? openMenu;
-    final picker = PopupAnchor(
-      bare: true,
-      placement: PopupPlacement.overAnchorEnd,
-      targetBuilder: (open) {
-        openMenu = open;
-        return ElasticPress(
-          child: TextButton(
+    final picker = ElasticPress(
+      child: PopupAnchor(
+        bare: true,
+        placement: PopupPlacement.overAnchorEnd,
+        targetBuilder: (open) {
+          _openMenu = open;
+          return TextButton(
             onPressed: open,
             style: ButtonStyle.from(
               foregroundColor: cs.onSurfaceVariant,
@@ -893,7 +933,7 @@ class PrismPickRow extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 PopupValueText(
-                  value,
+                  widget.value,
                   alignment: AlignmentDirectional.centerEnd,
                 ),
                 const SizedBox(width: 4),
@@ -904,25 +944,27 @@ class PrismPickRow extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        );
-      },
-      popupBuilder: (_) => PopupMenu(
-        items: [
-          for (var i = 0; i < options.length; i++)
-            PopupMenuItem(
-              label: options[i],
-              checked: i == current,
-              onPressed: () => onPick(i),
-            ),
-        ],
+          );
+        },
+        popupBuilder: (_) => PopupMenu(
+          items: [
+            for (var i = 0; i < widget.options.length; i++)
+              PopupMenuItem(
+                label: widget.options[i],
+                checked: i == widget.current,
+                onPressed: () => widget.onPick(i),
+              ),
+          ],
+        ),
       ),
     );
     return PrismRowCard(
-      leading: glyph == null ? null : GlyphBadge(glyph: glyph!, tone: tone),
-      title: title,
+      leading: widget.glyph == null
+          ? null
+          : GlyphBadge(glyph: widget.glyph!, tone: widget.tone),
+      title: widget.title,
       trailing: picker,
-      onPressed: () => openMenu?.call(),
+      onPressed: () => _openMenu?.call(),
     );
   }
 }
