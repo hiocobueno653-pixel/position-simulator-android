@@ -699,6 +699,47 @@ void main() {
     state.dispose();
   });
 
+  testWidgets('route more menu delete asks for confirmation and removes the route', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState(autoLocate: false);
+    await state.init();
+    state.saveRoute('操场环线', [
+      Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+      Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+    ]);
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('路线').last);
+    await tester.pumpAndSettle();
+    // 行尾「更多」菜单由 PopupAnchor 弹出，菜单项回调必须使用仍挂载的页面 context。
+    await tester.tap(find.byTooltip('更多').first);
+    await tester.pumpAndSettle();
+
+    // 菜单最多显示 7.5 行，删除路线位于末尾，先滚动到可见再点击。
+    await tester.ensureVisible(find.text('删除路线'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除路线'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('确定要删除「操场环线」吗？此操作无法撤销。'), findsOneWidget);
+    expect(find.byType(PopupMenuCard), findsNothing);
+    expect(state.routes.length, 1);
+
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+
+    expect(state.routes, isEmpty);
+    expect(find.text('操场环线'), findsNothing);
+    expect(find.text('暂无已保存路线'), findsOneWidget);
+    state.dispose();
+  });
+
   testWidgets('tall route more menu fits inside short viewport without clipping', (
     tester,
   ) async {
