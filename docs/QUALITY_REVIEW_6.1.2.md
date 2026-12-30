@@ -22,4 +22,6 @@
 
 - 本地：`flutter analyze --no-pub` 无问题；`flutter test --no-pub` 全部通过（共 124 个测试，其中 `review_fixes_test.dart` 33 个）。
 - Kotlin 原生无改动；GitHub Actions 仍会重新编译 Kotlin、运行 21 个原生单元测试、构建签名 APK 并执行脚本校验。
+- GitHub Actions 验证运行 [52863969614](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/runs/52863969614)（`workflow_dispatch`，分支 `fix/quality-review-6.1.2`）：**全部步骤通过**——Flutter analyze + 124 个测试、Kotlin 编译 + 21 个原生单元测试、debug/release/arm64-v8a 签名构建、APK 脚本校验 `version 6.1.2 / code 60102`、通用包 ABI `arm64-v8a, armeabi-v7a, x86_64`、地图渲染库 `arm64-v8a, armeabi-v7a`、`map_key_configured: false`、`apksigner` v2 签名通过、`zipalign -c -P 16 4` 通过。
+- 正式发布：合并到 `main` 并推送标签 `v6.1.2`，由 `.github/workflows/flutter.yml` 创建 GitHub Release `WaySpace v6.1.2`（通用 release APK、arm64-v8a release APK、debug APK、`SHA256SUMS.txt`）。发布产物未下载到本地。
 - 真机 NFC/高德/Health Connect/悬浮窗与真机性能仍未验证（与 6.1.1 记录相同）。
