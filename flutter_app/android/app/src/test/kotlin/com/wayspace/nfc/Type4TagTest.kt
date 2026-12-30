@@ -17,7 +17,8 @@ class Type4TagTest {
     @Test fun capabilityContainerDeclaresSafeFrameSizeAndCapacity() {
         val tag = Type4Tag({ NdefCodec.text("hello") })
         tag.process(selectApp)
-        val ccRead = tag.process(selectCc)
+        tag.process(selectCc)
+        val ccRead = tag.process(hex("00B000000F"))
         assertEquals("9000", status(ccRead))
         val cc = ccRead.dropLast(2).toByteArray()
         assertEquals(15, cc.size) // CCLEN 与实际长度一致
@@ -70,6 +71,7 @@ class Type4TagTest {
         tag.process(selectApp)
         assertEquals("6986", status(tag.process(hex("00B0000002"))))
         assertEquals("6A82", status(tag.process(hex("00A4000C02E199"))))
+        tag.process(selectNdef)
         assertEquals("6B00", status(tag.process(hex("00B07FFF01"))))
     }
 
@@ -92,7 +94,8 @@ class Type4TagTest {
         tag.process(selectApp)
         assertEquals("9000", status(tag.process(selectNdef)))
         tag.reset()
-        assertEquals("6986", status(tag.process(selectNdef)))
+        assertEquals("6985", status(tag.process(selectNdef)))
+        assertEquals("6986", status(tag.process(hex("00B0000002"))))
         enabled = false
         assertEquals("6985", status(tag.process(selectApp)))
     }
@@ -101,6 +104,7 @@ class Type4TagTest {
         var value = "first"
         val tag = Type4Tag({ NdefCodec.text(value) })
         tag.process(selectApp)
+        tag.process(selectNdef)
         value = "second"
         val read = tag.process(hex("00B000020C")).dropLast(2).toByteArray()
         assertEquals("first", String(read.copyOfRange(read.size - 5, read.size)))

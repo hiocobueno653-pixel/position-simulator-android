@@ -56,16 +56,24 @@ class HceController(private val backend: HceBackend) {
 
     private fun restore(previous: HceSnapshot) {
         if (previous.enabled && previous.message != null) {
+            val current = backend.snapshot()
+            val alreadyPrevious =
+                current.enabled &&
+                    current.cardId == previous.cardId &&
+                    current.message?.contentEquals(previous.message) == true
+            if (alreadyPrevious) {
+                // 落盘失败后磁盘仍保持启用前的旧内容：无需重写，重新注册首选服务即可。
+                backend.registerPreferred()
+                return
+            }
             if (backend.activate(previous.message, previous.cardId)) {
                 backend.registerPreferred()
-            } else {
-                backend.unregisterPreferred()
-                backend.deactivate()
+                return
             }
-        } else {
-            backend.unregisterPreferred()
-            backend.deactivate()
         }
+        // 无法恢复到启用前状态：明确同步为未启用，避免留下半启用或错卡状态。
+        backend.unregisterPreferred()
+        backend.deactivate()
     }
 
     private fun result(ok: Boolean, error: String?): Map<String, Any?> {

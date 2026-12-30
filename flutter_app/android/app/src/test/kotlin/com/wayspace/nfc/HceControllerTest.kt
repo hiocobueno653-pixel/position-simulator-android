@@ -104,8 +104,33 @@ class HceControllerTest {
         val result = controller.enable(bytesB, "card-b")
         assertEquals(false, result["ok"])
         assertTrue((result["error"] as String).contains("无法保存"))
+        // 磁盘仍完整保留启用前的 A 卡：状态不变并继续如实报告 A 在模拟。
         assertEquals("card-a", result["cardId"])
+        assertEquals(true, result["active"])
+        assertEquals(true, result["preferred"])
         assertArrayEquals(bytesA, backend.snap.message)
+    }
+
+    @Test fun failedPersistenceAfterPartialWriteEndsInactiveRatherThanFakeActive() {
+        val backend = FakeBackend()
+        val controller = HceController(backend)
+        controller.enable(bytesA, "card-a")
+        // 模拟 commit 失败但内存已被改成 B，且随后回滚写 A 也失败：必须明确同步为未启用。
+        val partial = object : HceBackend by backend {
+            override fun activate(bytes: ByteArray, cardId: String): Boolean {
+                if (cardId == "card-b") {
+                    backend.snap = HceSnapshot(true, bytes.copyOf(), cardId)
+                }
+                return false
+            }
+        }
+        val result = HceController(partial).enable(bytesB, "card-b")
+        assertEquals(false, result["ok"])
+        assertEquals(false, result["active"])
+        assertEquals("", result["cardId"])
+        assertEquals(false, result["preferred"])
+        assertFalse(backend.snap.enabled)
+        assertEquals(null, backend.snap.message)
     }
 
     @Test fun failedPersistenceWhenInactiveEndsInactive() {
