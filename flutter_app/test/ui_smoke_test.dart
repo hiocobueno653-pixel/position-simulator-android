@@ -699,7 +699,7 @@ void main() {
     state.dispose();
   });
 
-  testWidgets('route more menu delete asks for confirmation and removes the route', (
+  testWidgets('route more menu actions still work after the popup has closed', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 800);
@@ -717,18 +717,23 @@ void main() {
 
     await tester.tap(find.text('路线').last);
     await tester.pumpAndSettle();
-    // 行尾「更多」菜单由 PopupAnchor 弹出，菜单项回调必须使用仍挂载的页面 context。
     await tester.tap(find.byTooltip('更多').first);
     await tester.pumpAndSettle();
 
-    // 菜单最多显示 7.5 行，删除路线位于末尾，先滚动到可见再点击。
-    await tester.ensureVisible(find.text('删除路线'));
+    // 行尾「更多」菜单由 PopupAnchor 弹出。真机上它的菜单项回调在收起动画结束、
+    // 弹窗子树卸载之后才执行；widget 测试的 pump 会在两帧阶段之间提前冲刷微任务，
+    // 掩盖失效的弹窗 context，所以这里先等弹窗完全关闭，再直接触发菜单项回调。
+    final menu = tester.widget<PopupMenu>(find.byType(PopupMenu));
+    final delete = menu.items.firstWhere((item) => item.label == '删除路线');
+    await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除路线'));
+    expect(find.byType(PopupMenu), findsNothing);
+    expect(find.byType(PopupMenuCard), findsNothing);
+
+    delete.onPressed!();
     await tester.pumpAndSettle();
 
     expect(find.text('确定要删除「操场环线」吗？此操作无法撤销。'), findsOneWidget);
-    expect(find.byType(PopupMenuCard), findsNothing);
     expect(state.routes.length, 1);
 
     await tester.tap(find.text('删除'));
