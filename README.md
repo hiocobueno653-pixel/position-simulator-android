@@ -31,7 +31,7 @@ WaySpace（位置模拟）：Android 8.0+ 位置模拟与 NFC 工具（包名 `c
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
 - 选点自动查询地面海拔，路线中插值；可手动覆盖。查询失败会明确提示，保留手动值。
 - 路线库（收藏、搜索、备注、复制、翻转、路线详情页）、GPX 文件导入／导出（含海拔）、本地运行记录（设置 → 数据与隐私 → 运行记录，单条删除前确认）与 CSV 导出。
-- 高德地图设置独立成页：本机 Key 状态、包名／SHA1 绑定信息一键复制、Key 录入校验、清除 Key、隐私同意与撤回。
+- 高德地图设置独立成页：本机 Key 状态、包名／SHA1 绑定信息一键复制、Key 录入校验、清除 Key、隐私同意与撤回；保存 Key 后若尚未同意隐私说明会自动弹出隐私协议表单。
 - Prism UI 界面：`PrismApp` / `PrismScaffold` / `NavigationDock` / `NavigationSidebar` / `ConnectedButtonGroup` / `ProportionBar` / `LineChart` / `EmptyIllustration` / `showFormSheet` / `ContextMenuRegion` / `GlyphBadge` / `GlyphTone` 与 GLSL 液态玻璃，支持浅色／深色／跟随系统、纯黑 OLED、4 套色彩风格（鲜明／浸染／柔和／纯净）、8 款主题主色与玻璃渲染精度切换。
 
 第三方应用可能使用自己的网络定位、缓存或拒绝 Android 模拟位置；系统成功回读不代表所有第三方应用都会采用。本应用保留标准 Mock 标记，不提供绕过机制。

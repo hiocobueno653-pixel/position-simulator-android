@@ -51,6 +51,17 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
     _key.clear();
     HapticFeedback.lightImpact();
     showPrismBanner(context, '高德 Key 已保存', level: BannerLevel.success);
+    // 填写 Key 后若尚未同意隐私说明，自动弹出高德地图隐私协议；同意后地图立即生效。
+    if (!settings.consent && mounted) {
+      await requestMapConsent(context, settings);
+      if (settings.consent && mounted) {
+        showPrismBanner(
+          context,
+          '已同意高德隐私说明，地图已启用',
+          level: BannerLevel.success,
+        );
+      }
+    }
   }
 
   void _copyBinding() {

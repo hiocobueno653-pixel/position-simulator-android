@@ -449,6 +449,77 @@ void main() {
     },
   );
 
+  testWidgets('saving an Amap key without privacy consent automatically opens the consent sheet', (
+    tester,
+  ) async {
+    var savedKey = '';
+    var consent = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          Map<String, dynamic> config() => {
+            'consent': consent,
+            'hasKey': savedKey.length == 32,
+            'keyHint': savedKey.length == 32
+                ? '${savedKey.substring(0, 4)}••••${savedKey.substring(28)}'
+                : '',
+            'package': 'com.wayspace',
+            'sha1': 'AA:BB:CC',
+          };
+          switch (call.method) {
+            case 'amapConfig':
+              return config();
+            case 'amapSetKey':
+              savedKey = '${call.arguments ?? ''}';
+              return config();
+            case 'amapSetConsent':
+              consent = call.arguments == true;
+              return config();
+            default:
+              return true;
+          }
+        });
+
+    tester.view.physicalSize = const Size(360, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState(autoLocate: false);
+    await state.init();
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('高德地图设置'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('高德地图设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('本机 Key：未配置（需自行填写）'), findsOneWidget);
+
+    const validKey = '0123456789abcdef0123456789abcdef';
+    await tester.enterText(find.byType(TextField), validKey);
+    await tester.tap(find.text('保存 Key'));
+    await tester.pumpAndSettle();
+    expect(savedKey, validKey);
+    expect(state.maps.hasKey, isTrue);
+    expect(state.maps.consent, isFalse);
+
+    // 保存 Key 后自动弹出高德隐私协议，同意后地图立即启用
+    expect(find.text('使用高德地图'), findsOneWidget);
+    expect(find.text('地图服务与隐私说明'), findsOneWidget);
+    await tester.tap(find.text('同意并继续'));
+    await tester.pumpAndSettle();
+    expect(consent, isTrue);
+    expect(state.maps.consent, isTrue);
+    expect(state.maps.ready, isTrue);
+    expect(find.text('地图服务与隐私说明'), findsNothing);
+    state.dispose();
+  });
+
   test(
     'stepSpeedPreset cycles through presets and responds to overlay speed events',
     () async {
