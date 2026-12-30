@@ -1088,21 +1088,32 @@ void main() {
     expect(find.text('图书馆定点'), findsOneWidget);
     expect(find.byType(SearchField), findsNothing);
     expect(find.byTooltip('搜索路线'), findsOneWidget);
+    expect(find.byTooltip('新建路线'), findsOneWidget);
 
-    // 点顶栏搜索图标展开搜索框，输入后即时过滤
+    // 点顶栏搜索图标：顶栏整体切换为搜索框 + 关闭按钮，标题与新建按钮暂时隐藏；
+    // 切换过程使用 prism_ui 原生 FadeThroughBox 过渡动画。
     await tester.tap(find.byTooltip('搜索路线'));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    expect(find.byType(FadeThroughBox), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.byType(SearchField), findsOneWidget);
+    // 搜索框位于顶栏内（屏幕顶部），而不是单独占用列表区域的一行
+    expect(tester.getRect(find.byType(SearchField)).bottom, lessThan(72));
     expect(find.byTooltip('关闭搜索'), findsOneWidget);
+    expect(find.byTooltip('搜索路线'), findsNothing);
+    expect(find.byTooltip('新建路线'), findsNothing);
     await tester.enterText(find.byType(TextField), '公园');
     await tester.pumpAndSettle();
     expect(find.text('操场环线'), findsOneWidget);
     expect(find.text('图书馆定点'), findsNothing);
 
-    // 再次点按关闭搜索：收起搜索框并清空关键词
+    // 点右上角关闭按钮：恢复原顶栏并清空关键词
     await tester.tap(find.byTooltip('关闭搜索'));
     await tester.pumpAndSettle();
     expect(find.byType(SearchField), findsNothing);
+    expect(find.byTooltip('搜索路线'), findsOneWidget);
+    expect(find.byTooltip('新建路线'), findsOneWidget);
     expect(find.text('图书馆定点'), findsOneWidget);
     state.dispose();
   });

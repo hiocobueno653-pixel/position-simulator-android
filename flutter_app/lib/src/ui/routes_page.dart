@@ -103,116 +103,142 @@ class _RoutesPageState extends State<RoutesPage> {
 
   @override
   Widget build(BuildContext context) {
-    return PrismScaffold(
-      bar: buildPrismBar(
-        title: '路线',
-        actions: [
-          AppBarActionButton(
-            data: IconButtonData(
-              glyph: Glyphs.search,
-              tooltip: _searching ? '关闭搜索' : '搜索路线',
-              isSelected: _searching,
-              onPressed: _toggleSearch,
+    // 搜索态：顶栏整体切换为搜索输入框 + 关闭按钮（标题、新建等按钮暂时隐藏），
+    // 关闭后恢复原顶栏并清空关键词；列表区域不再额外插入搜索行。
+    // 两种顶栏使用同一个 FadeThroughBox（transitionKey），切换时播放 prism_ui
+    // 原生 shared-axis 淡出淡入过渡动画。
+    final bar = _searching
+        ? buildPrismBar(
+            title: '',
+            transitionKey: const ValueKey('routes-search'),
+            titleWidget: SearchField(
+              controller: _search,
+              focusNode: _searchFocus,
+              autofocus: true,
+              fill: SurfaceLevel.card.colorOf(context.colorScheme),
+              hintText: '搜索路线名称或备注',
+              onChanged: (_) => setState(() {}),
             ),
-          ),
-          AppBarActionButton(
-            data: IconButtonData(
-              glyph: AppGlyphs.add,
-              tooltip: '新建路线',
-              onPressed: () => _newMap(context),
-              menuItems: () => [
-                PopupMenuItem(
-                  label: '地图新建路线',
-                  glyph: AppGlyphs.map,
-                  onPressed: () => _newMap(context),
-                ),
-                PopupMenuItem(
-                  label: '坐标新建定点',
-                  glyph: AppGlyphs.compass,
-                  onPressed: () => _newByCoord(context),
-                ),
-                PopupMenuItem(
-                  label: '导入 GPX 文件',
-                  glyph: AppGlyphs.importDoc,
-                  section: const PopupMenuSection(),
-                  onPressed: () => _importGpx(context),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      body: AppStateListener(
-        state: state,
-        builder: (context) {
-          final cs = context.colorScheme;
-          final routes = state.filterRoutes(
-            _search.text,
-            favoritesOnly: _filter == 1,
-            fixedOnly: _filter == 3 ? true : (_filter == 2 ? false : null),
-          );
-          final isFiltering = _search.text.trim().isNotEmpty || _filter != 0;
-          return PrismScrollBody(
-            children: [
-              if (_searching) ...[
-                SearchField(
-                  controller: _search,
-                  focusNode: _searchFocus,
-                  autofocus: true,
-                  fill: SurfaceLevel.card.colorOf(cs),
-                  hintText: '搜索路线名称或备注',
-                  onChanged: (_) => setState(() {}),
-                ),
-                const SizedBox(height: 8),
-              ],
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: segmentedControlOverhangY / 2,
-                ),
-                child: SegmentedControl<int>(
-                  segments: const [(0, '全部'), (1, '收藏'), (2, '路线'), (3, '定点')],
-                  value: _filter,
-                  onChanged: (v) {
-                    triggerPrismHaptic(state);
-                    setState(() => _filter = v);
-                  },
+            actions: [
+              AppBarActionButton(
+                data: IconButtonData(
+                  glyph: Glyphs.close,
+                  tooltip: '关闭搜索',
+                  onPressed: _toggleSearch,
                 ),
               ),
-              const SizedBox(height: 14),
-              if (routes.isEmpty)
-                PrismEmptyCard(
-                  illustration: isFiltering
-                      ? Illustration.search
-                      : AppIllustration.route,
-                  title: isFiltering ? '没有匹配的路线' : '暂无已保存路线',
-                  description: isFiltering
-                      ? '试试清空搜索关键词或切换其他筛选分类。'
-                      : '在地图上点选路径可保存为循环路线，单个点位自动保存为定点位置。',
-                  action: isFiltering
-                      ? TonalButton(
-                          label: '重置筛选',
-                          onPressed: () {
-                            _search.clear();
-                            setState(() => _filter = 0);
-                          },
-                        )
-                      : TonalButton(
-                          glyph: AppGlyphs.map,
-                          label: '地图新建',
-                          onPressed: () => _newMap(context),
-                        ),
-                )
-              else
-                generateSection(
-                  title: '已保存（${routes.length}）',
-                  atTop: true,
-                  last: true,
-                  footer: '点按切换 · 长按或 ⋯ 更多操作',
-                  items: [for (final r in routes) _routeRow(context, r)],
+            ],
+          )
+        : buildPrismBar(
+            title: '路线',
+            transitionKey: const ValueKey('routes-normal'),
+            actions: [
+              AppBarActionButton(
+                data: IconButtonData(
+                  glyph: Glyphs.search,
+                  tooltip: '搜索路线',
+                  onPressed: _toggleSearch,
                 ),
+              ),
+              AppBarActionButton(
+                data: IconButtonData(
+                  glyph: AppGlyphs.add,
+                  tooltip: '新建路线',
+                  onPressed: () => _newMap(context),
+                  menuItems: () => [
+                    PopupMenuItem(
+                      label: '地图新建路线',
+                      glyph: AppGlyphs.map,
+                      onPressed: () => _newMap(context),
+                    ),
+                    PopupMenuItem(
+                      label: '坐标新建定点',
+                      glyph: AppGlyphs.compass,
+                      onPressed: () => _newByCoord(context),
+                    ),
+                    PopupMenuItem(
+                      label: '导入 GPX 文件',
+                      glyph: AppGlyphs.importDoc,
+                      section: const PopupMenuSection(),
+                      onPressed: () => _importGpx(context),
+                    ),
+                  ],
+                ),
+              ),
             ],
           );
-        },
+    return PopScope(
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _searching) _toggleSearch();
+      },
+      child: PrismScaffold(
+        bar: bar,
+        body: AppStateListener(
+          state: state,
+          builder: (context) {
+            final routes = state.filterRoutes(
+              _search.text,
+              favoritesOnly: _filter == 1,
+              fixedOnly: _filter == 3 ? true : (_filter == 2 ? false : null),
+            );
+            final isFiltering = _search.text.trim().isNotEmpty || _filter != 0;
+            return PrismScrollBody(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: segmentedControlOverhangY / 2,
+                  ),
+                  child: SegmentedControl<int>(
+                    segments: const [
+                      (0, '全部'),
+                      (1, '收藏'),
+                      (2, '路线'),
+                      (3, '定点'),
+                    ],
+                    value: _filter,
+                    onChanged: (v) {
+                      triggerPrismHaptic(state);
+                      setState(() => _filter = v);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (routes.isEmpty)
+                  PrismEmptyCard(
+                    illustration: isFiltering
+                        ? Illustration.search
+                        : AppIllustration.route,
+                    title: isFiltering ? '没有匹配的路线' : '暂无已保存路线',
+                    description: isFiltering
+                        ? '试试清空搜索关键词或切换其他筛选分类。'
+                        : '在地图上点选路径可保存为循环路线，单个点位自动保存为定点位置。',
+                    action: isFiltering
+                        ? TonalButton(
+                            label: '重置筛选',
+                            onPressed: () {
+                              _search.clear();
+                              setState(() => _filter = 0);
+                            },
+                          )
+                        : TonalButton(
+                            glyph: AppGlyphs.map,
+                            label: '地图新建',
+                            onPressed: () => _newMap(context),
+                          ),
+                  )
+                else
+                  generateSection(
+                    title: '已保存（${routes.length}）',
+                    atTop: true,
+                    last: true,
+                    footer: '点按切换 · 长按或 ⋯ 更多操作',
+                    items: [for (final r in routes) _routeRow(context, r)],
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -299,7 +325,8 @@ class _RoutesPageState extends State<RoutesPage> {
                     color: cs.onSurfaceVariant,
                   ),
                 ),
-                popupBuilder: (_) => PopupMenu(items: _menuItemsFor(context, r)),
+                popupBuilder: (_) =>
+                    PopupMenu(items: _menuItemsFor(context, r)),
               ),
             ),
           ],
