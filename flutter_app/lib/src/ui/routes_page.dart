@@ -13,6 +13,7 @@ import 'coordinate_dialog.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'route_actions.dart';
+import 'routes_search_bar.dart';
 
 /// 路线库页面：原生 `SearchField` + `SegmentedControl` + `ContextMenuRegion` + `EmptyIllustration`。
 class RoutesPage extends StatefulWidget {
@@ -37,19 +38,23 @@ class _RoutesPageState extends State<RoutesPage> {
     super.dispose();
   }
 
-  void _toggleSearch() {
+  void _openSearch() {
+    if (_searching) return;
     triggerPrismHaptic(state);
-    setState(() {
-      _searching = !_searching;
-      if (!_searching) _search.clear();
+    setState(() => _searching = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
     });
-    if (_searching) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _searchFocus.requestFocus();
-      });
-    } else {
-      _searchFocus.unfocus();
-    }
+  }
+
+  void _closeSearch() {
+    if (!_searching) return;
+    triggerPrismHaptic(state);
+    _searchFocus.unfocus();
+    setState(() {
+      _searching = false;
+      _search.clear();
+    });
   }
 
   /// 菜单项统一使用页面行的 context：PopupAnchor 的菜单项在收起动画结束、
@@ -103,74 +108,70 @@ class _RoutesPageState extends State<RoutesPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 搜索态：顶栏整体切换为搜索输入框 + 关闭按钮（标题、新建等按钮暂时隐藏），
-    // 关闭后恢复原顶栏并清空关键词；列表区域不再额外插入搜索行。
-    // 两种顶栏使用同一个 FadeThroughBox（transitionKey），切换时播放 prism_ui
-    // 原生 shared-axis 淡出淡入过渡动画。
-    final bar = _searching
-        ? buildPrismBar(
-            title: '',
-            transitionKey: const ValueKey('routes-search'),
-            titleWidget: SearchField(
-              controller: _search,
-              focusNode: _searchFocus,
-              autofocus: true,
-              fill: SurfaceLevel.card.colorOf(context.colorScheme),
-              hintText: '搜索路线名称或备注',
-              onChanged: (_) => setState(() {}),
+    // 顶栏在「标题 + 搜索/新建」与「搜索胶囊 + 关闭」之间做连续形变过渡
+    // （RoutesSearchBar，基于 prism_ui 的 GooSurface / GooPane 与弹簧曲线）；
+    // 列表区域不额外占用搜索行。
+    final pageContext = context;
+    final glass = LiquidGlassScope.of(pageContext);
+    Widget themedAction(Widget action) => TonalButtonTheme(
+      glass: glass,
+      size: TonalButtonSize.bar,
+      child: ElasticPress(child: action),
+    );
+    final bar = buildPrismCustomBar(
+      listenable: state,
+      builder: (context) => AppBar(
+        titleSpacing: 0,
+        title: RoutesSearchBar(
+          controller: _search,
+          focusNode: _searchFocus,
+          onChanged: (_) => setState(() {}),
+          active: _searching,
+          onOpenSearch: _openSearch,
+          onCloseSearch: _closeSearch,
+          searchAction: themedAction(
+            AppBarActionButton(
+              data: IconButtonData(
+                glyph: Glyphs.search,
+                tooltip: '搜索路线',
+                onPressed: _openSearch,
+              ),
             ),
-            actions: [
-              AppBarActionButton(
-                data: IconButtonData(
-                  glyph: Glyphs.close,
-                  tooltip: '关闭搜索',
-                  onPressed: _toggleSearch,
-                ),
+          ),
+          addAction: themedAction(
+            AppBarActionButton(
+              data: IconButtonData(
+                glyph: AppGlyphs.add,
+                tooltip: '新建路线',
+                onPressed: () => _newMap(pageContext),
+                menuItems: () => [
+                  PopupMenuItem(
+                    label: '地图新建路线',
+                    glyph: AppGlyphs.map,
+                    onPressed: () => _newMap(pageContext),
+                  ),
+                  PopupMenuItem(
+                    label: '坐标新建定点',
+                    glyph: AppGlyphs.compass,
+                    onPressed: () => _newByCoord(pageContext),
+                  ),
+                  PopupMenuItem(
+                    label: '导入 GPX 文件',
+                    glyph: AppGlyphs.importDoc,
+                    section: const PopupMenuSection(),
+                    onPressed: () => _importGpx(pageContext),
+                  ),
+                ],
               ),
-            ],
-          )
-        : buildPrismBar(
-            title: '路线',
-            transitionKey: const ValueKey('routes-normal'),
-            actions: [
-              AppBarActionButton(
-                data: IconButtonData(
-                  glyph: Glyphs.search,
-                  tooltip: '搜索路线',
-                  onPressed: _toggleSearch,
-                ),
-              ),
-              AppBarActionButton(
-                data: IconButtonData(
-                  glyph: AppGlyphs.add,
-                  tooltip: '新建路线',
-                  onPressed: () => _newMap(context),
-                  menuItems: () => [
-                    PopupMenuItem(
-                      label: '地图新建路线',
-                      glyph: AppGlyphs.map,
-                      onPressed: () => _newMap(context),
-                    ),
-                    PopupMenuItem(
-                      label: '坐标新建定点',
-                      glyph: AppGlyphs.compass,
-                      onPressed: () => _newByCoord(context),
-                    ),
-                    PopupMenuItem(
-                      label: '导入 GPX 文件',
-                      glyph: AppGlyphs.importDoc,
-                      section: const PopupMenuSection(),
-                      onPressed: () => _importGpx(context),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
+            ),
+          ),
+        ),
+      ),
+    );
     return PopScope(
       canPop: !_searching,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _searching) _toggleSearch();
+        if (!didPop && _searching) _closeSearch();
       },
       child: PrismScaffold(
         bar: bar,

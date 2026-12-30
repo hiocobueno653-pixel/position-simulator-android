@@ -184,13 +184,8 @@ Future<T?> pushPrismPage<T>(BuildContext context, Widget page) =>
 /// 通用顶部悬浮 `ScaffoldBar` 构造器。
 /// 使用 `prism_ui` 原生 `LiquidGlassGroup`、`TonalButtonTheme(glass: ...)`、`TonalButtonGroup`、
 /// `genActions`、`appBarActionInset` 与可选 `LoadingBar`，与页面列表边距精确对齐。
-///
-/// 传入 [transitionKey] 时，顶栏内容会包在 prism_ui 原生 `FadeThroughBox`
-/// （shared-axis 淡出淡入 + 缩放）中；key 变化即自动播放过渡，玻璃浮层与高度保持不变。
 ScaffoldBar buildPrismBar({
   required String title,
-  Widget? titleWidget,
-  Key? transitionKey,
   Widget? leading,
   List<Widget> actions = const [],
   bool groupActions = false,
@@ -238,29 +233,36 @@ ScaffoldBar buildPrismBar({
           ),
       ], edge: AppBarActionEdge.container);
     }
-    final appBar = AppBar(
-      leading: barLeading,
-      title: titleWidget ?? Text(title),
-      titleTextStyle: rootPage
-          ? AppTextStyle.pageTitle
-                .of(context, emphasized: true)
-                .copyWith(color: cs.onSurface)
-          : AppTextStyle.title3
-                .of(context, emphasized: true)
-                .copyWith(color: cs.onSurface),
-      titleSpacing: leading == null ? appBarActionInset(context, compact) : 0,
-      actions: barActions,
-      centerTitle: centerTitle,
-    );
     return LiquidGlassGroup(
-      child: transitionKey == null
-          ? appBar
-          : FadeThroughBox(
-              alignment: AlignmentDirectional.centerStart,
-              child: KeyedSubtree(key: transitionKey, child: appBar),
-            ),
+      child: AppBar(
+        leading: barLeading,
+        title: Text(title),
+        titleTextStyle: rootPage
+            ? AppTextStyle.pageTitle
+                  .of(context, emphasized: true)
+                  .copyWith(color: cs.onSurface)
+            : AppTextStyle.title3
+                  .of(context, emphasized: true)
+                  .copyWith(color: cs.onSurface),
+        titleSpacing: leading == null ? appBarActionInset(context, compact) : 0,
+        actions: barActions,
+        centerTitle: centerTitle,
+      ),
     );
   },
+);
+
+/// 自定义顶栏：保留与 [buildPrismBar] 相同的 `ScaffoldBar` + `LiquidGlassGroup` 外壳，
+/// 由 [builder] 返回完整的 `AppBar` 内容，用于需要连续形变动画的顶栏（如路线页搜索）。
+ScaffoldBar buildPrismCustomBar({
+  required WidgetBuilder builder,
+  Listenable? listenable,
+  ValueListenable<bool>? loading,
+}) => ScaffoldBar(
+  isCompact: false,
+  listenable: listenable ?? const _StaticListenable(),
+  loading: loading ?? const _StaticBoolListenable(false),
+  builder: (context) => LiquidGlassGroup(child: builder(context)),
 );
 
 /// 紧凑表单抽屉（`showFormSheet` / `showSheet`）专用的顶部工具栏。

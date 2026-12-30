@@ -1091,11 +1091,12 @@ void main() {
     expect(find.byTooltip('新建路线'), findsOneWidget);
 
     // 点顶栏搜索图标：顶栏整体切换为搜索框 + 关闭按钮，标题与新建按钮暂时隐藏；
-    // 切换过程使用 prism_ui 原生 FadeThroughBox 过渡动画。
+    // 切换过程使用 prism_ui 原生 GooSurface / GooPane 做粘连融合的形变动画。
     await tester.tap(find.byTooltip('搜索路线'));
-    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
     expect(tester.binding.transientCallbackCount, greaterThan(0));
-    expect(find.byType(FadeThroughBox), findsOneWidget);
+    expect(find.byType(GooSurface), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.byType(SearchField), findsOneWidget);
     // 搜索框位于顶栏内（屏幕顶部），而不是单独占用列表区域的一行
