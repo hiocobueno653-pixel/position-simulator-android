@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -8,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../core/nfc_card.dart';
 import '../state/app_state.dart';
 import 'nfc_actions.dart';
+import 'nfc_card_detail_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -305,7 +305,7 @@ class _NfcPageState extends State<NfcPage> {
 
   Future<void> _runCard(NfcCard card) async {
     final handled = await runNfcCardWithFeedback(context, state, card);
-    if (!handled && mounted) _showCardDetail(card);
+    if (!handled && mounted) _openCardDetail(card);
   }
 
   Future<void> _deleteCard(NfcCard card) async {
@@ -317,89 +317,15 @@ class _NfcPageState extends State<NfcPage> {
       destructive: true,
     );
     if (!ok || !mounted) return;
+    triggerPrismHaptic(state, selection: false);
     state.deleteNfcCard(card.id);
+    showPrismBanner(context, '已删除「${card.name}」');
   }
 
-  Future<void> _showCardDetail(NfcCard card) async {
-    final active = state.nfcHceCardId == card.id;
-    await showFormSheet<void>(
-      context: context,
-      builder: (ctx) {
-        final cs = ctx.colorScheme;
-        return PrismScaffold(
-          bar: buildPrismSheetBar(
-            title: card.name,
-            actions: [prismCloseButton(ctx)],
-          ),
-          body: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              ctx.listInsets.margin,
-              sheetBodyTopPadding(ctx),
-              ctx.listInsets.margin,
-              MediaQuery.paddingOf(ctx).bottom + 24,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final kind in card.records.map((r) => r.label).toSet())
-                      TonalChip(
-                        label: kind,
-                        color: cs.primaryContainer,
-                        foregroundColor: cs.onPrimaryContainer,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    TonalButton(
-                      glyph: AppGlyphs.copy,
-                      label: '复制摘要',
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: card.summary));
-                        Navigator.of(ctx).pop();
-                        showPrismBanner(
-                          context,
-                          '已复制卡片摘要',
-                          level: BannerLevel.success,
-                        );
-                      },
-                    ),
-                    TonalButton(
-                      glyph: AppGlyphs.nfc,
-                      label: active ? '停止手机模拟' : '手机模拟（HCE）',
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _toggleHce(card);
-                      },
-                    ),
-                  ],
-                ),
-                if (card.canAutoRun) ...[
-                  const SizedBox(height: 12),
-                  PrismActionButton(
-                    label: '立即运行跳转',
-                    glyph: AppGlyphs.play,
-                    backgroundColor: cs.primary,
-                    foregroundColor: cs.onPrimary,
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _runCard(card);
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
-    );
+  /// 卡片详情改为独立二级页：完整 NDEF 内容、HCE 开关与运行 / 重命名 / 删除都在页面内完成。
+  void _openCardDetail(NfcCard card) {
+    triggerPrismHaptic(state);
+    pushPrismPage(context, NfcCardDetailPage(state: state, cardId: card.id));
   }
 
   Future<void> _renameCard(NfcCard card) async {
@@ -409,7 +335,10 @@ class _NfcPageState extends State<NfcPage> {
       initial: card.name,
       hint: '输入名称',
     );
-    if (name != null) state.renameNfcCard(card.id, name);
+    if (name != null && mounted) {
+      state.renameNfcCard(card.id, name);
+      showPrismBanner(context, '已重命名为「$name」', level: BannerLevel.success);
+    }
   }
 
   Future<void> _toggleHce(NfcCard card) async {
@@ -433,6 +362,11 @@ class _NfcPageState extends State<NfcPage> {
   }
 
   List<PopupMenuItem> _menuItems(NfcCard card, bool active) => [
+    PopupMenuItem(
+      label: '卡片详情',
+      glyph: AppGlyphs.info,
+      onPressed: () => _openCardDetail(card),
+    ),
     PopupMenuItem(
       label: '重命名',
       glyph: AppGlyphs.edit,

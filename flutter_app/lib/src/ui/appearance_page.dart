@@ -6,7 +6,7 @@ import '../state/app_state.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 二级页「主题」：实时预览、主题模式、纯黑模式、主题色彩（含自定义颜色）、配色风格、
+/// 二级页「外观与主题」：实时预览、主题模式、纯黑模式、主题色彩（含自定义颜色）、配色风格、
 /// 底栏样式、选项卡动画、液态玻璃、文本缩放与触感反馈。
 class AppearancePage extends StatelessWidget {
   final AppState state;
@@ -44,7 +44,7 @@ class AppearancePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return PrismScaffold(
       bar: buildPrismBar(
-        title: '主题',
+        title: '外观与主题',
         rootPage: false,
         leading: prismBackButton(context),
       ),

@@ -694,13 +694,14 @@ class PrismActionButton extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (loading) ...[
-          ActivityIndicator(size: 16, color: cs.onSurface.opacity38),
+          ActivityIndicator(size: 16, color: fg.opacity38),
           const SizedBox(width: 8),
-          const Flexible(
+          Flexible(
             child: Text(
-              '启动中…',
+              label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              softWrap: false,
             ),
           ),
         ] else ...[
@@ -1233,14 +1234,16 @@ class PrismRowCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (valueText != null)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: valueMaxWidth),
-              child: Text(
-                valueText!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.listValueStyle.copyWith(
-                  color: valueColor ?? cs.onSurfaceVariant,
+            Flexible(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: valueMaxWidth),
+                child: Text(
+                  valueText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.listValueStyle.copyWith(
+                    color: valueColor ?? cs.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),

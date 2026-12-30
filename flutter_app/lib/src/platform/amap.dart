@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models.dart';
+import '../ui/amap_settings_page.dart';
 import '../ui/prism_glyphs.dart';
 import '../ui/prism_kit.dart';
 import 'native_bridge.dart';
@@ -478,148 +479,14 @@ Future<void> requestMapConsent(
   if (agreed == true) await settings.setConsent(true);
 }
 
+/// 打开「高德地图设置」二级页面（Key 状态、包名 / SHA1、Key 录入与隐私授权）。
 Future<void> showAmapSettings(
   BuildContext context,
   AmapSettings settings,
 ) async {
   await settings.refresh();
   if (!context.mounted) return;
-  final key = TextEditingController();
-  String? error;
-  var obscure = true;
-  final pkg = '${settings.config['package'] ?? ''}';
-  final sha1 = '${settings.config['sha1'] ?? ''}';
-  await showFloatingDialog<void>(
-    context: context,
-    child: StatefulBuilder(
-      builder: (ctx, setS) {
-        final cs = ctx.colorScheme;
-        return AlertDialog(
-          title: '高德地图设置',
-          hasFields: true,
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('关闭'),
-            ),
-            TextButton(
-              onPressed: () async {
-                final trimmed = key.text.trim();
-                if (!RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(trimmed)) {
-                  setS(() => error = '请输入有效的 32 位高德 Android SDK Key');
-                  return;
-                }
-                await settings.setKey(trimmed);
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-              child: const Text('保存 Key'),
-            ),
-          ],
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Surface(
-                color: ctx.raisedSurfaceLevel.colorOf(cs),
-                shape: AppShape.md,
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        settings.hasKey
-                            ? '本机 Key：已配置${settings.keyHint.isEmpty ? '' : '（${settings.keyHint}）'}'
-                            : '本机 Key：未配置（需自行填写）',
-                        style: AppTextStyle.footnote
-                            .of(ctx, emphasized: true)
-                            .copyWith(
-                              color: settings.hasKey ? cs.success : cs.warning,
-                            ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '包名：$pkg\nSHA1：$sha1',
-                        style: AppTextStyle.caption1
-                            .of(ctx)
-                            .copyWith(color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: key,
-                obscureText: obscure,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  hintText: '高德 Android SDK Key（32 位）',
-                  errorText: error,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 4,
-                runSpacing: 2,
-                children: [
-                  TextButton(
-                    onPressed: () => setS(() => obscure = !obscure),
-                    child: Text(obscure ? '显示 Key' : '隐藏 Key'),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      Clipboard.setData(
-                        ClipboardData(text: '包名：$pkg\nSHA1：$sha1'),
-                      );
-                      showPrismBanner(
-                        ctx,
-                        '已复制包名与 SHA1',
-                        level: BannerLevel.success,
-                      );
-                    },
-                    child: const Text('复制包名/SHA1'),
-                  ),
-                  TextButton(
-                    onPressed: () => NativeBridge.call(
-                      'openUrl',
-                      'https://lbs.amap.com/api/android-sdk/guide/create-project/get-key/',
-                    ),
-                    child: const Text('申请指南'),
-                  ),
-                  if (settings.hasKey)
-                    TextButton(
-                      onPressed: () async {
-                        await settings.setKey('');
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                      },
-                      style: ButtonStyle(
-                        foregroundColor: WidgetStatePropertyAll(cs.destructive),
-                      ),
-                      child: const Text('清除 Key'),
-                    ),
-                  TextButton(
-                    onPressed: () async {
-                      await settings.setConsent(!settings.consent);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                    child: Text(settings.consent ? '撤回隐私同意' : '同意隐私说明'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '本应用不内置 Key，仅保存在本机。请在高德开放平台创建 Android 平台 Key 并绑定上方包名与 SHA1。',
-                style: AppTextStyle.caption1
-                    .of(ctx)
-                    .copyWith(color: cs.onSurfaceVariant),
-              ),
-            ],
-          ),
-        );
-      },
-    ),
+  await Navigator.of(context, rootNavigator: true).push<void>(
+    CardPageRoute<void>(builder: (_) => AmapSettingsPage(settings: settings)),
   );
-  WidgetsBinding.instance.addPostFrameCallback((_) => key.dispose());
 }

@@ -68,7 +68,8 @@ class HistoryPage extends StatelessWidget {
           ];
           return PrismScrollBody(
             children: [
-              Card(
+              if (state.records.isNotEmpty) ...[
+                Card(
                 inert: true,
                 radius: AppCorner.xl,
                 padding: const EdgeInsets.all(18),
@@ -182,8 +183,9 @@ class HistoryPage extends StatelessWidget {
                     ],
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
+                ),
+                const SizedBox(height: 14),
+              ],
               if (state.records.isEmpty)
                 const PrismEmptyCard(
                   illustration: AppIllustration.history,
@@ -261,10 +263,7 @@ class HistoryPage extends StatelessWidget {
           glyph: AppGlyphs.trash,
           danger: true,
           section: const PopupMenuSection(),
-          onPressed: () {
-            triggerPrismHaptic(state);
-            state.deleteRecord(r.id);
-          },
+          onPressed: () => _confirmDeleteRecord(context, r),
         ),
       ],
       child: PrismGroupedCard(
@@ -291,10 +290,7 @@ class HistoryPage extends StatelessWidget {
                 ElasticPress(
                   child: IconButton(
                     tooltip: '删除记录',
-                    onPressed: () {
-                      triggerPrismHaptic(state);
-                      state.deleteRecord(r.id);
-                    },
+                    onPressed: () => _confirmDeleteRecord(context, r),
                     icon: GlyphIcon(
                       AppGlyphs.trash,
                       size: 17,
@@ -353,6 +349,23 @@ class HistoryPage extends StatelessWidget {
         showPrismBanner(context, '导出失败：$e', level: BannerLevel.error);
       }
     }
+  }
+
+  /// 单条记录删除前确认，避免误触导致数据不可恢复。
+  Future<void> _confirmDeleteRecord(BuildContext context, RunRecord r) async {
+    triggerPrismHaptic(state);
+    final name = r.routeName.isEmpty ? '未命名路线' : r.routeName;
+    final ok = await showPrismConfirmDialog(
+      context,
+      title: '删除这条记录？',
+      message: '确定删除「$name」的这条运行记录吗？此操作无法撤销。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return;
+    triggerPrismHaptic(state, selection: false);
+    state.deleteRecord(r.id);
+    showPrismBanner(context, '已删除运行记录');
   }
 
   Future<void> _clearAll(BuildContext context) async {

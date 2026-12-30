@@ -12,6 +12,8 @@ import 'amap_editor_page.dart';
 import 'coordinate_dialog.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
+import 'route_actions.dart';
+import 'route_detail_page.dart';
 
 /// 路线库页面：原生 `SearchField` + `SegmentedControl` + `ContextMenuRegion` + `EmptyIllustration`。
 class RoutesPage extends StatefulWidget {
@@ -33,50 +35,62 @@ class _RoutesPageState extends State<RoutesPage> {
     super.dispose();
   }
 
+  void _openDetail(BuildContext context, SavedRoute r) {
+    triggerPrismHaptic(state);
+    pushPrismPage(context, RouteDetailPage(state: state, routeId: r.id));
+  }
+
+  /// 菜单项统一使用页面行的 context：PopupAnchor 的菜单项在收起动画结束、
+  /// 弹窗子树卸载后才执行回调，弹窗自己的 ctx 此时已失效，会导致操作无反应。
   List<PopupMenuItem> _menuItemsFor(BuildContext context, SavedRoute r) => [
+    PopupMenuItem(
+      label: '路线详情',
+      glyph: AppGlyphs.info,
+      onPressed: () => _openDetail(context, r),
+    ),
     PopupMenuItem(
       label: '地图编辑',
       glyph: AppGlyphs.map,
-      onPressed: () => _editMap(context, r),
+      onPressed: () => editRouteOnMap(context, state, r),
     ),
     PopupMenuItem(
       label: '重命名',
       glyph: AppGlyphs.edit,
-      onPressed: () => _renameRoute(context, r),
+      onPressed: () => renameRoute(context, state, r),
     ),
     PopupMenuItem(
       label: '编辑备注',
       glyph: AppGlyphs.compass,
-      onPressed: () => _editNote(context, r),
+      onPressed: () => editRouteNote(context, state, r),
     ),
     PopupMenuItem(
       label: r.favorite ? '取消收藏' : '设为收藏',
       glyph: AppGlyphs.star,
-      onPressed: () => state.toggleFavoriteRoute(r.id),
+      onPressed: () => toggleRouteFavorite(context, state, r),
     ),
     PopupMenuItem(
       label: '复制路线',
       glyph: AppGlyphs.copy,
       section: const PopupMenuSection(),
-      onPressed: () => _duplicateRoute(context, r),
+      onPressed: () => duplicateRoute(context, state, r),
     ),
     if (!r.isFixedPoint)
       PopupMenuItem(
         label: '翻转路线顺序',
         glyph: AppGlyphs.swap,
-        onPressed: () => _reverseRoute(context, r),
+        onPressed: () => reverseRoute(context, state, r),
       ),
     PopupMenuItem(
       label: '导出 GPX',
       glyph: AppGlyphs.exportDoc,
-      onPressed: () => _exportGpx(context, r),
+      onPressed: () => exportRouteGpx(context, state, r),
     ),
     PopupMenuItem(
       label: '删除路线',
       glyph: AppGlyphs.trash,
       danger: true,
       section: const PopupMenuSection(),
-      onPressed: () => _deleteRoute(context, r),
+      onPressed: () => deleteRoute(context, state, r),
     ),
   ];
 
@@ -174,7 +188,7 @@ class _RoutesPageState extends State<RoutesPage> {
                   title: '已保存（${routes.length}）',
                   atTop: true,
                   last: true,
-                  footer: '点按切换 · 长按更多操作',
+                  footer: '点按切换 · 长按或 ⋯ 更多操作',
                   items: [for (final r in routes) _routeRow(context, r)],
                 ),
             ],
@@ -243,7 +257,7 @@ class _RoutesPageState extends State<RoutesPage> {
                 tooltip: r.favorite ? '取消收藏' : '收藏',
                 onPressed: () {
                   triggerPrismHaptic(state);
-                  state.toggleFavoriteRoute(r.id);
+                  toggleRouteFavorite(context, state, r);
                 },
                 icon: GlyphIcon(
                   AppGlyphs.star,
@@ -298,35 +312,6 @@ class _RoutesPageState extends State<RoutesPage> {
     }
   }
 
-  Future<void> _editMap(BuildContext context, SavedRoute r) async {
-    if (state.busy) {
-      showPrismBanner(context, '请先停止模拟再编辑路线', level: BannerLevel.warning);
-      return;
-    }
-    final res = await pushPrismPage<({String name, List<Coord> points})>(
-      context,
-      AmapEditorPage(state: state, initial: r.points, initialName: r.name),
-    );
-    if (res == null || !context.mounted) return;
-    try {
-      final saved = state.saveRoute(
-        res.name,
-        res.points,
-        id: r.id,
-        favorite: r.favorite,
-        note: r.note,
-      );
-      if (state.selectedId == saved.id) state.selectRoute(saved);
-      showPrismBanner(
-        context,
-        '已更新「${saved.name}」',
-        level: BannerLevel.success,
-      );
-    } catch (e) {
-      showPrismBanner(context, '$e', level: BannerLevel.error);
-    }
-  }
-
   Future<void> _newByCoord(BuildContext context) async {
     if (state.busy) {
       showPrismBanner(context, '请先停止模拟再新建定点', level: BannerLevel.warning);
@@ -357,92 +342,6 @@ class _RoutesPageState extends State<RoutesPage> {
     }
   }
 
-  Future<void> _renameRoute(BuildContext context, SavedRoute r) async {
-    if (state.busy) {
-      showPrismBanner(context, '请先停止模拟再编辑路线', level: BannerLevel.warning);
-      return;
-    }
-    final next = await showPrismTextDialog(
-      context,
-      title: '重命名路线',
-      initial: r.name,
-      hint: '路线名称',
-    );
-    if (next == null || !context.mounted) return;
-    state.saveRoute(
-      next,
-      r.points,
-      id: r.id,
-      favorite: r.favorite,
-      note: r.note,
-    );
-    showPrismBanner(context, '已重命名为「$next」', level: BannerLevel.success);
-  }
-
-  Future<void> _editNote(BuildContext context, SavedRoute r) async {
-    if (state.busy) {
-      showPrismBanner(context, '请先停止模拟再编辑备注', level: BannerLevel.warning);
-      return;
-    }
-    final next = await showPrismTextDialog(
-      context,
-      title: '编辑路线备注',
-      initial: r.note,
-      hint: '例如：东操场 400m 标准跑道',
-      allowEmpty: true,
-    );
-    if (next == null || !context.mounted) return;
-    state.saveRoute(
-      r.name,
-      r.points,
-      id: r.id,
-      favorite: r.favorite,
-      note: next,
-    );
-    showPrismBanner(context, '备注已更新', level: BannerLevel.success);
-  }
-
-  void _duplicateRoute(BuildContext context, SavedRoute r) {
-    try {
-      final copy = state.duplicateRoute(r.id);
-      if (copy != null) {
-        showPrismBanner(
-          context,
-          '已复制「${copy.name}」',
-          level: BannerLevel.success,
-        );
-      }
-    } catch (e) {
-      showPrismBanner(context, '$e', level: BannerLevel.warning);
-    }
-  }
-
-  void _reverseRoute(BuildContext context, SavedRoute r) {
-    try {
-      state.reverseRoute(r.id);
-      showPrismBanner(context, '已翻转「${r.name}」顺序', level: BannerLevel.success);
-    } catch (e) {
-      showPrismBanner(context, '$e', level: BannerLevel.warning);
-    }
-  }
-
-  Future<void> _deleteRoute(BuildContext context, SavedRoute r) async {
-    if (state.busy) {
-      showPrismBanner(context, '请先停止模拟再删除路线', level: BannerLevel.warning);
-      return;
-    }
-    final ok = await showPrismConfirmDialog(
-      context,
-      title: '删除路线',
-      message: '确定要删除「${r.name}」吗？此操作无法撤销。',
-      confirmLabel: '删除',
-      destructive: true,
-    );
-    if (!ok || !context.mounted) return;
-    state.deleteRoute(r.id);
-    showPrismBanner(context, '已删除「${r.name}」');
-  }
-
   Future<void> _importGpx(BuildContext context) async {
     if (state.busy) {
       showPrismBanner(context, '请先停止模拟再导入 GPX', level: BannerLevel.warning);
@@ -456,34 +355,12 @@ class _RoutesPageState extends State<RoutesPage> {
       state.selectRoute(saved);
       showPrismBanner(
         context,
-        '已导入「${saved.name}」（${saved.points.length} 点）',
+        '已导入「${saved.name}」（${parsed.points.length} 点）',
         level: BannerLevel.success,
       );
     } catch (e) {
       if (context.mounted) {
         showPrismBanner(context, '导入失败：$e', level: BannerLevel.error);
-      }
-    }
-  }
-
-  Future<void> _exportGpx(BuildContext context, SavedRoute r) async {
-    try {
-      final xml = GpxFiles.export(r.name, r.points);
-      final ok = await NativeBridge.call('saveDocument', {
-        'name': '${r.name}.gpx',
-        'mime': 'application/gpx+xml',
-        'content': xml,
-      });
-      if (ok == true && context.mounted) {
-        showPrismBanner(
-          context,
-          '已导出「${r.name}.gpx」',
-          level: BannerLevel.success,
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        showPrismBanner(context, '导出失败：$e', level: BannerLevel.error);
       }
     }
   }

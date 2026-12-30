@@ -9,17 +9,14 @@ import 'package:prism_ui/prism_ui.dart';
 import '../core/models.dart';
 import '../platform/amap.dart';
 import '../state/app_state.dart';
-import 'motion_settings_page.dart';
 import 'nfc_actions.dart';
-import 'permissions_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
-import 'sensors_page.dart';
 import 'setup_guide.dart';
 
-/// 一级页「开始」：一张主控制卡承载状态、主按钮、速度档位；其余内容按使用顺序
-/// 简短排列（NFC 快捷运行 → 地图 → 更多）。准备项只在顶部用一行提示，完整清单在
-/// 「使用说明」抽屉里，避免重复显示。
+/// 一级页「开始」：专注运行控制。
+/// 一张主控制卡承载状态、主按钮、速度档位；其下按使用顺序排列
+/// 地图预览与 NFC 快捷运行。配置类入口统一收在「设置」页，首页不再重复。
 class ConsolePage extends StatelessWidget {
   final AppState state;
   final ValueChanged<int> onSelectTab;
@@ -94,7 +91,6 @@ class ConsolePage extends StatelessWidget {
                   const SizedBox(height: 10),
                   _nfcQuickSection(context),
                 ],
-                _moreSection(context),
               ],
             );
           },
@@ -456,6 +452,16 @@ class ConsolePage extends StatelessWidget {
                   label: '定点微调',
                   onPressed: () => _showJoystickSheet(context),
                 ),
+              ] else if (!running && !bgMock && e.routeSize == 0) ...[
+                const SizedBox(width: 8),
+                TonalButton(
+                  glyph: AppGlyphs.routePath,
+                  label: '选择路线',
+                  onPressed: () {
+                    triggerPrismHaptic(state);
+                    onSelectTab(2);
+                  },
+                ),
               ],
             ],
           ),
@@ -698,71 +704,6 @@ class ConsolePage extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-
-  // ---------------- 更多 ----------------
-
-  Widget _moreSection(BuildContext context) {
-    final e = state.engine;
-    final cs = context.colorScheme;
-    final missing = pendingSetupTitles(state).length;
-    final columns = MediaQuery.sizeOf(context).width >= 780 ? 4 : 2;
-    return generateSection(
-      title: '更多',
-      last: true,
-      items: [
-        PrismTileGrid(
-          columns: columns,
-          children: [
-            PrismTile(
-              glyph: AppGlyphs.layers,
-              tone: GlyphTone.data,
-              title: '悬浮控制窗',
-              subtitle: state.overlayVisible
-                  ? '已开启'
-                  : (state.overlayAllowed ? '未开启' : '需授权'),
-              subtitleColor: state.overlayVisible ? cs.success : null,
-              trailing: Switch(
-                value: state.overlayVisible,
-                onChanged: (_) => _toggleOverlay(context),
-              ),
-              onTap: () => _toggleOverlay(context),
-            ),
-            PrismTile(
-              glyph: AppGlyphs.speed,
-              tone: GlyphTone.connection,
-              title: '运动参数',
-              subtitle: '${AppState.fmtSpeedKmh(e.speed)} · ${e.routeMode.title}',
-              onTap: () =>
-                  pushPrismPage(context, MotionSettingsPage(state: state)),
-            ),
-            PrismTile(
-              glyph: AppGlyphs.sensors,
-              tone: state.healthWrite && state.healthGranted
-                  ? GlyphTone.data
-                  : GlyphTone.settings,
-              title: '步频与计步',
-              subtitle: state.healthWrite && state.healthGranted
-                  ? '步数写入已开启'
-                  : '步频与步数共享',
-              subtitleColor: state.healthWrite && state.healthGranted
-                  ? cs.success
-                  : null,
-              onTap: () => pushPrismPage(context, SensorsPage(state: state)),
-            ),
-            PrismTile(
-              glyph: AppGlyphs.diagnostics,
-              tone: missing == 0 ? GlyphTone.data : GlyphTone.settings,
-              title: '权限与环境',
-              subtitle: missing == 0 ? '全部就绪' : '还差 $missing 项',
-              subtitleColor: missing == 0 ? cs.success : cs.warning,
-              onTap: () =>
-                  pushPrismPage(context, PermissionsPage(state: state)),
-            ),
-          ],
-        ),
-      ],
     );
   }
 
