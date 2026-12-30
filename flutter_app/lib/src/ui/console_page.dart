@@ -650,12 +650,23 @@ class ConsolePage extends StatelessWidget {
 
   Widget _mapSection(BuildContext context, {required double height}) {
     if (!state.maps.ready) {
+      final consent = state.maps.consent;
+      final hasKey = state.maps.hasKey;
       return PrismGlassRow(
         glyph: AppGlyphs.map,
         tone: GlyphTone.connection,
         title: '启用高德真实地图',
-        subtitle: '填写高德 Android SDK Key',
-        onTap: () => showAmapSettings(context, state.maps),
+        subtitle: !consent
+            ? '先阅读并同意隐私说明'
+            : (hasKey ? '正在启用地图' : '填写高德 Android SDK Key'),
+        onTap: () async {
+          // 与高德设置页共用同一套隐私同意表单；同意后再进入 Key 录入页。
+          if (!consent) {
+            final agreed = await requestMapConsent(context, state.maps);
+            if (!agreed || !context.mounted || state.maps.ready) return;
+          }
+          await showAmapSettings(context, state.maps);
+        },
       );
     }
     final e = state.engine;

@@ -8,7 +8,9 @@ object HceStore {
     private fun p(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun enabled(ctx: Context) = p(ctx).getBoolean("enabled", false)
-    fun setEnabled(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("enabled", v).apply() }
+    // 使用 commit 同步落盘：HCE 开启状态与卡片内容必须在返回成功前持久化，
+    // 避免应用之后被系统回收时 HostApduService 读到旧数据。
+    fun setEnabled(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("enabled", v).commit() }
 
     fun message(ctx: Context): ByteArray? {
         val hex = p(ctx).getString("messageHex", null) ?: return null
@@ -19,7 +21,7 @@ object HceStore {
     }
 
     fun setMessage(ctx: Context, bytes: ByteArray) {
-        p(ctx).edit().putString("messageHex", bytes.joinToString("") { "%02X".format(it) }).apply()
+        p(ctx).edit().putString("messageHex", bytes.joinToString("") { "%02X".format(it) }).commit()
     }
 
     fun lastReadAt(ctx: Context) = p(ctx).getLong("lastReadAt", 0L)

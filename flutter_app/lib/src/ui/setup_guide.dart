@@ -50,7 +50,20 @@ class _SetupStep {
   });
 }
 
-List<_SetupStep> _stepsOf(BuildContext context, AppState state) => [
+List<_SetupStep> _stepsOf(BuildContext context, AppState state) {
+  // 准备项统一走这里：调用失败时在抽屉内横幅提示，不让异常冒出中断界面。
+  Future<void> invoke(String method) async {
+    try {
+      await NativeBridge.call(method);
+      await state.refreshStatus();
+    } catch (e) {
+      if (context.mounted) {
+        showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.error);
+      }
+    }
+  }
+
+  return [
   _SetupStep(
     glyph: AppGlyphs.crosshair,
     tone: GlyphTone.connection,
@@ -58,7 +71,7 @@ List<_SetupStep> _stepsOf(BuildContext context, AppState state) => [
     doneText: '已允许',
     todoText: '点按申请',
     done: state.fineLocation,
-    onTap: () => NativeBridge.call('requestLocationPermission'),
+    onTap: () => invoke('requestLocationPermission'),
   ),
   _SetupStep(
     glyph: AppGlyphs.phone,
@@ -67,7 +80,7 @@ List<_SetupStep> _stepsOf(BuildContext context, AppState state) => [
     doneText: '已选择',
     todoText: '去开发者选项选择「WaySpace」',
     done: state.mockAllowed,
-    onTap: () => state.callNative('openDeveloperSettings'),
+    onTap: () => invoke('openDeveloperSettings'),
   ),
   _SetupStep(
     glyph: AppGlyphs.homePin,
@@ -76,7 +89,7 @@ List<_SetupStep> _stepsOf(BuildContext context, AppState state) => [
     doneText: '已开启',
     todoText: '点按开启',
     done: state.locationEnabled,
-    onTap: () => state.callNative('openLocationSettings'),
+    onTap: () => invoke('openLocationSettings'),
   ),
   _SetupStep(
     glyph: AppGlyphs.map,
@@ -94,7 +107,7 @@ List<_SetupStep> _stepsOf(BuildContext context, AppState state) => [
     doneText: '已授权',
     todoText: '点按授权',
     done: state.overlayAllowed,
-    onTap: () => state.callNative('openOverlaySettings'),
+    onTap: () => invoke('openOverlaySettings'),
   ),
   _SetupStep(
     glyph: AppGlyphs.nfc,
@@ -107,6 +120,7 @@ List<_SetupStep> _stepsOf(BuildContext context, AppState state) => [
     onTap: state.refreshStatus,
   ),
 ];
+}
 
 /// 首次使用「开始前准备」清单：进度卡 + 可点按的步骤行。
 /// 任一准备项或地图 Key 变化时自动刷新。

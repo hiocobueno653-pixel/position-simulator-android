@@ -337,16 +337,23 @@ class HistoryPage extends StatelessWidget {
         'mime': 'text/csv',
         'content': csv,
       });
-      if (ok == true && context.mounted) {
+      if (!context.mounted) return;
+      if (ok == true) {
         showPrismBanner(
           context,
           '已导出 ${state.records.length} 条记录',
           level: BannerLevel.success,
         );
+      } else if (ok == null) {
+        showPrismBanner(context, '已取消导出', level: BannerLevel.info);
       }
     } catch (e) {
       if (context.mounted) {
-        showPrismBanner(context, '导出失败：$e', level: BannerLevel.error);
+        showPrismBanner(
+          context,
+          '导出失败：${friendlyErrorMessage(e)}',
+          level: BannerLevel.error,
+        );
       }
     }
   }

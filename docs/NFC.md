@@ -26,8 +26,13 @@ Android 端不再依赖 `queryIntentActivities` 预检（Android 11+ 包可见�
 ## 手机模拟（HCE）
 
 - 已保存卡片右侧 ⋯ → “手机模拟此卡片（HCE）”，使用 HostApduService 把原始 NDEF 字节作为只读 NFC Forum Type 4 标签（AID `D2760000850101`）对外发出。
-- “兼容读取手机模拟标签”用于读取另一台手机发出的 HCE 标签（NFC-A + `SKIP_NDEF_CHECK`，走 ISO-DEP Type 4 读取）；普通贴纸标签保持关闭。
+- 启用时原生端会同步确认 `setPreferredService` 注册结果：注册失败不会显示“模拟中”，而是回滚并提示检查 NFC 开关与前台状态。
+- **生效条件**：Android 的首选卡模拟服务只在 WaySpace 处于前台（Activity resumed）时生效。开启后 NFC 页会显示“手机模拟中 · 保持本应用在前台，另一台设备贴靠背面即可读取”，并提供「手机模拟提示」入口跳转系统 NFC 设置。切到后台或锁屏后首选服务会被系统收回，需重新回到应用；界面会如实提示，不再把未注册状态当作成功。
+- NFC 页展示的“模拟中 / 读取中暂停 / 已停止手机模拟”与原生状态保持一致：开启手机会同步结束读卡模式并收起“等待贴卡”；开始读卡时卡片标记为“读取中暂停”，停止读卡后自动恢复首选服务。
+- 协议细节：Type 4 Tag v2.0，CC 声明 MLe / MLc = 240 字节（保证 240 + 2 字节状态字 + ISO-DEP 帧头不超过 256 字节单帧上限）、NDEF 文件容量 8192 字节（含 2 字节 NLEN，最大 NDEF 消息 8190 字节，与 Dart 侧上限一致）。原实现声明 MLe = 255，部分读卡器读取超长单帧时可能中断。会话快照、分段读取、6282/6B00 等状态码行为保持不变，`reset` 与 `process` 均串行化。
+- “兼容读取手机模拟标签”用于读取另一台手机发出的 HCE 标签（NFC-A + `SKIP_NDEF_CHECK`，走 ISO-DEP Type 4 读取）；即使未开启兼容读取，读取端在系统 NDEF 技术缺失、读取失败或内容为空时也会自动回退到 ISO-DEP Type 4 读取，普通贴纸标签仍优先走系统 NDEF。
 - 开始读卡或写卡时会暂停 HCE 首选服务，结束或取消后若 HCE 仍启用则自动恢复。
+- HCE 开关与卡片内容使用同步落盘保存，避免应用被系统回收后服务读到旧数据。
 
 ## 数据与原生桥
 
@@ -36,7 +41,8 @@ Android 端不再依赖 `queryIntentActivities` 预检（Android 11+ 包可见�
 - `nfcPrepareWrite [bytes]` / `nfcCancelWrite`：进入 / 取消写入模式。
 - 事件 `nfcTag {bytes, uid, tech}`、`nfcError`、`nfcWriteResult {ok, message}`。
 - `nfcRunActions {actions, bytes}`（兼容旧版直接传动作列表）：返回 `{ok, exact, launchedBy, package, note, fallbackReason?, notes?}`；`bytes` 为卡片原始 NDEF 消息，供 `ndef` 动作携带 `EXTRA_NDEF_MESSAGES`。
-- `nfcSetHce {bytes} | null`：启用 / 停止手机模拟。
+- `nfcSetHce {bytes} | null`：启用 / 停止手机模拟；启用成功返回 `{ok: true, preferred: true}`，首选服务注册失败返回 `{ok: false, error}` 并回滚启用状态。
+- `openNfcSettings`：打开系统 NFC 设置页。
 
 ## 限制
 

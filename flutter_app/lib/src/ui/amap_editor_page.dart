@@ -231,11 +231,11 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
           level: BannerLevel.success,
         );
       }
-    } on PlatformException catch (e) {
+    } catch (e) {
       if (mounted) {
         showPrismBanner(
           context,
-          e.message ?? '搜索失败，请检查网络和地图设置',
+          friendlyErrorMessage(e),
           level: BannerLevel.error,
         );
       }
@@ -338,6 +338,10 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   }
 
   Future<void> _confirmExit() async {
+    if (_saving) {
+      showPrismBanner(context, '正在保存，请稍候', level: BannerLevel.info);
+      return;
+    }
     if (!_changed) {
       Navigator.of(context).pop();
       return;
@@ -365,7 +369,10 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
     }
     _terrainTimer?.cancel();
     setState(() => _saving = true);
-    await _loadTerrain();
+    try {
+      // 海拔查询失败不应阻塞路线保存：失败状态已显示在底部面板，继续按现有海拔保存。
+      await _loadTerrain();
+    } catch (_) {}
     if (!mounted) return;
     if (_pts.isEmpty || (_pts.length > 1 && _length < 30)) {
       setState(() => _saving = false);

@@ -22,6 +22,8 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
   String? _error;
   bool _obscure = true;
   bool _saving = false;
+  bool _clearing = false;
+  bool _consentBusy = false;
 
   AmapSettings get settings => widget.settings;
 
@@ -34,6 +36,9 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
   String get _pkg => '${settings.config['package'] ?? ''}';
   String get _sha1 => '${settings.config['sha1'] ?? ''}';
 
+  static String _describeError(Object error) =>
+      error is AmapSettingsException ? error.message : '操作失败，请重试';
+
   Future<void> _saveKey() async {
     if (_saving) return;
     final trimmed = _key.text.trim();
@@ -45,7 +50,17 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
       _saving = true;
       _error = null;
     });
-    await settings.setKey(trimmed);
+    try {
+      await settings.setKey(trimmed);
+    } catch (e) {
+      // 保存失败：恢复按钮可点击状态，保留已输入的 Key 供用户直接重试。
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = _describeError(e);
+      });
+      return;
+    }
     if (!mounted) return;
     setState(() => _saving = false);
     _key.clear();
@@ -53,15 +68,97 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
     showPrismBanner(context, '高德 Key 已保存', level: BannerLevel.success);
     // 填写 Key 后若尚未同意隐私说明，自动弹出高德地图隐私协议；同意后地图立即生效。
     if (!settings.consent && mounted) {
-      await requestMapConsent(context, settings);
-      if (settings.consent && mounted) {
+      final agreed = await requestMapConsent(context, settings);
+      if (!mounted) return;
+      if (agreed && settings.consent) {
         showPrismBanner(
           context,
           '已同意高德隐私说明，地图已启用',
           level: BannerLevel.success,
         );
+      } else if (!settings.consent) {
+        showPrismBanner(
+          context,
+          '尚未同意隐私说明，地图暂未启用',
+          level: BannerLevel.info,
+        );
       }
     }
+  }
+
+  Future<void> _clearKey() async {
+    if (_clearing || _saving) return;
+    final ok = await showPrismConfirmDialog(
+      context,
+      title: '清除本机高德 Key',
+      message: '清除后地图将不可用，需要重新填写 32 位 Key。路线与运行记录不受影响。',
+      confirmLabel: '清除',
+      destructive: true,
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _clearing = true);
+    try {
+      await settings.setKey('');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _clearing = false);
+        showPrismBanner(context, _describeError(e), level: BannerLevel.error);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _clearing = false);
+    HapticFeedback.lightImpact();
+    showPrismBanner(context, '已清除本机 Key');
+  }
+
+  Future<void> _toggleConsent(bool consent) async {
+    if (_consentBusy) return;
+    if (consent) {
+      // 撤回前确认，避免误触导致地图立即不可用。
+      final ok = await showPrismConfirmDialog(
+        context,
+        title: '撤回高德隐私同意',
+        message: '撤回后标准／卫星地图、地点搜索将不可用，已填写的 Key 会保留在本机。',
+        confirmLabel: '撤回',
+        destructive: true,
+      );
+      if (ok != true || !mounted) return;
+    }
+    setState(() => _consentBusy = true);
+    try {
+      if (!consent) {
+        final agreed = await requestMapConsent(context, settings);
+        if (!mounted) return;
+        if (agreed && settings.consent) {
+          showPrismBanner(
+            context,
+            '已同意高德隐私说明，地图已启用',
+            level: BannerLevel.success,
+          );
+        }
+        return;
+      }
+      await settings.setConsent(false);
+      if (!mounted) return;
+      showPrismBanner(context, '已撤回高德隐私同意', level: BannerLevel.info);
+    } catch (e) {
+      if (mounted) {
+        showPrismBanner(context, _describeError(e), level: BannerLevel.error);
+      }
+    } finally {
+      if (mounted) setState(() => _consentBusy = false);
+    }
+  }
+
+  Future<void> _openUrl(String url) async {
+    final ok = await NativeBridge.tryCall('openUrl', url);
+    if (!mounted || ok == true) return;
+    showPrismBanner(
+      context,
+      '无法打开浏览器，请手动访问：$url',
+      level: BannerLevel.warning,
+    );
   }
 
   void _copyBinding() {
@@ -127,6 +224,27 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                         ),
                       ],
                     ),
+                    if (settings.loadError != null) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              settings.loadError!,
+                              style: AppTextStyle.caption1
+                                  .of(context)
+                                  .copyWith(color: cs.warning),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          TonalButton(
+                            glyph: AppGlyphs.refresh,
+                            label: '重试',
+                            onPressed: settings.refresh,
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     Surface(
                       color: SurfaceLevel.block.colorOf(cs),
@@ -159,8 +277,7 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                         TonalButton(
                           glyph: AppGlyphs.info,
                           label: '申请指南',
-                          onPressed: () => NativeBridge.call(
-                            'openUrl',
+                          onPressed: () => _openUrl(
                             'https://lbs.amap.com/api/android-sdk/guide/create-project/get-key/',
                           ),
                         ),
@@ -207,7 +324,7 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                           label: '保存 Key',
                           loading: _saving,
                           height: 46,
-                          onPressed: _saveKey,
+                          onPressed: _saving ? null : _saveKey,
                         ),
                         if (hasKey) ...[
                           const SizedBox(height: 8),
@@ -219,12 +336,10 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                                   cs.destructive,
                                 ),
                               ),
-                              onPressed: () async {
-                                await settings.setKey('');
-                                if (!context.mounted) return;
-                                showPrismBanner(context, '已清除本机 Key');
-                              },
-                              child: const Text('清除 Key'),
+                              onPressed: (_clearing || _saving)
+                                  ? null
+                                  : _clearKey,
+                              child: Text(_clearing ? '正在清除…' : '清除 Key'),
                             ),
                           ),
                         ],
@@ -247,16 +362,12 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                     subtitleColor: consent ? cs.success : null,
                     trailing: TonalButton(
                       label: consent ? '撤回隐私同意' : '同意隐私说明',
-                      onPressed: () async {
-                        HapticFeedback.selectionClick();
-                        await settings.setConsent(!consent);
-                        if (!context.mounted) return;
-                        showPrismBanner(
-                          context,
-                          consent ? '已撤回高德隐私同意' : '已同意高德隐私说明',
-                          level: consent ? BannerLevel.info : BannerLevel.success,
-                        );
-                      },
+                      onPressed: _consentBusy
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              _toggleConsent(consent);
+                            },
                     ),
                   ),
                   PrismRowCard(
@@ -267,10 +378,7 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                     title: '高德隐私政策',
                     subtitle: '在浏览器中查看官方说明',
                     showChevron: true,
-                    onPressed: () => NativeBridge.call(
-                      'openUrl',
-                      'https://lbs.amap.com/pages/privacy/',
-                    ),
+                    onPressed: () => _openUrl('https://lbs.amap.com/pages/privacy/'),
                   ),
                 ],
               ),

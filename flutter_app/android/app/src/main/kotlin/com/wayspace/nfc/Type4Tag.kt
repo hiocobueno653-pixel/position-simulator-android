@@ -2,15 +2,40 @@ package com.wayspace.nfc
 
 /** Read-only NFC Forum Type 4 NDEF application. Each RF session reads one immutable snapshot. */
 class Type4Tag(private val message: () -> ByteArray, private val enabled: () -> Boolean = { true }) {
-    companion object { val AID = byteArrayOf(0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01) }
+    companion object {
+        val AID = byteArrayOf(0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01)
+
+        /** NDEF 文件容量（字节，含 2 字节 NLEN 长度域）。 */
+        const val FILE_CAPACITY = 0x2000
+        const val MAX_NDEF_BYTES = FILE_CAPACITY - 2
+
+        /**
+         * 单次 READ BINARY 最大返回的数据字节数。声明为 240 而非 255：
+         * 240 + 2 字节状态字 + ISO-DEP 帧头/CRC 仍不超过 256 字节的协议帧上限，
+         * 避免部分手机/读卡器因单帧超长导致 HCE 读取中断。
+         */
+        const val MLE = 0x00F0
+        const val MLC = 0x00F0
+    }
+
     private var selected = false
     private var file = 0
     private var snapshot = byteArrayOf()
     private var completed = false
-    var completedReads = 0L
+    @Volatile var completedReads = 0L
         private set
-    private val cc = byteArrayOf(0x00, 0x0F, 0x20, 0x00, 0xFF.toByte(), 0x00, 0xFF.toByte(), 0x04, 0x06, 0xE1.toByte(), 0x04, 0x10, 0x00, 0x00, 0xFF.toByte())
-    fun reset() { selected = false; file = 0; snapshot = byteArrayOf(); completed = false }
+
+    // CCLEN=000F, Mapping=v2.0, MLe, MLc, NDEF File Control TLV(04 06, E104, 容量, 读=00, 写=FF 只读)
+    private val cc = byteArrayOf(
+        0x00, 0x0F, 0x20,
+        (MLE ushr 8).toByte(), MLE.toByte(),
+        (MLC ushr 8).toByte(), MLC.toByte(),
+        0x04, 0x06, 0xE1.toByte(), 0x04,
+        (FILE_CAPACITY ushr 8).toByte(), FILE_CAPACITY.toByte(),
+        0x00, 0xFF.toByte(),
+    )
+
+    @Synchronized fun reset() { selected = false; file = 0; snapshot = byteArrayOf(); completed = false }
     private fun status(code: Int) = byteArrayOf((code ushr 8).toByte(), code.toByte())
 
     @Synchronized fun process(command: ByteArray?): ByteArray {
@@ -28,14 +53,15 @@ class Type4Tag(private val message: () -> ByteArray, private val enabled: () -> 
                     reset()
                     if (!data.contentEquals(AID)) return status(0x6A82)
                     val ndef = runCatching { message() }.getOrNull() ?: return status(0x6A84)
-                    if (ndef.isEmpty() || ndef.size > 4094) return status(0x6A84)
+                    if (ndef.isEmpty() || ndef.size > MAX_NDEF_BYTES) return status(0x6A84)
                     snapshot = byteArrayOf((ndef.size ushr 8).toByte(), ndef.size.toByte()) + ndef
                     selected = true; return status(0x9000)
                 }
                 if (u(2) !in listOf(0, 2) || u(3) !in listOf(0, 12)) return status(0x6A86)
                 if (!selected) return status(0x6985)
                 if (data.size != 2) return status(0x6700)
-                file = when ((data[0].toInt() and 255 shl 8) or (data[1].toInt() and 255)) { 0xE103 -> 1; 0xE104 -> 2; else -> 0 }
+                val fid = ((data[0].toInt() and 255) shl 8) or (data[1].toInt() and 255)
+                file = when (fid) { 0xE103 -> 1; 0xE104 -> 2; else -> 0 }
                 return status(if (file == 0) 0x6A82 else 0x9000)
             }
             0xB0 -> {

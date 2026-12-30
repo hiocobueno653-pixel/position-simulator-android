@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -23,6 +24,7 @@ class _NfcPageState extends State<NfcPage> {
   AppState get state => widget.state;
   bool _reading = false;
   bool _compat = false;
+  bool _saveDialogOpen = false;
   int _seenSeq = 0;
 
   @override
@@ -98,35 +100,49 @@ class _NfcPageState extends State<NfcPage> {
   }
 
   Future<void> _showSaveDialog(NfcReadResult read) async {
+    // 保存弹窗未关闭时再次贴卡：不叠加第二个弹窗，提示用户先处理当前卡片。
+    if (_saveDialogOpen) {
+      if (mounted) {
+        showPrismBanner(context, '请先保存或取消当前读取的卡片', level: BannerLevel.info);
+      }
+      return;
+    }
+    _saveDialogOpen = true;
     final nameCtl = TextEditingController(text: _suggestName(read));
-    final saved = await showFloatingDialog<bool>(
-      context: context,
-      child: AlertDialog(
-        title: '保存 NFC 卡片',
-        hasFields: true,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('保存'),
-          ),
-        ],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: nameCtl,
-              autofocus: true,
-              decoration: const InputDecoration(hintText: '卡片名称'),
+    bool? saved;
+    try {
+      saved = await showFloatingDialog<bool>(
+        context: context,
+        child: AlertDialog(
+          title: '保存 NFC 卡片',
+          hasFields: true,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('保存'),
             ),
           ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: nameCtl,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: '卡片名称'),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _saveDialogOpen = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => nameCtl.dispose());
+    }
     if (saved == true && mounted) {
       triggerPrismHaptic(state, selection: false);
       state.addNfcCard(
@@ -142,7 +158,6 @@ class _NfcPageState extends State<NfcPage> {
         level: BannerLevel.success,
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => nameCtl.dispose());
   }
 
   Future<void> _runCard(NfcCard card) async {
@@ -183,14 +198,44 @@ class _NfcPageState extends State<NfcPage> {
     }
   }
 
+  /// 复制卡片摘要到剪贴板（详情页移除后由长按 / ⋮ 菜单保留该入口）。
+  Future<void> _copySummary(NfcCard card) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: card.summary));
+      if (!mounted) return;
+      showPrismBanner(context, '已复制卡片摘要', level: BannerLevel.success);
+    } catch (_) {
+      if (!mounted) return;
+      showPrismBanner(context, '复制失败，请重试', level: BannerLevel.error);
+    }
+  }
+
   Future<void> _toggleHce(NfcCard card) async {
     final active = state.nfcHceCardId == card.id;
+    if (!active && !state.hceSupported) {
+      if (mounted) {
+        showPrismBanner(
+          context,
+          '此设备不支持手机模拟标签（HCE）',
+          level: BannerLevel.warning,
+        );
+      }
+      return;
+    }
+    if (!active && _reading) {
+      // 开启手机模拟会结束读卡模式：先收起本页的“等待贴卡”状态，避免界面与原生不一致。
+      await state.nfcStopReader();
+      if (mounted) setState(() => _reading = false);
+    }
     final res = await state.setNfcHceCard(active ? null : card);
     if (!mounted) return;
     if (res['ok'] == true) {
+      triggerPrismHaptic(state, selection: false);
       showPrismBanner(
         context,
-        active ? '已停止手机模拟 NFC 卡片' : '已设为手机模拟 NFC 卡片：${card.name}',
+        active
+            ? '已停止手机模拟 NFC 卡片'
+            : '已设为手机模拟 NFC 卡片：${card.name} · 保持本应用在前台，另一台设备贴靠即可读取',
         level: BannerLevel.success,
       );
     } else {
@@ -202,7 +247,23 @@ class _NfcPageState extends State<NfcPage> {
     }
   }
 
+  Future<void> _openNfcSettings() async {
+    final ok = await state.openNfcSettings();
+    if (!ok && mounted) {
+      showPrismBanner(
+        context,
+        '无法打开 NFC 设置，请手动前往系统设置',
+        level: BannerLevel.warning,
+      );
+    }
+  }
+
   List<PopupMenuItem> _menuItems(NfcCard card, bool active) => [
+    PopupMenuItem(
+      label: '复制摘要',
+      glyph: AppGlyphs.copy,
+      onPressed: () => _copySummary(card),
+    ),
     PopupMenuItem(
       label: '重命名',
       glyph: AppGlyphs.edit,
@@ -242,7 +303,7 @@ class _NfcPageState extends State<NfcPage> {
           children: [
             if (active)
               TonalChip(
-                label: '模拟中',
+                label: _reading ? '读取中暂停' : '模拟中',
                 color: cs.successContainer,
                 foregroundColor: cs.onSuccessContainer,
               ),
@@ -458,8 +519,23 @@ class _NfcPageState extends State<NfcPage> {
                 generateSection(
                   title: '已保存 NFC 卡片（${cards.length}）',
                   last: true,
-                  footer: '点按运行 · 长按或 ⋯ 更多操作',
+                  footer: state.nfcHceCardId == null
+                      ? '点按运行 · 长按或 ⋯ 更多操作'
+                      : (_reading
+                            ? '读卡中 · 手机模拟已暂停'
+                            : '手机模拟中 · 保持本应用在前台，另一台设备贴靠背面即可读取'),
                   items: [for (final c in cards) _cardRow(context, c)],
+                ),
+              if (state.nfcHceCardId != null && !_reading)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: PrismGlassRow(
+                    glyph: AppGlyphs.layers,
+                    tone: GlyphTone.settings,
+                    title: '手机模拟提示',
+                    subtitle: '模拟仅在本应用前台生效 · 点按查看系统 NFC 设置',
+                    onTap: _openNfcSettings,
+                  ),
                 ),
             ],
           );

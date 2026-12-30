@@ -317,6 +317,8 @@ class _RoutesSearchBarState extends State<RoutesSearchBar>
               height: height,
               hintText: '搜索路线名称或备注',
               onChanged: widget.onChanged,
+              // 按下键盘搜索键时收起软键盘，保留已输入的过滤结果。
+              onSubmitted: () => widget.focusNode.unfocus(),
             ),
           ),
         ),

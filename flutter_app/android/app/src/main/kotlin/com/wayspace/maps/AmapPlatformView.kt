@@ -83,6 +83,8 @@ class AmapPlatformView(
             view?.let { runCatching { it.onDestroy() } }; view = null; map = null
             root.removeAllViews()
             root.addView(TextView(activity).apply { text = "高德地图初始化失败，请检查地图设置、网络及设备兼容性"; setPadding(24,24,24,24) })
+            // 创建过程早于 Flutter 侧注册回调，延后一帧通知，让界面显示与原生占位一致的错误提示。
+            root.post { if (!disposed) runCatching { channel.invokeMethod("error", "高德地图初始化失败，请检查地图设置、网络及设备兼容性") } }
         }
     }
     private fun coord(value: Any?): LatLng? {

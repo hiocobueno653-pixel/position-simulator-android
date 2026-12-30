@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/engine.dart';
@@ -173,6 +174,7 @@ class AppState extends ChangeNotifier {
   bool get overlayVisible => native['overlayVisible'] == true;
   bool get hasNfc => native['hasNfc'] == true;
   bool get nfcOn => native['nfcEnabled'] == true;
+  bool get hceSupported => native['hceSupported'] == true;
   String get lastReadback => '${native['lastReadback'] ?? ''}';
   int get lastDelivered => (native['lastDelivered'] as num?)?.toInt() ?? 0;
 
@@ -222,18 +224,20 @@ class AppState extends ChangeNotifier {
         _notify();
       }
     };
-    await refreshStatus();
+    // 启动阶段的三个原生查询互不依赖：并行发起，缩短首帧前的串行等待。
+    await Future.wait([refreshStatus(), maps.refresh(), _loadAppVersion()]);
     if (_disposed) return;
     unawaited(_syncOverlayState());
     initialized = true;
-    await maps.refresh();
-    if (_disposed) return;
+    _notify();
+    unawaited(_resumeNative(requestPermission: autoLocate));
+  }
+
+  Future<void> _loadAppVersion() async {
     try {
       final v = await NativeBridge.call('appVersion');
       if (!_disposed && v is String && v.isNotEmpty) appVersion = v;
     } catch (_) {}
-    _notify();
-    unawaited(_resumeNative(requestPermission: autoLocate));
   }
 
   Future<void> _resumeNative({bool requestPermission = false}) async {
@@ -1442,9 +1446,9 @@ class AppState extends ChangeNotifier {
         tech: '${a['tech'] ?? ''}',
       );
       nfcError = '';
-    } catch (e) {
+    } catch (_) {
       nfcLastRead = null;
-      nfcError = 'NFC 内容无法解码：$e';
+      nfcError = 'NFC 内容无法解码，请更换标签或重试';
     }
     nfcReadSeq++;
     _notify();
@@ -1561,14 +1565,27 @@ class AppState extends ChangeNotifier {
           ? Map<String, dynamic>.from(r)
           : {'ok': 0, 'notes': <String>[]};
     } catch (e) {
+      final message = e is PlatformException
+          ? (e.message?.trim().isNotEmpty == true
+                ? e.message!.trim()
+                : '无法打开卡片对应的应用')
+          : _friendlyErrorText(e.toString());
       return {
         'ok': 0,
-        'notes': <String>['$e'],
+        'notes': <String>[message],
       };
     }
   }
 
   Future<Map<String, dynamic>> setNfcHceCard(NfcCard? card) async {
+    if (card != null) {
+      if (card.bytes.isEmpty) {
+        return {'ok': false, 'error': '卡片内容为空，无法用于手机模拟'};
+      }
+      if (card.bytes.length > 8190) {
+        return {'ok': false, 'error': '卡片内容超过手机模拟容量（8190 字节）'};
+      }
+    }
     try {
       final r = await NativeBridge.call(
         'nfcSetHce',
@@ -1577,13 +1594,29 @@ class AppState extends ChangeNotifier {
       final m = r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
       if (m['ok'] == true) {
         nfcHceCardId = card?.id;
+        native = {
+          ...native,
+          'hceActive': card != null,
+          'hcePreferred': m['preferred'] != false,
+        };
         _saveNfcCards();
         _notify();
       }
       return m;
     } catch (e) {
-      return {'ok': false, 'error': '$e'};
+      final message = e is PlatformException
+          ? (e.message?.trim().isNotEmpty == true
+                ? e.message!.trim()
+                : '操作失败，请重试')
+          : _friendlyErrorText(e.toString());
+      return {'ok': false, 'error': message};
     }
+  }
+
+  /// 打开系统 NFC 设置页（用于确认 NFC 开关与系统级卡模拟选项）。
+  Future<bool> openNfcSettings() async {
+    final ok = await NativeBridge.tryCall('openNfcSettings');
+    return ok != null;
   }
 
   void setHealthWrite(bool value) {

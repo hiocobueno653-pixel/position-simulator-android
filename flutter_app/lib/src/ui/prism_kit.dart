@@ -152,6 +152,35 @@ void showPrismBanner(
   BannerHost.maybeOf(context)?.show(text, level: level);
 }
 
+/// 把常见异常转换为简洁的中文提示，避免把 `Exception:` 前缀或平台堆栈直接展示给用户。
+String friendlyErrorMessage(Object error) {
+  if (error is PlatformException) {
+    final message = error.message?.trim() ?? '';
+    if (message.isNotEmpty) return message;
+    return error.code == 'NATIVE_ERROR' ? '操作失败，请重试' : '系统暂不可用，请重试';
+  }
+  if (error is FormatException) {
+    final message = error.message.trim();
+    return message.isEmpty ? '数据格式错误' : message;
+  }
+  if (error is MissingPluginException) return '当前环境不支持该操作';
+  var text = error.toString();
+  for (final prefix in const [
+    'Bad state: ',
+    'Invalid argument(s): ',
+    'Exception: ',
+    'StateError: ',
+  ]) {
+    if (text.startsWith(prefix)) {
+      text = text.substring(prefix.length);
+      break;
+    }
+  }
+  text = text.trim();
+  if (text.isEmpty || text.contains('PlatformException')) return '操作失败，请重试';
+  return text;
+}
+
 void triggerPrismHaptic(AppState state, {bool selection = true}) {
   if (!state.hapticFeedback) return;
   if (selection) {

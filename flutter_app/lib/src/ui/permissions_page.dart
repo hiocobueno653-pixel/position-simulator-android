@@ -111,8 +111,7 @@ class PermissionsPage extends StatelessWidget {
                     title: '精确定位权限',
                     subtitle: state.fineLocation ? '已允许' : '点按申请',
                     ok: state.fineLocation,
-                    onPressed: () =>
-                        NativeBridge.call('requestLocationPermission'),
+                    onPressed: () => _call(context, 'requestLocationPermission'),
                   ),
                   _permissionRow(
                     context,
@@ -121,7 +120,7 @@ class PermissionsPage extends StatelessWidget {
                     title: '模拟位置应用',
                     subtitle: state.mockAllowed ? '已选择' : '去开发者选项选择「WaySpace」',
                     ok: state.mockAllowed,
-                    onPressed: () => NativeBridge.call('openDeveloperSettings'),
+                    onPressed: () => _call(context, 'openDeveloperSettings'),
                   ),
                   _permissionRow(
                     context,
@@ -130,7 +129,7 @@ class PermissionsPage extends StatelessWidget {
                     title: '系统定位服务',
                     subtitle: state.locationEnabled ? '已开启' : '点按开启',
                     ok: state.locationEnabled,
-                    onPressed: () => NativeBridge.call('openLocationSettings'),
+                    onPressed: () => _call(context, 'openLocationSettings'),
                   ),
                 ],
               ),
@@ -211,6 +210,26 @@ class PermissionsPage extends StatelessWidget {
         },
       ),
     );
+  }
+
+  /// 调用系统设置 / 权限申请类原生方法；失败时在本页直接给出横幅，不把异常抛到框架。
+  Future<void> _call(BuildContext context, String method) async {
+    try {
+      final ok = await NativeBridge.call(method);
+      await state.refreshStatus();
+      if (!context.mounted) return;
+      if (ok == false) {
+        showPrismBanner(context, '操作未完成，请重试', level: BannerLevel.warning);
+      }
+    } catch (e) {
+      if (context.mounted) {
+        showPrismBanner(
+          context,
+          friendlyErrorMessage(e),
+          level: BannerLevel.error,
+        );
+      }
+    }
   }
 
   Widget _permissionRow(

@@ -14,6 +14,7 @@ import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
 import android.nfc.NfcManager
 import android.nfc.Tag
+import android.nfc.TagLostException
 import android.nfc.cardemulation.CardEmulation
 import android.nfc.tech.IsoDep
 import android.nfc.tech.Ndef
@@ -39,6 +40,7 @@ import com.wayspace.native.StepBridge
 import com.wayspace.nfc.CampusHceService
 import com.wayspace.nfc.HceStore
 import com.wayspace.nfc.Type4Reader
+import com.wayspace.nfc.Type4Tag
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -267,6 +269,10 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     if (startSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))) result.success(true)
                     else result.error("NATIVE_ERROR", "无法打开定位设置，请手动前往系统设置", null)
                 }
+                "openNfcSettings" -> {
+                    if (startSettings(Intent(Settings.ACTION_NFC_SETTINGS))) result.success(true)
+                    else result.error("NATIVE_ERROR", "无法打开 NFC 设置，请手动前往系统设置", null)
+                }
                 "openOverlaySettings" -> {
                     pendingOverlayPermission = true
                     val ok = Build.VERSION.SDK_INT < 23 ||
@@ -450,7 +456,8 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                         result.success(mapOf("ok" to true))
                     } else {
                         val bytes = raw.map { (it as Number).toInt().toByte() }.toByteArray()
-                        require(bytes.isNotEmpty() && bytes.size <= 4096) { "NFC 卡片数据必须在 1～4096 字节之间" }
+                        require(bytes.isNotEmpty()) { "NFC 卡片内容为空，无法模拟" }
+                        require(bytes.size <= Type4Tag.MAX_NDEF_BYTES) { "NFC 卡片内容超过手机模拟容量（${Type4Tag.MAX_NDEF_BYTES} 字节）" }
                         NdefMessage(bytes)
                         val nfc = nfcAdapter
                         if (nfc == null) {
@@ -469,8 +476,20 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                         nfcReaderOn = false
                         HceStore.setMessage(this, bytes)
                         HceStore.setEnabled(this, true)
-                        setNfcPreferred()
-                        result.success(mapOf("ok" to true))
+                        // setPreferredService 仅在 Activity 处于前台时生效；必须确认注册成功，
+                        // 否则不能向界面报告“模拟中”。
+                        val preferred = setNfcPreferred()
+                        if (!preferred) {
+                            HceStore.setEnabled(this, false)
+                            result.success(
+                                mapOf(
+                                    "ok" to false,
+                                    "error" to "无法激活手机模拟：请确认 NFC 已开启并保持 WaySpace 在前台后重试",
+                                ),
+                            )
+                            return
+                        }
+                        result.success(mapOf("ok" to true, "preferred" to true))
                     }
                 }
                 "nfcRunActions" -> result.success(nfcRunActions(call.arguments))
@@ -637,12 +656,18 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         setIntent(intent)
     }
 
-    private fun setNfcPreferred() {
-        val nfc = nfcAdapter ?: return
-        if (!nfc.isEnabled || !packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) return
-        runCatching {
+    private fun setNfcPreferred(): Boolean {
+        val nfc = nfcAdapter ?: return false
+        if (!nfc.isEnabled || !packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) return false
+        return runCatching {
             CardEmulation.getInstance(nfc).setPreferredService(this, ComponentName(this, CampusHceService::class.java))
-        }
+        }.getOrDefault(false)
+    }
+
+    private fun nfcErrorText(e: Exception): String = when (e) {
+        is TagLostException -> "标签已离开，请保持贴近后重试"
+        is java.io.IOException -> "NFC 通信中断，请保持贴近后重试"
+        else -> e.message ?: "NFC 读取失败"
     }
 
     private fun configureNfcReader() {
@@ -668,27 +693,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             return
         }
         try {
-            var bytes: ByteArray? = null
-            val ndef = Ndef.get(tag)
-            if (ndef != null && !nfcReaderCompat) {
-                try {
-                    ndef.connect()
-                    bytes = ndef.ndefMessage?.toByteArray()
-                } finally {
-                    runCatching { ndef.close() }
-                }
-            } else {
-                val iso = IsoDep.get(tag)
-                if (iso != null) {
-                    try {
-                        iso.connect()
-                        iso.timeout = 5000
-                        bytes = Type4Reader.read { iso.transceive(it) }
-                    } finally {
-                        runCatching { iso.close() }
-                    }
-                }
-            }
+            val bytes = readNdefBytes(tag)
             if (bytes == null) throw IllegalStateException("标签没有可读取的 NDEF 内容")
             runCatching { nfcAdapter?.ignore(tag, 1500, null, null) }
             runOnUiThread {
@@ -702,7 +707,37 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 )
             }
         } catch (e: Exception) {
-            runOnUiThread { channel?.invokeMethod("nfcError", e.message ?: "NFC 读取失败") }
+            runOnUiThread { channel?.invokeMethod("nfcError", nfcErrorText(e)) }
+        }
+    }
+
+    /**
+     * 读取标签中的 NDEF 原始字节：
+     * 优先走系统 NDEF 技术；若系统未识别出 NDEF 技术、读取失败或内容为空（例如另一台手机的 HCE 标签），
+     * 再回退到 ISO-DEP + Type 4 APDU 读取，避免“兼容读取”开关关闭时读不到手机模拟卡片。
+     */
+    private fun readNdefBytes(tag: Tag): ByteArray? {
+        if (!nfcReaderCompat) {
+            val ndef = Ndef.get(tag)
+            if (ndef != null) {
+                val fromNdef = runCatching {
+                    try {
+                        ndef.connect()
+                        ndef.ndefMessage?.toByteArray()
+                    } finally {
+                        runCatching { ndef.close() }
+                    }
+                }.getOrNull()
+                if (fromNdef != null && fromNdef.isNotEmpty()) return fromNdef
+            }
+        }
+        val iso = IsoDep.get(tag) ?: return null
+        try {
+            iso.connect()
+            iso.timeout = 5000
+            return Type4Reader.read { iso.transceive(it) }
+        } finally {
+            runCatching { iso.close() }
         }
     }
 

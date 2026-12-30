@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../platform/amap.dart';
+import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
 import 'about_page.dart';
 import 'appearance_page.dart';
@@ -23,6 +24,19 @@ import 'setup_guide.dart';
 class SettingsPage extends StatelessWidget {
   final AppState state;
   const SettingsPage({super.key, required this.state});
+
+  /// 打开系统设置页；无法跳转时在本页给出横幅，而不是静默失败。
+  Future<void> _openSystem(BuildContext context, String method) async {
+    final ok = await NativeBridge.tryCall(method);
+    await state.refreshStatus();
+    if (ok == null && context.mounted) {
+      showPrismBanner(
+        context,
+        '无法打开系统设置页面，请手动前往系统设置',
+        level: BannerLevel.warning,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -173,7 +187,8 @@ class SettingsPage extends StatelessWidget {
                       ),
                       title: '开发者选项 · 模拟位置',
                       showChevron: true,
-                      onPressed: () => state.callNative('openDeveloperSettings'),
+                      onPressed: () =>
+                          _openSystem(context, 'openDeveloperSettings'),
                     ),
                     PrismRowCard(
                       leading: const GlyphBadge(
@@ -182,7 +197,8 @@ class SettingsPage extends StatelessWidget {
                       ),
                       title: '系统定位设置',
                       showChevron: true,
-                      onPressed: () => state.callNative('openLocationSettings'),
+                      onPressed: () =>
+                          _openSystem(context, 'openLocationSettings'),
                     ),
                   ],
                 ),

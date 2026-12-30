@@ -30,6 +30,25 @@ class _RoutesPageState extends State<RoutesPage> {
   final _searchFocus = FocusNode();
   int _filter = 0; // 0: 全部, 1: 收藏, 2: 路线, 3: 定点
   bool _searching = false; // 搜索框默认收起，点顶栏搜索图标后展开
+  bool _active = true; // 当前是否处于前台标签页（IndexedStack 中其他页仍保持挂载）
+
+  /// 路线列表长度缓存：键为路线 id，命中要求同一 SavedRoute 实例与闭路状态一致。
+  /// 避免每秒状态刷新或搜索输入时对每条路线重复执行 RouteGeometry.build。
+  final Map<String, ({SavedRoute route, bool closed, double length})>
+  _lengthCache = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = PageActivityScope.isActiveOf(context);
+    if (active == _active) return;
+    _active = active;
+    if (!active && _searching) {
+      // 切到其他标签页时静默收起搜索：释放焦点避免软键盘残留，
+      // 同时清空关键词，防止返回路线页时仍停留在过滤结果，返回键也不再被后台页拦截。
+      _resetSearch();
+    }
+  }
 
   @override
   void dispose() {
@@ -39,22 +58,49 @@ class _RoutesPageState extends State<RoutesPage> {
   }
 
   void _openSearch() {
-    if (_searching) return;
+    if (_searching || !_active) return;
     triggerPrismHaptic(state);
     setState(() => _searching = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _searchFocus.requestFocus();
+      // 快速「展开后立刻关闭/切页」时回调可能晚于收起执行，必须再次确认仍处于搜索态。
+      if (mounted && _searching && _active && !_searchFocus.hasFocus) {
+        _searchFocus.requestFocus();
+      }
     });
+  }
+
+  void _resetSearch() {
+    _searchFocus.unfocus();
+    if (_search.text.isNotEmpty) _search.clear();
+    if (_searching && mounted) {
+      setState(() => _searching = false);
+    } else {
+      _searching = false;
+    }
   }
 
   void _closeSearch() {
     if (!_searching) return;
     triggerPrismHaptic(state);
-    _searchFocus.unfocus();
-    setState(() {
-      _searching = false;
-      _search.clear();
-    });
+    _resetSearch();
+  }
+
+  double _routeLength(SavedRoute r) {
+    if (r.isFixedPoint) return 0.0;
+    final closed = state.engine.closedRoute;
+    final hit = _lengthCache[r.id];
+    if (hit != null && identical(hit.route, r) && hit.closed == closed) {
+      return hit.length;
+    }
+    final len = RouteGeometry.build(r.points, closed: closed).length;
+    _lengthCache[r.id] = (route: r, closed: closed, length: len);
+    return len;
+  }
+
+  void _pruneLengthCache() {
+    if (_lengthCache.length <= state.routes.length) return;
+    final ids = {for (final r in state.routes) r.id};
+    _lengthCache.removeWhere((id, _) => !ids.contains(id));
   }
 
   /// 菜单项统一使用页面行的 context：PopupAnchor 的菜单项在收起动画结束、
@@ -169,15 +215,17 @@ class _RoutesPageState extends State<RoutesPage> {
       ),
     );
     return PopScope(
-      canPop: !_searching,
+      // 只有路线页在前台且处于搜索态时才拦截返回键；后台标签页不得劫持系统返回。
+      canPop: !(_searching && _active),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _searching) _closeSearch();
+        if (!didPop && _searching && _active) _closeSearch();
       },
       child: PrismScaffold(
         bar: bar,
         body: AppStateListener(
           state: state,
           builder: (context) {
+            _pruneLengthCache();
             final routes = state.filterRoutes(
               _search.text,
               favoritesOnly: _filter == 1,
@@ -218,8 +266,13 @@ class _RoutesPageState extends State<RoutesPage> {
                         ? TonalButton(
                             label: '重置筛选',
                             onPressed: () {
+                              triggerPrismHaptic(state);
+                              _searchFocus.unfocus();
                               _search.clear();
-                              setState(() => _filter = 0);
+                              setState(() {
+                                _filter = 0;
+                                _searching = false;
+                              });
                             },
                           )
                         : TonalButton(
@@ -247,12 +300,7 @@ class _RoutesPageState extends State<RoutesPage> {
   Widget _routeRow(BuildContext context, SavedRoute r) {
     final cs = context.colorScheme;
     final selected = r.id == state.selectedId;
-    final len = r.isFixedPoint
-        ? 0.0
-        : RouteGeometry.build(
-            r.points,
-            closed: state.engine.closedRoute,
-          ).length;
+    final len = _routeLength(r);
     final meta = r.isFixedPoint
         ? '定点 · ${r.points.first}'
         : '${r.points.length} 点 · ${len.toStringAsFixed(0)} 米';
@@ -355,7 +403,7 @@ class _RoutesPageState extends State<RoutesPage> {
         level: BannerLevel.success,
       );
     } catch (e) {
-      showPrismBanner(context, '$e', level: BannerLevel.error);
+      showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.error);
     }
   }
 
@@ -385,7 +433,7 @@ class _RoutesPageState extends State<RoutesPage> {
         level: BannerLevel.success,
       );
     } catch (e) {
-      showPrismBanner(context, '$e', level: BannerLevel.error);
+      showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.error);
     }
   }
 
@@ -396,7 +444,16 @@ class _RoutesPageState extends State<RoutesPage> {
     }
     try {
       final xml = await NativeBridge.call('openGpxDocument');
-      if (xml is! String || xml.trim().isEmpty || !context.mounted) return;
+      if (!context.mounted) return;
+      if (xml == null) {
+        // 用户在系统文件选择器中取消。
+        showPrismBanner(context, '已取消导入', level: BannerLevel.info);
+        return;
+      }
+      if (xml is! String || xml.trim().isEmpty) {
+        showPrismBanner(context, '导入失败：所选文件为空', level: BannerLevel.error);
+        return;
+      }
       final parsed = GpxFiles.parse(xml);
       final saved = state.saveRoute(parsed.name, parsed.points);
       state.selectRoute(saved);
@@ -407,7 +464,11 @@ class _RoutesPageState extends State<RoutesPage> {
       );
     } catch (e) {
       if (context.mounted) {
-        showPrismBanner(context, '导入失败：$e', level: BannerLevel.error);
+        showPrismBanner(
+          context,
+          '导入失败：${friendlyErrorMessage(e)}',
+          level: BannerLevel.error,
+        );
       }
     }
   }

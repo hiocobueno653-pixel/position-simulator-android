@@ -12,11 +12,23 @@ import '../ui/prism_glyphs.dart';
 import '../ui/prism_kit.dart';
 import 'native_bridge.dart';
 
+/// 高德 Key / 隐私授权写入失败时抛出，`message` 可直接展示给用户。
+class AmapSettingsException implements Exception {
+  final String message;
+  const AmapSettingsException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class AmapSettings extends ChangeNotifier {
   Map<String, dynamic> config = {};
   bool satellite = false;
   int revision = 0;
   bool _disposed = false;
+
+  /// 本机地图配置读取失败时保存提示文案；读取成功或重试成功后清空。
+  String? loadError;
   bool get consent => config['consent'] == true;
   bool get hasKey => config['hasKey'] == true;
   String get keyHint => '${config['keyHint'] ?? ''}';
@@ -30,30 +42,70 @@ class AmapSettings extends ChangeNotifier {
     try {
       final result = await NativeBridge.call('amapConfig');
       if (_disposed) return;
-      if (result is Map) config = Map<String, dynamic>.from(result);
-      satellite =
-          (await SharedPreferences.getInstance()).getBool('amap.satellite') ??
-          false;
+      if (result is Map) {
+        config = Map<String, dynamic>.from(result);
+        loadError = null;
+      } else if (result != null) {
+        // 原生返回非 Map（例如旧版本或桌面占位）时保持现有配置，仅提示不可用。
+        loadError = '未能读取本机地图配置，请重试';
+      }
+      try {
+        satellite =
+            (await SharedPreferences.getInstance()).getBool('amap.satellite') ??
+            false;
+      } catch (_) {}
       _notify();
     } catch (_) {
-      /* Native maps are only available on Android. */
+      if (_disposed) return;
+      loadError = '未能读取本机地图配置，请重试';
+      _notify();
     }
   }
 
   Future<void> setConsent(bool agreed) async {
-    final result = await NativeBridge.call('amapSetConsent', agreed);
+    dynamic result;
+    try {
+      result = await NativeBridge.call('amapSetConsent', agreed);
+    } on PlatformException catch (e) {
+      throw AmapSettingsException(e.message ?? '操作失败，请重试');
+    } on MissingPluginException {
+      throw const AmapSettingsException('当前版本不支持地图设置，请更新应用后重试');
+    }
     if (_disposed) return;
-    if (result is Map) config = Map<String, dynamic>.from(result);
+    if (result is Map) {
+      config = Map<String, dynamic>.from(result);
+    } else if (result == true) {
+      config = {...config, 'consent': agreed};
+    } else {
+      throw const AmapSettingsException('操作失败，请重试');
+    }
     revision++;
     _notify();
+    if (consent != agreed) {
+      throw AmapSettingsException(agreed ? '同意隐私说明失败，请重试' : '撤回隐私同意失败，请重试');
+    }
   }
 
   Future<void> setKey(String key) async {
-    final result = await NativeBridge.call('amapSetKey', key);
+    dynamic result;
+    try {
+      result = await NativeBridge.call('amapSetKey', key);
+    } on PlatformException catch (e) {
+      throw AmapSettingsException(e.message ?? '保存失败，请重试');
+    } on MissingPluginException {
+      throw const AmapSettingsException('当前版本不支持地图设置，请更新应用后重试');
+    }
     if (_disposed) return;
-    if (result is Map) config = Map<String, dynamic>.from(result);
+    if (result is! Map) {
+      throw const AmapSettingsException('保存失败：未收到本机配置，请重试');
+    }
+    final next = Map<String, dynamic>.from(result);
+    config = next;
     revision++;
     _notify();
+    if (key.isNotEmpty && next['hasKey'] != true) {
+      throw const AmapSettingsException('高德 Key 保存失败，请重试');
+    }
   }
 
   void setSatellite(bool value) {
@@ -197,6 +249,11 @@ class _AmapViewState extends State<AmapView> {
       if (!mounted) return;
       if (call.method == 'loaded') {
         setState(() => _error = null);
+        return;
+      }
+      if (call.method == 'error') {
+        final message = '${call.arguments ?? ''}'.trim();
+        setState(() => _error = message.isEmpty ? '地图加载失败，请检查网络或高德 Key' : message);
         return;
       }
       final data = call.arguments is Map ? call.arguments as Map : const {};
@@ -377,7 +434,9 @@ class _AmapViewState extends State<AmapView> {
   }
 }
 
-Future<void> requestMapConsent(
+/// 高德地图隐私同意流程（开始页地图占位、高德设置页、保存 Key 后共用同一套表单）。
+/// 返回用户同意后本机是否已处于「已同意」状态；写入失败时给出横幅并返回 false。
+Future<bool> requestMapConsent(
   BuildContext context,
   AmapSettings settings,
 ) async {
@@ -442,7 +501,7 @@ Future<void> requestMapConsent(
               TonalButton(
                 label: '查看高德隐私政策',
                 glyph: AppGlyphs.info,
-                onPressed: () => NativeBridge.call(
+                onPressed: () => NativeBridge.tryCall(
                   'openUrl',
                   'https://lbs.amap.com/pages/privacy/',
                 ),
@@ -476,7 +535,16 @@ Future<void> requestMapConsent(
       );
     },
   );
-  if (agreed == true) await settings.setConsent(true);
+  if (agreed != true) return settings.consent;
+  try {
+    await settings.setConsent(true);
+  } catch (e) {
+    if (context.mounted) {
+      showPrismBanner(context, '$e', level: BannerLevel.error);
+    }
+    return settings.consent;
+  }
+  return settings.consent;
 }
 
 /// 打开「高德地图设置」二级页面（Key 状态、包名 / SHA1、Key 录入与隐私授权）。

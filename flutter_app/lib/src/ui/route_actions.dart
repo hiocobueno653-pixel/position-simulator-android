@@ -39,7 +39,7 @@ Future<void> editRouteOnMap(
     if (state.selectedId == saved.id) state.selectRoute(saved);
     showPrismBanner(context, '已更新「${saved.name}」', level: BannerLevel.success);
   } catch (e) {
-    showPrismBanner(context, '$e', level: BannerLevel.error);
+    showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.error);
   }
 }
 
@@ -56,14 +56,18 @@ Future<void> renameRoute(BuildContext context, AppState state, SavedRoute r) asy
     hint: '路线名称',
   );
   if (next == null || !context.mounted) return;
-  state.saveRoute(
-    next,
-    r.points,
-    id: r.id,
-    favorite: r.favorite,
-    note: r.note,
-  );
-  showPrismBanner(context, '已重命名为「$next」', level: BannerLevel.success);
+  try {
+    state.saveRoute(
+      next,
+      r.points,
+      id: r.id,
+      favorite: r.favorite,
+      note: r.note,
+    );
+    showPrismBanner(context, '已重命名为「$next」', level: BannerLevel.success);
+  } catch (e) {
+    showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.error);
+  }
 }
 
 /// 编辑路线备注（允许清空）。
@@ -80,14 +84,18 @@ Future<void> editRouteNote(BuildContext context, AppState state, SavedRoute r) a
     allowEmpty: true,
   );
   if (next == null || !context.mounted) return;
-  state.saveRoute(
-    r.name,
-    r.points,
-    id: r.id,
-    favorite: r.favorite,
-    note: next,
-  );
-  showPrismBanner(context, '备注已更新', level: BannerLevel.success);
+  try {
+    state.saveRoute(
+      r.name,
+      r.points,
+      id: r.id,
+      favorite: r.favorite,
+      note: next,
+    );
+    showPrismBanner(context, '备注已更新', level: BannerLevel.success);
+  } catch (e) {
+    showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.error);
+  }
 }
 
 /// 收藏 / 取消收藏，并给出结果提示。
@@ -108,7 +116,7 @@ void duplicateRoute(BuildContext context, AppState state, SavedRoute r) {
       showPrismBanner(context, '已复制「${copy.name}」', level: BannerLevel.success);
     }
   } catch (e) {
-    showPrismBanner(context, '$e', level: BannerLevel.warning);
+    showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.warning);
   }
 }
 
@@ -118,7 +126,7 @@ void reverseRoute(BuildContext context, AppState state, SavedRoute r) {
     state.reverseRoute(r.id);
     showPrismBanner(context, '已翻转「${r.name}」顺序', level: BannerLevel.success);
   } catch (e) {
-    showPrismBanner(context, '$e', level: BannerLevel.warning);
+    showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.warning);
   }
 }
 
@@ -130,17 +138,29 @@ Future<void> exportRouteGpx(
 ) async {
   try {
     final xml = GpxFiles.export(r.name, r.points);
+    // 文件名去掉路径分隔符等系统保留字符，避免 SAF 创建文档失败。
+    final safeName = r.name
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_')
+        .trim();
+    final fileName = '${safeName.isEmpty ? 'route' : safeName}.gpx';
     final ok = await NativeBridge.call('saveDocument', {
-      'name': '${r.name}.gpx',
+      'name': fileName,
       'mime': 'application/gpx+xml',
       'content': xml,
     });
-    if (ok == true && context.mounted) {
-      showPrismBanner(context, '已导出「${r.name}.gpx」', level: BannerLevel.success);
+    if (!context.mounted) return;
+    if (ok == true) {
+      showPrismBanner(context, '已导出「$fileName」', level: BannerLevel.success);
+    } else if (ok == null) {
+      showPrismBanner(context, '已取消导出', level: BannerLevel.info);
     }
   } catch (e) {
     if (context.mounted) {
-      showPrismBanner(context, '导出失败：$e', level: BannerLevel.error);
+      showPrismBanner(
+        context,
+        '导出失败：${friendlyErrorMessage(e)}',
+        level: BannerLevel.error,
+      );
     }
   }
 }

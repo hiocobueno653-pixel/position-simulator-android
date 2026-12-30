@@ -25,7 +25,7 @@ WaySpace（位置模拟）：Android 8.0+ 位置模拟与 NFC 工具（包名 `c
 - 定点、闭合循环、单程与往返路线；两段式启动（首次点按仅模拟起点，再次点按开始路线）；无打卡点停顿与横向偏移。
 - 跑步闭合路线自然变速与真实步频模拟：每圈随机安排平缓加减速段并校正单圈均速；步频最低严格达标 100 步/分，结合配速变化、多频自然节律与 1.2s 生物力学惯性平滑波动。定点模式下 360° 摇杆移动同样推进步频与步数。
 - **步频模拟免 root**：运行中按步频产生步数，写入 Health Connect 的 StepsRecord（Android 14+ 内置），并开放 `content://com.wayspace.steps/current` 只读 ContentProvider 与 `com.wayspace.STEP_SNAPSHOT` 广播，其他应用可直接读取 steps / cadence / distance_m / running / updated_at。暂停、停止或定点静止时步频输出为 0（见 `docs/STEP_BRIDGE.md`）。
-- NFC 标签读取：支持文字、HTTP(S) 网址、应用自定义 Scheme、Android `intent://` 深链的读取；已保存卡片点击时优先按系统 NFC 标签方式（`ACTION_NDEF_DISCOVERED` + 原始 NDEF 消息 + AAR 包名）直达目标应用页面，其次 App Link / Scheme / Intent URI，链接全部不可用时才启动应用首页兜底。已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签），并可在长按或 ⋮ 菜单中复制摘要、重命名或删除。
+- NFC 标签读取：支持文字、HTTP(S) 网址、应用自定义 Scheme、Android `intent://` 深链的读取；已保存卡片点击时优先按系统 NFC 标签方式（`ACTION_NDEF_DISCOVERED` + 原始 NDEF 消息 + AAR 包名）直达目标应用页面，其次 App Link / Scheme / Intent URI，链接全部不可用时才启动应用首页兜底。已保存卡片还可设为手机模拟（HCE，只读 Type 4 NDEF 标签，保持应用在前台时另一台设备贴靠即可读取，注册失败会明确提示），并可在长按或 ⋮ 菜单中复制摘要、重命名或删除。
 - 后台持续生效：独立前台定位服务（`FOREGROUND_SERVICE_TYPE_LOCATION` + `HandlerThread` + `PARTIAL_WAKE_LOCK`）在应用退到后台时沿 WGS-84 路线持续推进并投递位置。
 - 悬浮控制窗（玻璃悬浮球 + 玻璃胶囊）：开启后**只在退出应用（切到后台）时显示**，应用内不显示；收起时是可拖动、按状态变色的 54dp 圆形玻璃球，点按展开为玻璃胶囊控制条——模拟起点／开始路线、暂停／继续、速度 − 数值 ＋、停止与关闭，点按不会跳回应用；Android 12+ 使用窗口后模糊，其余设备退回半透明渐变玻璃。
 - 启动获取真实位置，运行中的会话保持模拟位置；可手动刷新真实定位。
