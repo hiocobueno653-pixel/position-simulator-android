@@ -36,107 +36,113 @@ Future<Coord?> showCoordinateDialog(BuildContext context, Coord initial) async {
             title: '输入坐标',
             actions: [prismCloseButton(ctx)],
           ),
-          body: ListView(
+          // 用随内容收缩的 SingleChildScrollView，而不是撑满可用高度的 ListView，
+          // 让 fitsContent 的表单抽屉贴合内容高度（不再出现大片底部留白）；
+          // 顶部使用 sheetBodyTopPadding 为悬浮工具栏留出空间，避免「坐标系」被遮挡。
+          body: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
               ctx.listInsets.margin,
+              sheetBodyTopPadding(ctx),
               ctx.listInsets.margin,
-              ctx.listInsets.margin,
-              24,
+              MediaQuery.paddingOf(ctx).bottom + 20,
             ),
-            children: [
-              Text(
-                '坐标系',
-                style: AppTextStyle.caption1
-                    .of(ctx, emphasized: true)
-                    .copyWith(color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: segmentedControlOverhangY / 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '坐标系',
+                  style: AppTextStyle.caption1
+                      .of(ctx, emphasized: true)
+                      .copyWith(color: cs.onSurfaceVariant),
                 ),
-                child: SegmentedControl<CoordinateSystem>(
-                  segments: const [
-                    (CoordinateSystem.wgs84, 'WGS-84'),
-                    (CoordinateSystem.gcj02, 'GCJ-02'),
-                    (CoordinateSystem.bd09, 'BD-09'),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: segmentedControlOverhangY / 2,
+                  ),
+                  child: SegmentedControl<CoordinateSystem>(
+                    segments: const [
+                      (CoordinateSystem.wgs84, 'WGS-84'),
+                      (CoordinateSystem.gcj02, 'GCJ-02'),
+                      (CoordinateSystem.bd09, 'BD-09'),
+                    ],
+                    value: draft.system,
+                    onChanged: (next) => setS(() {
+                      try {
+                        draft.switchTo(next, lat.text, lng.text);
+                        lat.text = draft.latitude;
+                        lng.text = draft.longitude;
+                        error = null;
+                      } catch (e) {
+                        error = e.toString().replaceFirst(
+                          'Invalid argument(s): ',
+                          '',
+                        );
+                      }
+                    }),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledInputTheme(
+                  child: TextField(
+                    controller: lat,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: '纬度（例如 31.230416）',
+                      errorText: error,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FilledInputTheme(
+                  child: TextField(
+                    controller: lng,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: '经度（例如 121.473701）',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '选择你拿到这组坐标时所用的坐标系；地图显示与系统定位会自动换算。',
+                  style: AppTextStyle.caption1
+                      .of(ctx)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  spacing: 10,
+                  children: [
+                    Expanded(
+                      child: PrismActionButton(
+                        label: '取消',
+                        height: 46,
+                        backgroundColor: cs.surfaceContainerHigh,
+                        foregroundColor: cs.onSurface,
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: PrismActionButton(
+                        label: '定位',
+                        height: 46,
+                        glyph: AppGlyphs.compass,
+                        onPressed: submit,
+                      ),
+                    ),
                   ],
-                  value: draft.system,
-                  onChanged: (next) => setS(() {
-                    try {
-                      draft.switchTo(next, lat.text, lng.text);
-                      lat.text = draft.latitude;
-                      lng.text = draft.longitude;
-                      error = null;
-                    } catch (e) {
-                      error = e.toString().replaceFirst(
-                        'Invalid argument(s): ',
-                        '',
-                      );
-                    }
-                  }),
                 ),
-              ),
-              const SizedBox(height: 12),
-              FilledInputTheme(
-                child: TextField(
-                  controller: lat,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: '纬度（例如 31.230416）',
-                    errorText: error,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              FilledInputTheme(
-                child: TextField(
-                  controller: lng,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: const InputDecoration(
-                    hintText: '经度（例如 121.473701）',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '选择你拿到这组坐标时所用的坐标系；地图显示与系统定位会自动换算。',
-                style: AppTextStyle.caption1
-                    .of(ctx)
-                    .copyWith(color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                spacing: 10,
-                children: [
-                  Expanded(
-                    child: PrismActionButton(
-                      label: '取消',
-                      height: 46,
-                      backgroundColor: cs.surfaceContainerHigh,
-                      foregroundColor: cs.onSurface,
-                      onPressed: () => Navigator.of(ctx).pop(),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: PrismActionButton(
-                      label: '定位',
-                      height: 46,
-                      glyph: AppGlyphs.compass,
-                      onPressed: submit,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

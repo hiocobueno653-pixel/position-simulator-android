@@ -302,6 +302,16 @@ void main() {
       expect(find.text('WGS-84'), findsOneWidget);
       expect(find.text('GCJ-02'), findsOneWidget);
       expect(find.text('BD-09'), findsOneWidget);
+      // 左上角「坐标系」标签完整位于工具栏下方，不再被顶部工具栏遮挡
+      expect(
+        tester.getRect(find.text('坐标系')).top,
+        greaterThanOrEqualTo(tester.getRect(find.text('输入坐标')).bottom),
+      );
+      // 表单抽屉高度随内容收缩，不再撑满全屏留下大片底部留白
+      expect(
+        tester.getRect(find.byType(SingleChildScrollView)).height,
+        lessThan(560),
+      );
       await tester.tap(find.text('GCJ-02'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('取消'));
