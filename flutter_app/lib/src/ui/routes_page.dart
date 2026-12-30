@@ -196,8 +196,10 @@ class _RoutesPageState extends State<RoutesPage> {
     final meta = r.isFixedPoint
         ? '定点 · ${r.points.first}'
         : '${r.points.length} 点 · ${len.toStringAsFixed(0)} 米';
+    // 菜单项统一使用页面行的 context：PopupAnchor 的菜单项在收起动画结束、
+    // 弹窗子树卸载后才执行回调，弹窗自己的 ctx 此时已失效，会导致操作无反应。
     return ContextMenuRegion(
-      menuBuilder: (ctx) => _menuItemsFor(ctx, r),
+      menuBuilder: (_) => _menuItemsFor(context, r),
       child: DecorationListItem(
         isSelected: selected,
         onPressed: () {
@@ -264,7 +266,7 @@ class _RoutesPageState extends State<RoutesPage> {
                     color: cs.onSurfaceVariant,
                   ),
                 ),
-                popupBuilder: (ctx) => PopupMenu(items: _menuItemsFor(ctx, r)),
+                popupBuilder: (_) => PopupMenu(items: _menuItemsFor(context, r)),
               ),
             ),
           ],
