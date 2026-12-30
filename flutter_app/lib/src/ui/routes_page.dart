@@ -13,7 +13,6 @@ import 'coordinate_dialog.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'route_actions.dart';
-import 'route_detail_page.dart';
 
 /// 路线库页面：原生 `SearchField` + `SegmentedControl` + `ContextMenuRegion` + `EmptyIllustration`。
 class RoutesPage extends StatefulWidget {
@@ -35,19 +34,9 @@ class _RoutesPageState extends State<RoutesPage> {
     super.dispose();
   }
 
-  void _openDetail(BuildContext context, SavedRoute r) {
-    triggerPrismHaptic(state);
-    pushPrismPage(context, RouteDetailPage(state: state, routeId: r.id));
-  }
-
   /// 菜单项统一使用页面行的 context：PopupAnchor 的菜单项在收起动画结束、
   /// 弹窗子树卸载后才执行回调，弹窗自己的 ctx 此时已失效，会导致操作无反应。
   List<PopupMenuItem> _menuItemsFor(BuildContext context, SavedRoute r) => [
-    PopupMenuItem(
-      label: '路线详情',
-      glyph: AppGlyphs.info,
-      onPressed: () => _openDetail(context, r),
-    ),
     PopupMenuItem(
       label: '地图编辑',
       glyph: AppGlyphs.map,

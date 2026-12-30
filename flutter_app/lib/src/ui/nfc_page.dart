@@ -7,11 +7,10 @@ import 'package:prism_ui/prism_ui.dart';
 import '../core/nfc_card.dart';
 import '../state/app_state.dart';
 import 'nfc_actions.dart';
-import 'nfc_card_detail_page.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
-/// 一级页「NFC」：贴卡读取 → 保存卡片 → 点按直达对应应用页面；支持普通标签写入与 HCE 手机模拟。
+/// 一级页「NFC」：贴卡读取 → 保存卡片 → 点按直达对应应用页面；卡片可设为 HCE 手机模拟。
 class NfcPage extends StatefulWidget {
   final AppState state;
   const NfcPage({super.key, required this.state});
@@ -25,17 +24,11 @@ class _NfcPageState extends State<NfcPage> {
   bool _reading = false;
   bool _compat = false;
   int _seenSeq = 0;
-  final _writeCtrl = TextEditingController();
-  bool _writeUri = false;
-  bool _lastWriting = false;
-  String _lastWriteStatus = '';
 
   @override
   void initState() {
     super.initState();
     _seenSeq = state.nfcReadSeq;
-    _lastWriting = state.nfcWriting;
-    _lastWriteStatus = state.nfcWriteStatus;
     state.addListener(_onState);
   }
 
@@ -43,38 +36,10 @@ class _NfcPageState extends State<NfcPage> {
   void dispose() {
     state.removeListener(_onState);
     state.nfcStopReader();
-    if (state.nfcWriting) unawaited(state.nfcCancelWrite());
-    _writeCtrl.dispose();
     super.dispose();
   }
 
   void _onState() {
-    final writeChanged =
-        state.nfcWriting != _lastWriting ||
-        state.nfcWriteStatus != _lastWriteStatus;
-    if (writeChanged) {
-      final wasWriting = _lastWriting;
-      _lastWriting = state.nfcWriting;
-      _lastWriteStatus = state.nfcWriteStatus;
-      if (mounted) {
-        setState(() {});
-        if (wasWriting &&
-            !state.nfcWriting &&
-            state.nfcWriteStatus.isNotEmpty) {
-          final ok = state.nfcWriteStatus.contains('成功');
-          final cancelled = state.nfcWriteStatus.contains('取消');
-          showPrismBanner(
-            context,
-            state.nfcWriteStatus,
-            level: ok
-                ? BannerLevel.success
-                : cancelled
-                ? BannerLevel.info
-                : BannerLevel.error,
-          );
-        }
-      }
-    }
     if (state.nfcReadSeq == _seenSeq) return;
     _seenSeq = state.nfcReadSeq;
     final read = state.nfcLastRead;
@@ -120,9 +85,6 @@ class _NfcPageState extends State<NfcPage> {
       showPrismBanner(context, '请先在系统设置中开启 NFC', level: BannerLevel.warning);
       return;
     }
-    if (state.nfcWriting) {
-      await state.nfcCancelWrite();
-    }
     final ok = await state.nfcStartReader(compat: _compat);
     if (!mounted) return;
     setState(() => _reading = ok);
@@ -133,126 +95,6 @@ class _NfcPageState extends State<NfcPage> {
         level: BannerLevel.warning,
       );
     }
-  }
-
-  Future<void> _startWriting() async {
-    if (state.nfcWriting) {
-      await state.nfcCancelWrite();
-      return;
-    }
-    if (_reading) {
-      await state.nfcStopReader();
-      if (mounted) setState(() => _reading = false);
-    }
-    final content = _writeCtrl.text.trim();
-    if (content.isEmpty) {
-      if (!mounted) return;
-      showPrismBanner(context, '请先输入要写入标签的内容', level: BannerLevel.warning);
-      return;
-    }
-    final res = await state.nfcWriteTag(content: content, uriMode: _writeUri);
-    if (!mounted) return;
-    if (res['ok'] == true) {
-      showPrismBanner(
-        context,
-        '已进入写入模式，请将 NFC 标签贴近手机背面',
-        level: BannerLevel.info,
-      );
-    } else {
-      showPrismBanner(
-        context,
-        '${res['error'] ?? '无法开始写入'}',
-        level: BannerLevel.warning,
-      );
-    }
-  }
-
-  /// 写入普通标签表单抽屉：前台只保留一个入口行，模式、输入与状态都在抽屉里。
-  void _showWriteSheet() {
-    showFormSheet<void>(
-      context: context,
-      builder: (ctx) => PrismScaffold(
-        bar: buildPrismSheetBar(
-          title: '写入普通标签',
-          actions: [prismCloseButton(ctx)],
-        ),
-        body: StatefulBuilder(
-          builder: (ctx, setSheet) => ListenableBuilder(
-            listenable: state,
-            builder: (ctx, _) {
-              final cs = ctx.colorScheme;
-              return SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  ctx.listInsets.margin,
-                  sheetBodyTopPadding(ctx),
-                  ctx.listInsets.margin,
-                  MediaQuery.paddingOf(ctx).bottom + 24,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: [
-                    Text(
-                      '仅支持可写 NDEF 标签，写入后读回核验。',
-                      style: AppTextStyle.caption1
-                          .of(ctx)
-                          .copyWith(color: cs.onSurfaceVariant),
-                    ),
-                    SegmentedControl<bool>(
-                      segments: const [(false, '文字'), (true, '网址 / 深链')],
-                      value: _writeUri,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state);
-                        setState(() => _writeUri = v);
-                        setSheet(() {});
-                      },
-                    ),
-                    FilledInputTheme(
-                      child: TextField(
-                        controller: _writeCtrl,
-                        enabled: !state.nfcWriting,
-                        keyboardType: _writeUri
-                            ? TextInputType.url
-                            : TextInputType.text,
-                        autocorrect: !_writeUri,
-                        enableSuggestions: !_writeUri,
-                        decoration: InputDecoration(
-                          hintText: _writeUri
-                              ? 'https://… 或 campus://checkin?id=1'
-                              : '输入要写入标签的文字',
-                        ),
-                      ),
-                    ),
-                    PrismActionButton(
-                      label: state.nfcWriting
-                          ? '正在等待贴卡写入…（点按取消）'
-                          : '开始写入标签',
-                      glyph: state.nfcWriting
-                          ? AppGlyphs.stop
-                          : AppGlyphs.edit,
-                      backgroundColor: state.nfcWriting
-                          ? cs.errorFill
-                          : cs.primary,
-                      foregroundColor: state.nfcWriting
-                          ? cs.onErrorFill
-                          : cs.onPrimary,
-                      onPressed: _startWriting,
-                    ),
-                    if (state.nfcWriteStatus.isNotEmpty)
-                      Text(
-                        '状态：${state.nfcWriteStatus}',
-                        style: AppTextStyle.caption1
-                            .of(ctx)
-                            .copyWith(color: cs.onSurfaceVariant),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _showSaveDialog(NfcReadResult read) async {
@@ -305,7 +147,13 @@ class _NfcPageState extends State<NfcPage> {
 
   Future<void> _runCard(NfcCard card) async {
     final handled = await runNfcCardWithFeedback(context, state, card);
-    if (!handled && mounted) _openCardDetail(card);
+    if (!handled && mounted) {
+      showPrismBanner(
+        context,
+        '「${card.name}」没有可自动跳转的内容，长按可复制摘要或设为手机模拟',
+        level: BannerLevel.info,
+      );
+    }
   }
 
   Future<void> _deleteCard(NfcCard card) async {
@@ -320,12 +168,6 @@ class _NfcPageState extends State<NfcPage> {
     triggerPrismHaptic(state, selection: false);
     state.deleteNfcCard(card.id);
     showPrismBanner(context, '已删除「${card.name}」');
-  }
-
-  /// 卡片详情改为独立二级页：完整 NDEF 内容、HCE 开关与运行 / 重命名 / 删除都在页面内完成。
-  void _openCardDetail(NfcCard card) {
-    triggerPrismHaptic(state);
-    pushPrismPage(context, NfcCardDetailPage(state: state, cardId: card.id));
   }
 
   Future<void> _renameCard(NfcCard card) async {
@@ -343,7 +185,6 @@ class _NfcPageState extends State<NfcPage> {
 
   Future<void> _toggleHce(NfcCard card) async {
     final active = state.nfcHceCardId == card.id;
-    if (state.nfcWriting) await state.nfcCancelWrite();
     final res = await state.setNfcHceCard(active ? null : card);
     if (!mounted) return;
     if (res['ok'] == true) {
@@ -362,11 +203,6 @@ class _NfcPageState extends State<NfcPage> {
   }
 
   List<PopupMenuItem> _menuItems(NfcCard card, bool active) => [
-    PopupMenuItem(
-      label: '卡片详情',
-      glyph: AppGlyphs.info,
-      onPressed: () => _openCardDetail(card),
-    ),
     PopupMenuItem(
       label: '重命名',
       glyph: AppGlyphs.edit,
@@ -621,30 +457,10 @@ class _NfcPageState extends State<NfcPage> {
               else
                 generateSection(
                   title: '已保存 NFC 卡片（${cards.length}）',
+                  last: true,
                   footer: '点按运行 · 长按或 ⋯ 更多操作',
                   items: [for (final c in cards) _cardRow(context, c)],
                 ),
-              generateSection(
-                title: '更多',
-                last: true,
-                items: [
-                  PrismRowCard(
-                    leading: const GlyphBadge(
-                      glyph: AppGlyphs.edit,
-                      tone: GlyphTone.data,
-                    ),
-                    title: state.nfcWriting ? '正在等待贴卡写入…' : '写入普通标签',
-                    subtitle: state.nfcWriting
-                        ? state.nfcWriteStatus
-                        : (state.nfcWriteStatus.isEmpty
-                              ? '写入文字或网址深链'
-                              : '上次结果：${state.nfcWriteStatus}'),
-                    subtitleColor: state.nfcWriting ? cs.primary : null,
-                    showChevron: true,
-                    onPressed: _showWriteSheet,
-                  ),
-                ],
-              ),
             ],
           );
         },

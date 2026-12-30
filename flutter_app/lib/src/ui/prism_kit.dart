@@ -1010,7 +1010,7 @@ class PrismTile extends StatelessWidget {
             ?trailing,
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Text(
           title,
           maxLines: 1,
@@ -1029,7 +1029,7 @@ class PrismTile extends StatelessWidget {
       ],
     );
     final padded = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
+      padding: const EdgeInsets.fromLTRB(11, 8, 11, 9),
       child: content,
     );
     final body = height == null ? padded : SizedBox(height: height, child: padded);

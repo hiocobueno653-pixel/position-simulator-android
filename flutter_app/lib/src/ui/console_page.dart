@@ -76,8 +76,8 @@ class ConsolePage extends StatelessWidget {
                         flex: 10,
                         child: Column(
                           children: [
-                            _mapSection(context, height: 300),
-                            const SizedBox(height: 10),
+                            _mapSection(context, height: 260),
+                            const SizedBox(height: 8),
                             _nfcQuickSection(context),
                           ],
                         ),
@@ -86,9 +86,9 @@ class ConsolePage extends StatelessWidget {
                   )
                 else ...[
                   _heroCard(context),
-                  const SizedBox(height: 10),
-                  _mapSection(context, height: 200),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
+                  _mapSection(context, height: 172),
+                  const SizedBox(height: 8),
                   _nfcQuickSection(context),
                 ],
               ],
@@ -193,7 +193,7 @@ class ConsolePage extends StatelessWidget {
         : e.currentAltitude().toStringAsFixed(1);
 
     return PrismGlassCard(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -246,12 +246,12 @@ class ConsolePage extends StatelessWidget {
                   .copyWith(color: cs.warning),
             ),
           ],
-          const SizedBox(height: 5),
+          const SizedBox(height: 2),
           Text(
             '${state.formattedCoordinate} · 海拔 $altitude 米',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppTextStyle.footnote.of(context).copyWith(
+            style: AppTextStyle.caption1.of(context).copyWith(
               color: cs.onSurfaceVariant,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
@@ -289,11 +289,11 @@ class ConsolePage extends StatelessWidget {
               ],
             ),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           _heroMetrics(context),
           if (state.lastJumpDistanceMeters != null &&
               state.recommendedCooldownSeconds > 0) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             TonalChip(
               label:
                   '跨距 ${state.lastJumpDistanceMeters!.toStringAsFixed(0)} 米 · 参考冷却 ${state.recommendedCooldownSeconds} 秒',
@@ -301,7 +301,7 @@ class ConsolePage extends StatelessWidget {
               foregroundColor: cs.onWarningContainer,
             ),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
@@ -312,7 +312,7 @@ class ConsolePage extends StatelessWidget {
                   backgroundColor: primaryBg,
                   foregroundColor: primaryFg,
                   loading: state.starting,
-                  height: 44,
+                  height: 42,
                   onPressed: () async {
                     triggerPrismHaptic(state, selection: false);
                     if (bgMock) {
@@ -341,11 +341,11 @@ class ConsolePage extends StatelessWidget {
                   },
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 flex: 2,
                 child: PrismActionButton(
-                  height: 44,
+                  height: 42,
                   label: bgMock
                       ? '刷新状态'
                       : !running
@@ -392,7 +392,7 @@ class ConsolePage extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           ConnectedButtonGroup(
             children: [
               for (var i = 0; i < presets.length; i++)
@@ -411,7 +411,7 @@ class ConsolePage extends StatelessWidget {
                       state.applySpeedPreset(presets[i]);
                     },
                     builder: (fg) => SizedBox(
-                      height: 32,
+                      height: 29,
                       child: Center(
                         child: Text(
                           presets[i].label,
@@ -427,7 +427,7 @@ class ConsolePage extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           Row(
             children: [
               Expanded(
@@ -446,15 +446,17 @@ class ConsolePage extends StatelessWidget {
                 ),
               ),
               if (e.fixedMode && e.routeSize > 0) ...[
-                const SizedBox(width: 8),
-                TonalButton(
+                const SizedBox(width: 4),
+                _inlineAction(
+                  context,
                   glyph: AppGlyphs.crosshair,
                   label: '定点微调',
                   onPressed: () => _showJoystickSheet(context),
                 ),
               ] else if (!running && !bgMock && e.routeSize == 0) ...[
-                const SizedBox(width: 8),
-                TonalButton(
+                const SizedBox(width: 4),
+                _inlineAction(
+                  context,
                   glyph: AppGlyphs.routePath,
                   label: '选择路线',
                   onPressed: () {
@@ -465,6 +467,34 @@ class ConsolePage extends StatelessWidget {
               ],
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  /// 行内轻量操作按钮：用于卡片底部的「选择路线 / 定点微调」，不额外撑高卡片。
+  Widget _inlineAction(
+    BuildContext context, {
+    required Glyph glyph,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    final cs = context.colorScheme;
+    return TextButton(
+      onPressed: onPressed,
+      style: ButtonStyle.from(
+        foregroundColor: cs.primary,
+        textStyle: AppTextStyle.caption1.of(context, emphasized: true),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 4, 4),
+        minimumSize: const Size(0, 28),
+        tapTargetSize: TapTargetSize.shrinkWrap,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GlyphIcon(glyph, size: 15, fill: 1, color: cs.primary),
+          const SizedBox(width: 4),
+          Text(label, maxLines: 1),
         ],
       ),
     );
@@ -489,7 +519,7 @@ class ConsolePage extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.fade,
                   softWrap: false,
-                  style: AppTextStyle.title3.of(context, emphasized: true).copyWith(
+                  style: AppTextStyle.headline.of(context, emphasized: true).copyWith(
                     color: cs.onSurface,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -523,16 +553,16 @@ class ConsolePage extends StatelessWidget {
       color: SurfaceLevel.block.colorOf(cs),
       shape: AppShape.lg,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         child: IntrinsicHeight(
           child: Row(
             children: [
               tile('距离', e.totalDistance.toStringAsFixed(0), '米'),
               divider,
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               tile('步数', '${e.totalStepsIntValue()}', '步'),
               divider,
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               tile('时间', state.durationText(e.elapsedMillis ~/ 1000), null),
             ],
           ),

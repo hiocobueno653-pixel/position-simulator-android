@@ -1016,125 +1016,7 @@ void main() {
     state.dispose();
   });
 
-  testWidgets('NFC card detail page shows NDEF content and supports rename', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final state = AppState(autoLocate: false);
-    await state.init();
-    state.addNfcCard(
-      name: '碰一下',
-      bytes: NdefCodec.uri('https://example.com/open').toList(),
-      records: const [NdefRecordView('uri', 'https://example.com/open')],
-    );
-    await tester.pumpWidget(PositionSimulatorApp(state: state));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('NFC').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('更多'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('卡片详情'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('卡片详情'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('卡片详情'), findsOneWidget);
-    expect(find.text('卡片内容（1 条记录）'), findsOneWidget);
-    expect(find.textContaining('https://example.com/open'), findsOneWidget);
-
-    await tester.scrollUntilVisible(
-      find.text('重命名'),
-      160,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('重命名'));
-    await tester.pumpAndSettle();
-    expect(find.text('重命名 NFC 卡片'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '地铁卡');
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(state.nfcCards.first.name, '地铁卡');
-    expect(find.text('地铁卡'), findsOneWidget);
-    state.dispose();
-  });
-
-  testWidgets('route detail page shows points and manages the route', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final state = AppState(autoLocate: false);
-    await state.init();
-    state.saveRoute('操场环线', [
-      Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
-      Geo.wgsToGcj(const Coord(31.2305, 121.4735)),
-      Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
-    ], note: '公园晨跑');
-    await tester.pumpWidget(PositionSimulatorApp(state: state));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('路线').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('更多').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('路线详情'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('路线详情'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('路线详情'), findsOneWidget);
-    expect(find.text('起点'), findsOneWidget);
-    expect(find.text('途经点 1'), findsOneWidget);
-    expect(find.text('终点'), findsOneWidget);
-    expect(find.textContaining('GCJ-02'), findsOneWidget);
-    expect(find.text('设为当前路线'), findsOneWidget);
-
-    // 详情页内重命名
-    await tester.scrollUntilVisible(
-      find.text('重命名'),
-      160,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('重命名'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '新环线');
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(state.routes.first.name, '新环线');
-    await tester.scrollUntilVisible(
-      find.text('新环线'),
-      -160,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('新环线'), findsOneWidget);
-
-    // 详情页内删除：确认后删除并返回路线库空状态
-    await tester.scrollUntilVisible(
-      find.text('删除路线'),
-      160,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('删除路线').last);
-    await tester.pumpAndSettle();
-    expect(find.text('确定要删除「新环线」吗？此操作无法撤销。'), findsOneWidget);
-    await tester.tap(find.text('删除'));
-    await tester.pumpAndSettle();
-    expect(state.routes, isEmpty);
-    expect(find.text('暂无已保存路线'), findsOneWidget);
-    state.dispose();
-  });
-
-  testWidgets('detail pages render in dark mode with 1.3x text on a narrow screen', (
+  testWidgets('amap settings page renders in dark mode with 1.3x text on a narrow screen', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 700);
@@ -1146,61 +1028,10 @@ void main() {
     state.setThemeModeIndex(2);
     state.setTextScaleMode(1);
     state.setTextScaleValue(1.3);
-    state.saveRoute('操场环线 · 傍晚慢跑训练路线', [
-      Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
-      Geo.wgsToGcj(const Coord(31.2305, 121.4735)),
-      Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
-    ], note: '公园晨跑与傍晚散步共用的一条较长备注文字，用来验证换行与截断');
-    state.addNfcCard(
-      name: '碰一下 · 地铁进站快捷卡片',
-      bytes: NdefCodec.uri('https://example.com/open/long/path?from=wayspace').toList(),
-      records: const [
-        NdefRecordView('uri', 'https://example.com/open/long/path?from=wayspace'),
-      ],
-      uid: '04A1B2C3D4E5F6',
-      tech: 'NfcA',
-    );
     await tester.pumpWidget(PositionSimulatorApp(state: state));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    Future<void> sweep() async {
-      for (var i = 0; i < 4; i++) {
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, -360));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-      }
-    }
-
-    // 路线详情
-    await tester.tap(find.text('路线').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('更多').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('路线详情'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('路线详情'));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    await sweep();
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pumpAndSettle();
-
-    // NFC 卡片详情
-    await tester.tap(find.text('NFC').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('更多').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('卡片详情'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('卡片详情'));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    await sweep();
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pumpAndSettle();
-
-    // 高德地图设置
     await tester.tap(find.text('设置').last);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -1212,7 +1043,11 @@ void main() {
     await tester.tap(find.text('高德地图设置'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await sweep();
+    for (var i = 0; i < 4; i++) {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -360));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     state.dispose();
