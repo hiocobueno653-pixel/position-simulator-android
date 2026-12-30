@@ -1052,4 +1052,48 @@ void main() {
     await tester.pumpAndSettle();
     state.dispose();
   });
+
+  testWidgets('route search collapses to an app bar icon and expands on tap', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState(autoLocate: false);
+    await state.init();
+    state.saveRoute('操场环线', [
+      Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+      Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+    ], note: '公园晨跑');
+    state.saveRoute('图书馆定点', [
+      Geo.wgsToGcj(const Coord(31.2400, 121.4800)),
+    ]);
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('路线').last);
+    await tester.pumpAndSettle();
+    expect(find.text('操场环线'), findsOneWidget);
+    expect(find.text('图书馆定点'), findsOneWidget);
+    expect(find.byType(SearchField), findsNothing);
+    expect(find.byTooltip('搜索路线'), findsOneWidget);
+
+    // 点顶栏搜索图标展开搜索框，输入后即时过滤
+    await tester.tap(find.byTooltip('搜索路线'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchField), findsOneWidget);
+    expect(find.byTooltip('关闭搜索'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '公园');
+    await tester.pumpAndSettle();
+    expect(find.text('操场环线'), findsOneWidget);
+    expect(find.text('图书馆定点'), findsNothing);
+
+    // 再次点按关闭搜索：收起搜索框并清空关键词
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchField), findsNothing);
+    expect(find.text('图书馆定点'), findsOneWidget);
+    state.dispose();
+  });
 }

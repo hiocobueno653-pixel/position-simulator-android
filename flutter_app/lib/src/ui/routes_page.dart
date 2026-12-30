@@ -26,12 +26,30 @@ class RoutesPage extends StatefulWidget {
 class _RoutesPageState extends State<RoutesPage> {
   AppState get state => widget.state;
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
   int _filter = 0; // 0: 全部, 1: 收藏, 2: 路线, 3: 定点
+  bool _searching = false; // 搜索框默认收起，点顶栏搜索图标后展开
 
   @override
   void dispose() {
     _search.dispose();
+    _searchFocus.dispose();
     super.dispose();
+  }
+
+  void _toggleSearch() {
+    triggerPrismHaptic(state);
+    setState(() {
+      _searching = !_searching;
+      if (!_searching) _search.clear();
+    });
+    if (_searching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocus.requestFocus();
+      });
+    } else {
+      _searchFocus.unfocus();
+    }
   }
 
   /// 菜单项统一使用页面行的 context：PopupAnchor 的菜单项在收起动画结束、
@@ -91,6 +109,14 @@ class _RoutesPageState extends State<RoutesPage> {
         actions: [
           AppBarActionButton(
             data: IconButtonData(
+              glyph: Glyphs.search,
+              tooltip: _searching ? '关闭搜索' : '搜索路线',
+              isSelected: _searching,
+              onPressed: _toggleSearch,
+            ),
+          ),
+          AppBarActionButton(
+            data: IconButtonData(
               glyph: AppGlyphs.add,
               tooltip: '新建路线',
               onPressed: () => _newMap(context),
@@ -128,13 +154,17 @@ class _RoutesPageState extends State<RoutesPage> {
           final isFiltering = _search.text.trim().isNotEmpty || _filter != 0;
           return PrismScrollBody(
             children: [
-              SearchField(
-                controller: _search,
-                fill: SurfaceLevel.card.colorOf(cs),
-                hintText: '搜索路线名称或备注',
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 10),
+              if (_searching) ...[
+                SearchField(
+                  controller: _search,
+                  focusNode: _searchFocus,
+                  autofocus: true,
+                  fill: SurfaceLevel.card.colorOf(cs),
+                  hintText: '搜索路线名称或备注',
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 8),
+              ],
               Padding(
                 padding: const EdgeInsets.symmetric(
                   vertical: segmentedControlOverhangY / 2,
