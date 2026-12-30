@@ -74,8 +74,12 @@
 - 未修改 `flutter_app/android/app/build.gradle.kts` 的 `ndkVersion` 规避下载；仓库内的构建配置与 CI 保持一致。
 
 ### GitHub Actions 验证与发布
-- 验证构建（workflow_dispatch，分支 `fix/quality-review-6.1-hce`，提交 `b1f18cb`）：见本文件末尾记录。
-- 正式发布：合并到 `main` 并推送标签 `v6.1.1` 后由 `.github/workflows/flutter.yml` 构建、校验并创建 GitHub Release（`WaySpace v6.1.1`）。
+- 验证构建（`workflow_dispatch`，分支 `fix/quality-review-6.1-hce`，提交 `b07cf5c`）：运行 [52785037957](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/runs/52785037957) **全部步骤通过**：
+  - `Flutter analyze and tests`：`flutter analyze --no-fatal-infos` 无问题，`flutter test` 122 个测试通过。
+  - `Restore release signing key` 与 `Build Flutter APKs`：使用仓库 Secrets 签名，构建 ARM64 debug、ARMv7+ARM64 release 通用包与独立 arm64-v8a 分包成功。
+  - `Android native unit tests`：`./gradlew testDebugUnitTest --no-daemon` 构建成功，`HceControllerTest`（13 个）与 `Type4TagTest`（8 个）共 21 个 Kotlin 原生单元测试全部通过（首次运行暴露的 `success()` 缺失与 5 个测试断言/前置步骤问题已修复）。
+  - `Package APKs and verify signature`：`tools/verify_android_apk.py` 输出 `version 6.1.1 / code 60101`，通用包 ABI `arm64-v8a, armeabi-v7a, x86_64`，地图渲染库 `arm64-v8a, armeabi-v7a`；独立包 ABI `arm64-v8a`；`map_key_configured: false`（未内置 Key）；`apksigner verify` v2 签名通过；`zipalign -c -P 16 4`（16 KiB 页对齐）通过。
+- 正式发布：合并到 `main` 并推送标签 `v6.1.1` 后，由 `.github/workflows/flutter.yml` 再次执行同一套检查并创建 GitHub Release `WaySpace v6.1.1`（产物：通用 release APK、arm64-v8a release APK、debug APK 与 `SHA256SUMS.txt`）。本轮未将发布产物下载到本地。
 
 ## 四、性能与内存数据（Flutter 3.47.6 测试 VM，Windows，同一台机器测量；脚本为临时基准，已删除）
 
@@ -109,4 +113,8 @@
 
 ## 七、CI 与发布记录
 
-（见提交后的 GitHub Actions 运行结果，发布记录以仓库 Releases 页面 `v6.1.1` 为准。）
+- 失败排查记录：
+  - 运行 52782063675：`HceController.kt` 缺少 `success()` 定义，Kotlin 编译失败；补齐后重跑。
+  - 运行 52782988092：主工程 Kotlin 编译与 APK 构建通过；新增的原生单元测试 20 个中 5 个失败（回滚逻辑在旧内容仍完整时误清除、测试中漏发 READ BINARY/SELECT EF 步骤、失败文件选择后的状态码断言错误）；修正 `HceController.restore` 与测试后重跑。
+- 验证运行：[52785037957](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/runs/52785037957) 全部通过（见上节）。
+- 正式发布运行：推送 `v6.1.1` 标签触发的运行结果与 Releases 页面 `WaySpace v6.1.1` 一致。
