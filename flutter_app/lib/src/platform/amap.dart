@@ -333,8 +333,9 @@ class _AmapViewState extends State<AmapView> {
   }
 
   void _reportError(String message) {
+    if (!mounted) return; // 页面已销毁后的迟到错误不再污染全局地图状态
     final text = message.trim().isEmpty ? _defaultMapError : message.trim();
-    if (mounted) setState(() => _error = text);
+    setState(() => _error = text);
     widget.settings.reportMapStatus(AmapMapStatus.error, error: text);
   }
 

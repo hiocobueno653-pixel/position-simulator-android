@@ -36,7 +36,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '6.1.1';
+  String appVersion = '6.1.2';
   final MotionSimulator motion = MotionSimulator();
   final List<double> sensorWaveSamples = <double>[];
   int sensorWaveRevision = 0;
@@ -224,6 +224,8 @@ class AppState extends ChangeNotifier {
       }
       if (method == 'nfcTag') _handleNfcTag(args);
       if (method == 'nfcError') {
+        // 错误时清空上一次成功读取的缓存，避免界面把旧标签内容当作本次结果再次弹出保存框。
+        nfcLastRead = null;
         nfcError = '${args ?? 'NFC 读取失败'}';
         nfcReadSeq++;
         _notify();

@@ -22,7 +22,12 @@ class GpxFiles {
     ).hasMatch(value)) {
       throw const FormatException('GPX 不支持外部实体或文档类型声明');
     }
-    final doc = XmlDocument.parse(value);
+    final XmlDocument doc;
+    try {
+      doc = XmlDocument.parse(value);
+    } catch (_) {
+      throw const FormatException('GPX 文件格式错误，请确认选择了正确的 GPX 文件');
+    }
     if (doc.rootElement.name.local != 'gpx') {
       throw const FormatException('请选择有效 GPX 文件');
     }

@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:position_simulator/main.dart';
 import 'package:position_simulator/src/core/geo.dart';
+import 'package:position_simulator/src/core/gpx.dart';
 import 'package:position_simulator/src/core/models.dart';
 import 'package:position_simulator/src/core/nfc_card.dart';
 import 'package:position_simulator/src/core/route_geometry.dart';
@@ -1600,6 +1601,82 @@ void main() {
     expect(
       await NativeBridge.tryCall('neverReturns', null, const Duration(milliseconds: 40)),
       isNull,
+    );
+  });
+
+  // ---------------------------------------------------------------------------
+  // 第三轮补充：NFC 错误不重放旧标签、GPX 格式错误提示
+  // ---------------------------------------------------------------------------
+
+  testWidgets('NFC read error after an earlier successful read does not reopen the stale save dialog', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'getStatus':
+          return hceStatus();
+        case 'nfcStartReader':
+        case 'nfcStopReader':
+          return true;
+        default:
+          return null;
+      }
+    });
+    final state = AppState(autoLocate: false);
+    await state.init();
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('NFC').last);
+    await tester.pumpAndSettle();
+
+    // 第一次读取成功 → 弹出保存框，取消。
+    NativeBridge.onEvent?.call('nfcTag', {
+      'bytes': NdefCodec.uri('https://example.com/old').toList(),
+      'uid': 'AA',
+      'tech': 'Ndef',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('保存 NFC 卡片'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('保存 NFC 卡片'), findsNothing);
+    expect(state.nfcLastRead, isNotNull);
+
+    // 再次开始读取后发生错误：应提示错误，而不是把上一次的旧标签当作本次结果再次弹保存框。
+    await tester.tap(find.text('开始读取 NFC 标签'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('等待贴卡'), findsOneWidget);
+    NativeBridge.onEvent?.call('nfcError', '标签已离开，请保持贴近后重试');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('保存 NFC 卡片'), findsNothing);
+    expect(find.text('标签已离开，请保持贴近后重试'), findsOneWidget);
+    expect(state.nfcLastRead, isNull);
+    expect(state.nfcCards, isEmpty);
+
+    // 停止读取，结束循环动画后再结束测试。
+    await tester.tap(find.text('点按停止读取'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('开始读取 NFC 标签'), findsOneWidget);
+    state.dispose();
+  });
+
+  test('GPX parse maps malformed XML to a friendly format error', () {
+    expect(
+      () => GpxFiles.parse('<gpx><trk><name>broken'),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('GPX 文件格式错误'),
+        ),
+      ),
     );
   });
 
