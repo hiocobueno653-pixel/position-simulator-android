@@ -215,7 +215,11 @@ class PermissionsPage extends StatelessWidget {
   /// 调用系统设置 / 权限申请类原生方法；失败时在本页直接给出横幅，不把异常抛到框架。
   Future<void> _call(BuildContext context, String method) async {
     try {
-      final ok = await NativeBridge.call(method);
+      final ok = await NativeBridge.call(
+        method,
+        null,
+        const Duration(seconds: 5),
+      );
       await state.refreshStatus();
       if (!context.mounted) return;
       if (ok == false) {

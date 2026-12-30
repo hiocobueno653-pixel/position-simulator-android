@@ -8,6 +8,9 @@ import 'package:position_simulator/main.dart';
 import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/models.dart';
 import 'package:position_simulator/src/core/nfc_card.dart';
+import 'package:position_simulator/src/core/route_geometry.dart';
+import 'package:position_simulator/src/platform/amap.dart';
+import 'package:position_simulator/src/platform/native_bridge.dart';
 import 'package:position_simulator/src/state/app_state.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -853,7 +856,21 @@ void main() {
 
   test('upgrading from v6.1.0 keeps routes, selection, records, config, NFC and UI prefs', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    mockChannel(null);
+    mockChannel((call) async {
+      if (call.method == 'getStatus') {
+        // 真实设备升级：原生 HCE 存储与 Dart 侧卡片 id 一致且处于启用状态。
+        return {
+          ...defaultStatus(),
+          'hasNfc': true,
+          'nfcEnabled': true,
+          'hceSupported': true,
+          'hceActive': true,
+          'hceCardId': 'nfc_1',
+          'hcePreferred': true,
+        };
+      }
+      return null;
+    });
     SharedPreferences.setMockInitialValues({
       'position_simulator.routes.v1': jsonEncode([
         {
@@ -1026,5 +1043,618 @@ void main() {
     expect(s.appVersion, '6.1.0');
     expect(s.initialized, isTrue);
     s.dispose();
+  });
+
+  // ---------------------------------------------------------------------------
+  // HCE 状态一致性：切换失败回滚、停止失败、假成功拦截、并发、重启对账
+  // ---------------------------------------------------------------------------
+
+  Map<String, dynamic> hceStatus({
+    bool active = false,
+    String cardId = '',
+    bool preferred = false,
+    bool nfcEnabled = true,
+    bool supported = true,
+  }) => {
+    ...defaultStatus(),
+    'hasNfc': true,
+    'nfcEnabled': nfcEnabled,
+    'hceSupported': supported,
+    'hceActive': active,
+    'hceCardId': cardId,
+    'hcePreferred': preferred,
+  };
+
+  NfcCard makeCard(String id, String name, String url) => NfcCard(
+    id: id,
+    name: name,
+    bytes: NdefCodec.uri(url).toList(),
+    records: [NdefRecordView('uri', url)],
+  );
+
+  test('HCE switch failure restores previous card snapshot and reports error', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final calls = <dynamic>[];
+    late String aId;
+    late String bId;
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'getStatus':
+          return hceStatus();
+        case 'nfcSetHce':
+          calls.add(call.arguments);
+          final arg = call.arguments as Map?;
+          if (arg != null && arg['cardId'] == bId) {
+            // 原生已回滚到 A 并恢复首选服务，但本次切换失败。
+            return {
+              'ok': false,
+              'error': '无法激活手机模拟：请确认 NFC 已开启并保持 WaySpace 在前台后重试',
+              'active': true,
+              'cardId': aId,
+              'preferred': true,
+            };
+          }
+          return {'ok': true, 'active': true, 'cardId': arg?['cardId'], 'preferred': true};
+        default:
+          return null;
+      }
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    final a = s.addNfcCard(
+      name: 'A 卡',
+      bytes: NdefCodec.uri('https://example.com/a').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/a')],
+    );
+    final b = s.addNfcCard(
+      name: 'B 卡',
+      bytes: NdefCodec.uri('https://example.com/b').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/b')],
+    );
+    aId = a.id;
+    bId = b.id;
+    final r1 = await s.setNfcHceCard(a);
+    expect(r1['ok'], isTrue);
+    expect(s.nfcHceCardId, a.id);
+
+    final r2 = await s.setNfcHceCard(b);
+    expect(r2['ok'], isFalse);
+    expect(r2['error'], contains('无法激活手机模拟'));
+    // 失败后 Dart 状态与原生回滚快照保持一致：仍是 A 卡、仍已注册。
+    expect(s.nfcHceCardId, a.id);
+    expect(s.hceActive, isTrue);
+    expect(s.hceNativeCardId, a.id);
+    expect(s.hcePreferred, isTrue);
+    expect((calls.last as Map)['cardId'], b.id);
+    s.dispose();
+  });
+
+  test('HCE stop failure keeps card active; deleting active card aborts when stop fails', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    var stopAllowed = false;
+    late String aId;
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'getStatus':
+          return hceStatus();
+        case 'nfcSetHce':
+          final arg = call.arguments as Map?;
+          if (arg == null) {
+            if (!stopAllowed) {
+              return {
+                'ok': false,
+                'error': '无法停止手机模拟，请重试',
+                'active': true,
+                'cardId': aId,
+                'preferred': true,
+              };
+            }
+            return {'ok': true, 'active': false, 'cardId': '', 'preferred': false};
+          }
+          return {'ok': true, 'active': true, 'cardId': arg['cardId'], 'preferred': true};
+        default:
+          return null;
+      }
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    final a = s.addNfcCard(
+      name: 'A 卡',
+      bytes: NdefCodec.uri('https://example.com/a').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/a')],
+    );
+    aId = a.id;
+    expect((await s.setNfcHceCard(a))['ok'], isTrue);
+
+    final stop = await s.setNfcHceCard(null);
+    expect(stop['ok'], isFalse);
+    expect(stop['error'], contains('无法停止手机模拟'));
+    expect(s.nfcHceCardId, a.id);
+    expect(s.hceActive, isTrue);
+
+    // 停止失败时删除卡片必须中止，避免出现卡片已删但原生仍模拟的孤儿状态。
+    expect(await s.deleteNfcCard(a.id), isFalse);
+    expect(s.nfcCards, hasLength(1));
+    expect(s.nfcHceCardId, a.id);
+
+    stopAllowed = true;
+    expect(await s.deleteNfcCard(a.id), isTrue);
+    expect(s.nfcCards, isEmpty);
+    expect(s.nfcHceCardId, isNull);
+    expect(s.hceActive, isFalse);
+    s.dispose();
+  });
+
+  test('HCE rejects inconsistent fake-success snapshots', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    var mode = 'inactive';
+    late String bId;
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'getStatus':
+          return hceStatus();
+        case 'nfcSetHce':
+          if (mode == 'inactive') {
+            // 声称成功但快照是未启用 → 假成功。
+            return {'ok': true, 'active': false, 'cardId': '', 'preferred': false};
+          }
+          // 请求 A 却返回 B 处于激活 → 状态不一致。
+          return {'ok': true, 'active': true, 'cardId': bId, 'preferred': true};
+        default:
+          return null;
+      }
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    final a = s.addNfcCard(
+      name: 'A 卡',
+      bytes: NdefCodec.uri('https://example.com/a').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/a')],
+    );
+    final b = s.addNfcCard(
+      name: 'B 卡',
+      bytes: NdefCodec.uri('https://example.com/b').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/b')],
+    );
+    bId = b.id;
+    final r1 = await s.setNfcHceCard(a);
+    expect(r1['ok'], isFalse);
+    expect(r1['error'], contains('状态未确认'));
+    expect(s.nfcHceCardId, isNull);
+    expect(s.hceActive, isFalse);
+
+    mode = 'other';
+    final r2 = await s.setNfcHceCard(a);
+    expect(r2['ok'], isFalse);
+    expect(r2['error'], contains('状态未确认'));
+    // 同步到原生真实激活的卡片 B，而不是错误地标成 A。
+    expect(s.nfcHceCardId, b.id);
+    expect(s.hceActive, isTrue);
+    s.dispose();
+  });
+
+  test('HCE ignores concurrent/repeated switch requests while one is in flight', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final gate = Completer<void>();
+    var calls = 0;
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'getStatus':
+          return hceStatus();
+        case 'nfcSetHce':
+          calls++;
+          await gate.future;
+          final arg = call.arguments as Map?;
+          return {'ok': true, 'active': true, 'cardId': arg?['cardId'], 'preferred': true};
+        default:
+          return null;
+      }
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    final a = s.addNfcCard(
+      name: 'A 卡',
+      bytes: NdefCodec.uri('https://example.com/a').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/a')],
+    );
+    final b = s.addNfcCard(
+      name: 'B 卡',
+      bytes: NdefCodec.uri('https://example.com/b').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/b')],
+    );
+    final first = s.setNfcHceCard(a);
+    await Future<void>.delayed(Duration.zero);
+    final second = await s.setNfcHceCard(b);
+    expect(second['ok'], isFalse);
+    expect(second['error'], contains('正在切换手机模拟'));
+    expect(calls, 1);
+    gate.complete();
+    final ra = await first;
+    expect(ra['ok'], isTrue);
+    expect(s.nfcHceCardId, a.id);
+    s.dispose();
+  });
+
+  test('restart clears stale Dart HCE id when native snapshot is inactive', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final card = makeCard('card-a', 'A 卡', 'https://example.com/a');
+    SharedPreferences.setMockInitialValues({
+      'position_simulator.nfc.cards.v1': jsonEncode([card.toJson()]),
+      'position_simulator.nfc.hceCard.v1': 'card-a',
+    });
+    final calls = <String>[];
+    mockChannel((call) async {
+      calls.add(call.method);
+      if (call.method == 'getStatus') return hceStatus();
+      return null;
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    expect(s.nfcCards, hasLength(1));
+    expect(s.nfcHceCardId, isNull);
+    expect(s.hceActive, isFalse);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('position_simulator.nfc.hceCard.v1'), isNull);
+    expect(calls, isNot(contains('nfcSetHce')));
+    s.dispose();
+  });
+
+  test('restart adopts the native active card id and persists it', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final a = makeCard('card-a', 'A 卡', 'https://example.com/a');
+    final b = makeCard('card-b', 'B 卡', 'https://example.com/b');
+    SharedPreferences.setMockInitialValues({
+      'position_simulator.nfc.cards.v1': jsonEncode([a.toJson(), b.toJson()]),
+      'position_simulator.nfc.hceCard.v1': 'card-a',
+    });
+    mockChannel((call) async {
+      if (call.method == 'getStatus') {
+        return hceStatus(active: true, cardId: 'card-b', preferred: true);
+      }
+      return null;
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    expect(s.nfcHceCardId, 'card-b');
+    expect(s.hcePreferred, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('position_simulator.nfc.hceCard.v1'), 'card-b');
+    s.dispose();
+  });
+
+  test('restart backfills legacy native HCE content that has no card id', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final a = makeCard('card-a', 'A 卡', 'https://example.com/a');
+    SharedPreferences.setMockInitialValues({
+      'position_simulator.nfc.cards.v1': jsonEncode([a.toJson()]),
+      'position_simulator.nfc.hceCard.v1': 'card-a',
+    });
+    final backfill = <dynamic>[];
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'getStatus':
+          return hceStatus(active: true, cardId: '', preferred: true);
+        case 'nfcSetHce':
+          backfill.add(call.arguments);
+          final arg = call.arguments as Map?;
+          return {'ok': true, 'active': true, 'cardId': arg?['cardId'], 'preferred': true};
+        default:
+          return null;
+      }
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    expect(backfill, hasLength(1));
+    expect((backfill.single as Map)['cardId'], 'card-a');
+    expect((backfill.single as Map)['bytes'], a.bytes);
+    expect(s.nfcHceCardId, 'card-a');
+    expect(s.hceNativeCardId, 'card-a');
+    s.dispose();
+  });
+
+  test('restart disables orphan native HCE whose card no longer exists', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final a = makeCard('card-a', 'A 卡', 'https://example.com/a');
+    SharedPreferences.setMockInitialValues({
+      'position_simulator.nfc.cards.v1': jsonEncode([a.toJson()]),
+      'position_simulator.nfc.hceCard.v1': 'card-a',
+    });
+    final calls = <dynamic>[];
+    var nativeActive = true;
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'getStatus':
+          return hceStatus(
+            active: nativeActive,
+            cardId: nativeActive ? 'ghost-card' : '',
+            preferred: nativeActive,
+          );
+        case 'nfcSetHce':
+          calls.add(call.arguments);
+          nativeActive = false;
+          return {'ok': true, 'active': false, 'cardId': '', 'preferred': false};
+        default:
+          return null;
+      }
+    });
+    final s = AppState(autoLocate: false);
+    await s.init();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, [null]);
+    expect(s.nfcHceCardId, isNull);
+    expect(s.hceActive, isFalse);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('position_simulator.nfc.hceCard.v1'), isNull);
+    s.dispose();
+  });
+
+  testWidgets('HCE card shows NFC-off and pending-activation states truthfully', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final a = makeCard('card-a', 'A 卡', 'https://example.com/a');
+    SharedPreferences.setMockInitialValues({
+      'position_simulator.nfc.cards.v1': jsonEncode([a.toJson()]),
+      'position_simulator.nfc.hceCard.v1': 'card-a',
+    });
+    var nfcOn = false;
+    var preferred = false;
+    mockChannel((call) async {
+      if (call.method == 'getStatus') {
+        return hceStatus(
+          active: true,
+          cardId: 'card-a',
+          preferred: preferred,
+          nfcEnabled: nfcOn,
+        );
+      }
+      return null;
+    });
+    final state = AppState(autoLocate: false);
+    await state.init();
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('NFC').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('NFC 未开启'), findsOneWidget);
+    expect(find.text('NFC 已关闭 · 开启 NFC 后恢复手机模拟'), findsOneWidget);
+    expect(find.text('模拟中'), findsNothing);
+
+    // NFC 已开启但首选服务尚未注册（例如刚回到前台尚未刷新完）：显示待激活，不冒充模拟中。
+    nfcOn = true;
+    await state.refreshStatus();
+    await tester.pumpAndSettle();
+    expect(find.text('待前台激活'), findsOneWidget);
+    expect(find.text('手机模拟待激活 · 请保持本应用在前台'), findsOneWidget);
+
+    preferred = true;
+    await state.refreshStatus();
+    await tester.pumpAndSettle();
+    expect(find.text('模拟中'), findsOneWidget);
+    expect(find.text('手机模拟中 · 保持本应用在前台，另一台设备贴靠背面即可读取'), findsOneWidget);
+    state.dispose();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 高德：配置状态与地图实际加载状态
+  // ---------------------------------------------------------------------------
+
+  test('AmapSettings separates consent, key, loading, loaded and error states', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'amapConfig':
+          return amapConfig(consent: true, hasKey: true);
+        case 'amapSetKey':
+          final k = '${call.arguments ?? ''}';
+          return amapConfig(consent: true, hasKey: k.length == 32);
+        case 'amapSetConsent':
+          return amapConfig(consent: call.arguments == true, hasKey: true);
+        default:
+          return null;
+      }
+    });
+    final s = AmapSettings();
+    await s.refresh();
+    expect(s.ready, isTrue);
+    expect(s.mapLoaded, isFalse);
+    expect(s.mapStatus, AmapMapStatus.idle);
+    expect(s.stateLabel, '已配置 · 等待进入地图');
+
+    s.reportMapStatus(AmapMapStatus.loading);
+    expect(s.stateLabel, '正在加载地图…');
+    expect(s.mapLoaded, isFalse);
+
+    s.reportMapStatus(AmapMapStatus.loaded);
+    expect(s.stateLabel, '地图可用');
+    expect(s.mapLoaded, isTrue);
+
+    s.reportMapStatus(AmapMapStatus.error, error: '网络不可用');
+    expect(s.stateLabel, '地图加载失败：网络不可用');
+    expect(s.mapLoaded, isFalse);
+
+    // 清除 Key 后配置不再可用，地图状态回到未加载，避免遗留“地图可用”。
+    await s.setKey('');
+    expect(s.ready, isFalse);
+    expect(s.mapStatus, AmapMapStatus.idle);
+    expect(s.stateLabel, '未配置 Key');
+
+    await s.setKey('0123456789abcdef0123456789abcdef');
+    expect(s.ready, isTrue);
+    expect(s.mapStatus, AmapMapStatus.idle);
+
+    await s.setConsent(false);
+    expect(s.ready, isFalse);
+    expect(s.mapStatus, AmapMapStatus.idle);
+    expect(s.stateLabel, '未同意隐私说明');
+    s.dispose();
+  });
+
+  testWidgets('Amap settings page reflects the real map load status and error', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    mockChannel(null);
+    final state = AppState(autoLocate: false);
+    await state.init();
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    await openAmapSettings(tester);
+
+    state.maps.reportMapStatus(AmapMapStatus.loading);
+    await tester.pumpAndSettle();
+    expect(find.text('正在加载地图…'), findsOneWidget);
+
+    state.maps.reportMapStatus(AmapMapStatus.loaded);
+    await tester.pumpAndSettle();
+    expect(find.text('地图可用'), findsOneWidget);
+
+    state.maps.reportMapStatus(AmapMapStatus.error, error: 'Key 无效');
+    await tester.pumpAndSettle();
+    expect(find.text('地图加载失败：Key 无效'), findsOneWidget);
+    expect(find.text('地图可用'), findsNothing);
+    state.dispose();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 路线长度缓存失效
+  // ---------------------------------------------------------------------------
+
+  testWidgets('route list length cache refreshes after edits and closed-route changes', (
+    tester,
+  ) async {
+    final state = await pumpRoutesApp(tester);
+    final r = state.routes.firstWhere((e) => e.name == '操场环线');
+    final firstLen = RouteGeometry.build(
+      r.points,
+      closed: state.engine.closedRoute,
+    ).length;
+    expect(find.textContaining('${firstLen.toStringAsFixed(0)} 米'), findsOneWidget);
+
+    // 编辑同一 id 的点位：新实例应使缓存失效并显示新长度。
+    final updated = state.saveRoute(
+      '操场环线',
+      [
+        Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+        Geo.wgsToGcj(const Coord(31.2320, 121.4730)),
+        Geo.wgsToGcj(const Coord(31.2320, 121.4760)),
+      ],
+      id: r.id,
+      favorite: r.favorite,
+      note: r.note,
+    );
+    await tester.pumpAndSettle();
+    final newLen = RouteGeometry.build(
+      updated.points,
+      closed: state.engine.closedRoute,
+    ).length;
+    expect(newLen, isNot(closeTo(firstLen, 1.0)));
+    expect(find.textContaining('${newLen.toStringAsFixed(0)} 米'), findsOneWidget);
+
+    // 切换闭路/单程：同一路线实例也要按 closed 标志重新计算。
+    state.engine.closedRoute = false;
+    state.touch();
+    await tester.pumpAndSettle();
+    final openLen = RouteGeometry.build(updated.points, closed: false).length;
+    expect(openLen, isNot(closeTo(newLen, 1.0)));
+    expect(find.textContaining('${openLen.toStringAsFixed(0)} 米'), findsOneWidget);
+
+    // 删除全部路线后清空状态；再次新建不会读到旧缓存。
+    for (final route in List<SavedRoute>.of(state.routes)) {
+      state.deleteRoute(route.id);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('暂无已保存路线'), findsOneWidget);
+    final again = state.saveRoute('新路线', [
+      Geo.wgsToGcj(const Coord(31.2500, 121.4900)),
+      Geo.wgsToGcj(const Coord(31.2510, 121.4900)),
+    ]);
+    await tester.pumpAndSettle();
+    final againLen = RouteGeometry.build(again.points, closed: false).length;
+    expect(find.textContaining('${againLen.toStringAsFixed(0)} 米'), findsOneWidget);
+    state.dispose();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 原生桥超时与响应式布局
+  // ---------------------------------------------------------------------------
+
+  test('NativeBridge call and tryCall time out when native never responds', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    mockChannel((call) async {
+      if (call.method == 'neverReturns') {
+        await Completer<void>().future;
+      }
+      return null;
+    });
+    await expectLater(
+      NativeBridge.call('neverReturns', null, const Duration(milliseconds: 40)),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(
+      await NativeBridge.tryCall('neverReturns', null, const Duration(milliseconds: 40)),
+      isNull,
+    );
+  });
+
+  testWidgets('all four primary tabs render at 320px width with large text and in landscape', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    mockChannel(null);
+    final state = AppState(autoLocate: false);
+    await state.init();
+    state.setTextScaleMode(1);
+    state.setTextScaleValue(1.4);
+    state.setThemeModeIndex(2);
+    state.saveRoute('长名称测试路线用于检查窄屏溢出', [
+      Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+      Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+    ], note: '备注文字很长用于验证路线行在窄屏和大字号下不会溢出');
+    state.records = [
+      const RunRecord(
+        id: 9,
+        endedAt: 1700000000000,
+        routeName: '晨跑环线',
+        distance: 1200,
+        steps: 1500,
+        laps: 2,
+        duration: 480,
+        reason: '已完成往返设定趟数 · 正常结束',
+      ),
+    ];
+    state.addNfcCard(
+      name: '一张名字比较长的 NFC 卡片',
+      bytes: NdefCodec.uri('https://example.com/open').toList(),
+      records: const [NdefRecordView('uri', 'https://example.com/open')],
+    );
+
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    for (final tab in ['NFC', '路线', '设置', '开始']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '320x568 1.4x 文本下 $tab 页不应溢出');
+    }
+
+    // 横屏
+    tester.view.physicalSize = const Size(640, 360);
+    await tester.pumpAndSettle();
+    for (final tab in ['NFC', '路线', '设置', '开始']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '横屏 640x360 下 $tab 页不应溢出');
+    }
+    state.dispose();
   });
 }

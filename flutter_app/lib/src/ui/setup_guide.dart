@@ -54,7 +54,7 @@ List<_SetupStep> _stepsOf(BuildContext context, AppState state) {
   // 准备项统一走这里：调用失败时在抽屉内横幅提示，不让异常冒出中断界面。
   Future<void> invoke(String method) async {
     try {
-      await NativeBridge.call(method);
+      await NativeBridge.call(method, null, const Duration(seconds: 5));
       await state.refreshStatus();
     } catch (e) {
       if (context.mounted) {

@@ -1,3 +1,4 @@
+import 'dart:async' show TimeoutException;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -154,6 +155,7 @@ void showPrismBanner(
 
 /// 把常见异常转换为简洁的中文提示，避免把 `Exception:` 前缀或平台堆栈直接展示给用户。
 String friendlyErrorMessage(Object error) {
+  if (error is TimeoutException) return '操作超时，请稍后重试';
   if (error is PlatformException) {
     final message = error.message?.trim() ?? '';
     if (message.isNotEmpty) return message;
@@ -400,10 +402,15 @@ class AppStateListener extends StatefulWidget {
   final AppState state;
   final WidgetBuilder builder;
 
+  /// 可选的状态签名：仅当签名变化时才重建。用于对大部分 AppState 通知不敏感的重页面
+  /// （例如路线页只在路线库/选中项/闭路模式变化时重建，模拟运行的每秒位置刷新不会触发整页重建）。
+  final String Function()? signatureBuilder;
+
   const AppStateListener({
     super.key,
     required this.state,
     required this.builder,
+    this.signatureBuilder,
   });
 
   @override
@@ -412,15 +419,23 @@ class AppStateListener extends StatefulWidget {
 
 class _AppStateListenerState extends State<AppStateListener> {
   bool _active = true;
+  String? _lastSignature;
 
   void _onState() {
     if (!mounted || !_active) return;
+    final sig = widget.signatureBuilder;
+    if (sig != null) {
+      final next = sig();
+      if (next == _lastSignature) return;
+      _lastSignature = next;
+    }
     setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
+    _lastSignature = widget.signatureBuilder?.call();
     widget.state.addListener(_onState);
   }
 
@@ -428,7 +443,12 @@ class _AppStateListenerState extends State<AppStateListener> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final current = ModalRoute.of(context)?.isCurrent ?? true;
-    _active = PageActivityScope.isActiveOf(context) && current;
+    final active = PageActivityScope.isActiveOf(context) && current;
+    if (active && !_active) {
+      // 重新回到前台时强制同步一次，避免后台期间错过的变化没有刷新。
+      _lastSignature = null;
+    }
+    _active = active;
   }
 
   @override
@@ -437,6 +457,9 @@ class _AppStateListenerState extends State<AppStateListener> {
     if (oldWidget.state != widget.state) {
       oldWidget.state.removeListener(_onState);
       widget.state.addListener(_onState);
+      _lastSignature = widget.signatureBuilder?.call();
+    } else if (oldWidget.signatureBuilder != widget.signatureBuilder) {
+      _lastSignature = widget.signatureBuilder?.call();
     }
   }
 

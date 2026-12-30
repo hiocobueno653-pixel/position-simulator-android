@@ -180,7 +180,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
         'query': q,
         'lat': _center.lat,
         'lng': _center.lng,
-      });
+      }, const Duration(seconds: 15));
       if (!mounted) return;
       final items = (raw as List? ?? const [])
           .whereType<Map>()

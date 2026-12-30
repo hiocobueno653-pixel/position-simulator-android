@@ -27,7 +27,11 @@ class SettingsPage extends StatelessWidget {
 
   /// 打开系统设置页；无法跳转时在本页给出横幅，而不是静默失败。
   Future<void> _openSystem(BuildContext context, String method) async {
-    final ok = await NativeBridge.tryCall(method);
+    final ok = await NativeBridge.tryCall(
+      method,
+      null,
+      const Duration(seconds: 5),
+    );
     await state.refreshStatus();
     if (ok == null && context.mounted) {
       showPrismBanner(
@@ -118,10 +122,14 @@ class SettingsPage extends StatelessWidget {
                         tone: GlyphTone.connection,
                       ),
                       title: '高德地图设置',
-                      subtitle: state.maps.ready
-                          ? '已配置'
-                          : (state.maps.hasKey ? 'Key 已配置 · 未同意隐私' : '未配置 · 点按填写 Key'),
-                      subtitleColor: state.maps.ready ? cs.success : null,
+                      subtitle: !state.maps.consent
+                          ? '未同意隐私说明 · 点按查看'
+                          : !state.maps.hasKey
+                          ? '未配置 · 点按填写 Key'
+                          : state.maps.stateLabel,
+                      subtitleColor: state.maps.mapStatus == AmapMapStatus.error
+                          ? cs.warning
+                          : (state.maps.mapLoaded ? cs.success : null),
                       showChevron: true,
                       onPressed: () => showAmapSettings(context, state.maps),
                     ),

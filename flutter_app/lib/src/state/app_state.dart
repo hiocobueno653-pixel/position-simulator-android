@@ -36,7 +36,7 @@ class AppState extends ChangeNotifier {
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
-  String appVersion = '6.1.0';
+  String appVersion = '6.1.1';
   final MotionSimulator motion = MotionSimulator();
   final List<double> sensorWaveSamples = <double>[];
   int sensorWaveRevision = 0;
@@ -78,10 +78,12 @@ class AppState extends ChangeNotifier {
   double textScaleValue = 1.0; // 自定义文本缩放 0.8 - 1.4
   int updateChannelIndex = 0; // 更新渠道：0 正式版 / 1 测试版
   int _lastRouteId = 0;
+  int _lastNfcCardId = 0;
 
   /// NFC 卡片：读到的 NDEF 内容保存下来，点击即可自动运行（网址／应用跳转）。
   List<NfcCard> nfcCards = [];
   String? nfcHceCardId; // 正在被用手机模拟（HCE）的卡片 id
+  bool _hceBusy = false; // HCE 切换进行中，防止并发/重复点击
   NfcReadResult? nfcLastRead;
   int nfcReadSeq = 0;
   String nfcError = '';
@@ -175,6 +177,15 @@ class AppState extends ChangeNotifier {
   bool get hasNfc => native['hasNfc'] == true;
   bool get nfcOn => native['nfcEnabled'] == true;
   bool get hceSupported => native['hceSupported'] == true;
+
+  /// 原生磁盘快照中的 HCE 启用状态（不包含“是否已在前台注册首选服务”）。
+  bool get hceActive => native['hceActive'] == true;
+
+  /// 原生端当前是否已注册 HCE 首选服务；未知（旧版原生/测试桩）时按 true 处理。
+  bool get hcePreferred => native['hcePreferred'] != false;
+
+  /// 原生端记录的 HCE 卡片 id（旧版本可能为空，由 Dart 侧补齐）。
+  String get hceNativeCardId => '${native['hceCardId'] ?? ''}';
   String get lastReadback => '${native['lastReadback'] ?? ''}';
   int get lastDelivered => (native['lastDelivered'] as num?)?.toInt() ?? 0;
 
@@ -227,6 +238,8 @@ class AppState extends ChangeNotifier {
     // 启动阶段的三个原生查询互不依赖：并行发起，缩短首帧前的串行等待。
     await Future.wait([refreshStatus(), maps.refresh(), _loadAppVersion()]);
     if (_disposed) return;
+    await _reconcileHce();
+    if (_disposed) return;
     unawaited(_syncOverlayState());
     initialized = true;
     _notify();
@@ -235,7 +248,11 @@ class AppState extends ChangeNotifier {
 
   Future<void> _loadAppVersion() async {
     try {
-      final v = await NativeBridge.call('appVersion');
+      final v = await NativeBridge.call(
+        'appVersion',
+        null,
+        const Duration(seconds: 4),
+      );
       if (!_disposed && v is String && v.isNotEmpty) appVersion = v;
     } catch (_) {}
   }
@@ -245,7 +262,11 @@ class AppState extends ChangeNotifier {
     _resuming = true;
     try {
       if (running && !engine.fixedMode && !engine.userPaused) {
-        final prog = await NativeBridge.tryCall('mockRouteProgress');
+        final prog = await NativeBridge.tryCall(
+          'mockRouteProgress',
+          null,
+          const Duration(seconds: 3),
+        );
         if (!_disposed && prog is Map) {
           final advanced = (prog['advanced'] as num?)?.toDouble() ?? 0.0;
           if (advanced > 0.5) {
@@ -266,6 +287,8 @@ class AppState extends ChangeNotifier {
         }
       }
       await refreshStatus();
+      if (_disposed) return;
+      await _reconcileHce();
       if (_disposed) return;
       unawaited(_retryPendingHealthSegments());
       unawaited(_syncOverlayState());
@@ -298,7 +321,11 @@ class AppState extends ChangeNotifier {
     realLocationError = null;
     _notify();
     try {
-      final result = await NativeBridge.call('getRealLocation');
+      final result = await NativeBridge.call(
+        'getRealLocation',
+        null,
+        const Duration(seconds: 20),
+      );
       if (_disposed || epoch != _realEpoch || busy) return;
       if (result is! Map || result['lat'] is! num || result['lng'] is! num) {
         throw StateError('未获取到真实位置，请开启系统定位后重试');
@@ -314,7 +341,7 @@ class AppState extends ChangeNotifier {
       previewSelectedRoute = false;
     } catch (e) {
       if (!_disposed && epoch == _realEpoch) {
-        realLocationError = _friendlyErrorText(e.toString());
+        realLocationError = _describeError(e);
       }
     } finally {
       if (!_disposed && epoch == _realEpoch) {
@@ -466,7 +493,11 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshHealthState() async {
     try {
-      final r = await NativeBridge.call('healthState');
+      final r = await NativeBridge.tryCall(
+        'healthState',
+        null,
+        const Duration(seconds: 6),
+      );
       if (_disposed || r is! Map) return;
       healthStatus = (r['status'] as num?)?.toInt() ?? 1;
       healthGranted = r['granted'] == true;
@@ -494,19 +525,31 @@ class AppState extends ChangeNotifier {
 
   Future<void> callNative(String method) async {
     try {
-      await NativeBridge.call(method);
+      await NativeBridge.call(method, null, const Duration(seconds: 6));
       await refreshStatus();
     } catch (e) {
       if (!_disposed) {
-        message = _friendlyErrorText(e.toString());
+        message = _describeError(e);
         _notify();
       }
     }
   }
 
+  /// 把异常转换成给用户看的中文提示：优先使用平台消息，其次是超时/状态错误。
+  static String _describeError(Object e) {
+    if (e is PlatformException) {
+      final m = e.message?.trim() ?? '';
+      if (m.isNotEmpty) return m;
+      return '操作失败，请重试';
+    }
+    if (e is TimeoutException) return '操作超时，请重试';
+    return _friendlyErrorText(e.toString());
+  }
+
   /// 把底层异常转成可展示给用户的中文提示，避免原始 PlatformException 文本出现在界面上。
   static String _friendlyErrorText(String raw) {
     final text = raw.replaceFirst('Bad state: ', '');
+    if (text.contains('TimeoutException')) return '操作超时，请重试';
     if (text.contains('No Activity found') ||
         text.contains('ActivityNotFoundException') ||
         text.contains('APPLICATION_DEVELOPMENT_SETTINGS')) {
@@ -1027,7 +1070,11 @@ class AppState extends ChangeNotifier {
     // 从定点起点切入路线移动时重置步数时间窗起点，避免把起点等待时长算进步频记录区间。
     _resetHealthAnchor(resetWritten: false);
     saveSettings();
-    await NativeBridge.tryCall('mockSetRoute', _nativeRoutePayload());
+    await NativeBridge.tryCall(
+      'mockSetRoute',
+      _nativeRoutePayload(),
+      const Duration(seconds: 3),
+    );
     final first = await NativeBridge.mockPush(
       _mockPushPayload(engine.makeLocation()),
     );
@@ -1071,19 +1118,19 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       final cancelled = generation != _generation || _disposed;
       if (!cancelled) {
-        message = _friendlyErrorText(e.toString());
+        message = _describeError(e);
         engine.stopWithReason(message!);
       } else if (engine.running) {
         engine.stopWithReason('模拟启动已取消');
       }
       _timer?.cancel();
       _timer = null;
-      try {
-        await NativeBridge.call('mockStop');
-      } catch (_) {}
-      try {
-        await NativeBridge.call('stopKeepAlive');
-      } catch (_) {}
+      await NativeBridge.tryCall('mockStop', null, const Duration(seconds: 3));
+      await NativeBridge.tryCall(
+        'stopKeepAlive',
+        null,
+        const Duration(seconds: 3),
+      );
       _notify();
       return false;
     }
@@ -1096,7 +1143,11 @@ class AppState extends ChangeNotifier {
     }
     if (!fineLocation) {
       message = '请先允许精确定位权限';
-      await NativeBridge.tryCall('requestLocationPermission');
+      await NativeBridge.tryCall(
+        'requestLocationPermission',
+        null,
+        const Duration(seconds: 4),
+      );
       _notify();
       return false;
     }
@@ -1128,7 +1179,11 @@ class AppState extends ChangeNotifier {
     }
     _realEpoch++;
     locatingReal = false;
-    await NativeBridge.tryCall('cancelRealLocation');
+    await NativeBridge.tryCall(
+      'cancelRealLocation',
+      null,
+      const Duration(seconds: 2),
+    );
     if (generation != _generation || _disposed) {
       throw StateError('模拟启动已取消');
     }
@@ -1142,13 +1197,15 @@ class AppState extends ChangeNotifier {
       return false;
     }
     try {
-      await NativeBridge.call('startKeepAlive');
+      await NativeBridge.call(
+        'startKeepAlive',
+        null,
+        const Duration(seconds: 5),
+      );
     } catch (e) {
       // 前台服务启动失败：必须回滚已经安装的 TestProvider，并给 UI 返回错误。
-      try {
-        await NativeBridge.call('mockStop');
-      } catch (_) {}
-      message = '无法启动前台服务';
+      await NativeBridge.tryCall('mockStop', null, const Duration(seconds: 3));
+      message = e is TimeoutException ? '启动前台服务超时，请重试' : '无法启动前台服务';
       _notify();
       return false;
     }
@@ -1157,10 +1214,12 @@ class AppState extends ChangeNotifier {
     }
     native = {...native, 'activeProviders': ms['providers'] ?? const []};
     if (!engine.start(_now())) {
-      try {
-        await NativeBridge.call('mockStop');
-        await NativeBridge.call('stopKeepAlive');
-      } catch (_) {}
+      await NativeBridge.tryCall('mockStop', null, const Duration(seconds: 3));
+      await NativeBridge.tryCall(
+        'stopKeepAlive',
+        null,
+        const Duration(seconds: 3),
+      );
       message = engine.lastStopReason ?? '启动失败';
       _notify();
       return false;
@@ -1169,7 +1228,11 @@ class AppState extends ChangeNotifier {
     _tickCount = 0;
     _pendingImmediatePush = false;
     _resetHealthAnchor(resetWritten: true);
-    await NativeBridge.tryCall('mockSetRoute', _nativeRoutePayload());
+    await NativeBridge.tryCall(
+      'mockSetRoute',
+      _nativeRoutePayload(),
+      const Duration(seconds: 3),
+    );
     // 首次定位点必须在 startSimulation 返回成功之前送进系统，并携带 prime 标记触发起点强锁定脉冲。
     final first = await NativeBridge.mockPush(
       _mockPushPayload(engine.makeLocation(), prime: true),
@@ -1236,7 +1299,7 @@ class AppState extends ChangeNotifier {
       if (_tickCount % 4 == 0) _notify();
     } catch (e) {
       if (generation != _generation || _disposed) return;
-      message = '系统定位输出失败，请重试';
+      message = e is TimeoutException ? '定位输出超时，已停止模拟' : '系统定位输出失败，请重试';
       engine.stopWithReason(message!);
       await _finishRun();
     } finally {
@@ -1283,7 +1346,11 @@ class AppState extends ChangeNotifier {
     final wasRunning = engine.running;
     if (wasRunning && !engine.fixedMode && !engine.userPaused) {
       // 悬浮窗后台停止前先同步原生后台服务推进的距离与步数，避免丢失后台步数。
-      final prog = await NativeBridge.tryCall('mockRouteProgress');
+      final prog = await NativeBridge.tryCall(
+        'mockRouteProgress',
+        null,
+        const Duration(seconds: 3),
+      );
       if (!_disposed && prog is Map) {
         final advanced = (prog['advanced'] as num?)?.toDouble() ?? 0.0;
         if (advanced > 0.5) {
@@ -1302,8 +1369,12 @@ class AppState extends ChangeNotifier {
     if (wasRunning || !_lastRunNotified) {
       await _finishRun();
     } else if (native['mockActive'] == true) {
-      await NativeBridge.tryCall('mockStop');
-      await NativeBridge.tryCall('stopKeepAlive');
+      await NativeBridge.tryCall('mockStop', null, const Duration(seconds: 3));
+      await NativeBridge.tryCall(
+        'stopKeepAlive',
+        null,
+        const Duration(seconds: 3),
+      );
       await refreshStatus();
       _notify();
     }
@@ -1316,12 +1387,12 @@ class AppState extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     previewSelectedRoute = false;
-    try {
-      await NativeBridge.call('mockStop');
-    } catch (_) {}
-    try {
-      await NativeBridge.call('stopKeepAlive');
-    } catch (_) {}
+    await NativeBridge.tryCall('mockStop', null, const Duration(seconds: 3));
+    await NativeBridge.tryCall(
+      'stopKeepAlive',
+      null,
+      const Duration(seconds: 3),
+    );
     if (engine.startDate > 0) {
       records.insert(
         0,
@@ -1358,7 +1429,7 @@ class AppState extends ChangeNotifier {
     await NativeBridge.tryCall('overlayState', {
       'paused': false,
       'waitingRoute': false,
-    });
+    }, const Duration(seconds: 3));
     if (autoLocate && !_disposed) unawaited(locateReal());
     _notify();
   }
@@ -1456,7 +1527,16 @@ class AppState extends ChangeNotifier {
 
   Future<bool> nfcStartReader({bool compat = false}) async {
     try {
-      final r = await NativeBridge.call('nfcStartReader', {'compat': compat});
+      final r = await NativeBridge.call(
+        'nfcStartReader',
+        {'compat': compat},
+        const Duration(seconds: 4),
+      );
+      if (r == true && !_disposed) {
+        // 进入读卡模式时原生会注销 HCE 首选服务。
+        native = {...native, 'hcePreferred': false};
+        _notify();
+      }
       return r == true;
     } catch (_) {
       return false;
@@ -1464,7 +1544,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> nfcStopReader() async {
-    await NativeBridge.tryCall('nfcStopReader');
+    await NativeBridge.tryCall(
+      'nfcStopReader',
+      null,
+      const Duration(seconds: 3),
+    );
+    if (hceActive || nfcHceCardId != null) unawaited(refreshStatus());
   }
 
   Future<Map<String, dynamic>> nfcWriteTag({
@@ -1484,7 +1569,11 @@ class AppState extends ChangeNotifier {
       if (bytes.isEmpty || bytes.length > 4096) {
         return {'ok': false, 'error': '标签内容需在 1～4096 字节之间'};
       }
-      final r = await NativeBridge.call('nfcPrepareWrite', bytes);
+      final r = await NativeBridge.call(
+        'nfcPrepareWrite',
+        bytes,
+        const Duration(seconds: 4),
+      );
       if (r is Map && r['ok'] == true) {
         nfcWriting = true;
         nfcWriteStatus = '等待标签贴近手机背面…';
@@ -1506,7 +1595,11 @@ class AppState extends ChangeNotifier {
   Future<void> nfcCancelWrite() async {
     nfcWriting = false;
     nfcWriteStatus = '已取消写入';
-    await NativeBridge.tryCall('nfcCancelWrite');
+    await NativeBridge.tryCall(
+      'nfcCancelWrite',
+      null,
+      const Duration(seconds: 3),
+    );
     _notify();
   }
 
@@ -1517,7 +1610,10 @@ class AppState extends ChangeNotifier {
     String uid = '',
     String tech = '',
   }) {
-    final now = DateTime.now().microsecondsSinceEpoch;
+    // 毫秒/微秒时钟在部分平台粒度较粗，连续保存卡片可能落在同一微秒；保证 id 单调唯一。
+    var now = DateTime.now().microsecondsSinceEpoch;
+    if (now <= _lastNfcCardId) now = _lastNfcCardId + 1;
+    _lastNfcCardId = now;
     final card = NfcCard(
       id: 'nfc_$now',
       name: name.trim().isEmpty ? 'NFC 卡片' : name.trim(),
@@ -1541,14 +1637,123 @@ class AppState extends ChangeNotifier {
     _notify();
   }
 
-  void deleteNfcCard(String id) {
+  /// 删除已保存卡片。若该卡片正在手机模拟，先确认真实停止成功再删除；
+  /// 停止失败时保留卡片与模拟状态并返回 false，避免出现“卡片已删但原生仍在模拟”的孤儿状态。
+  Future<bool> deleteNfcCard(String id) async {
+    final wasActive = nfcHceCardId == id;
+    if (wasActive) {
+      final res = await setNfcHceCard(null);
+      if (res['ok'] != true || nfcHceCardId != null) return false;
+    }
     nfcCards.removeWhere((c) => c.id == id);
-    if (nfcHceCardId == id) {
-      nfcHceCardId = null;
-      unawaited(NativeBridge.tryCall('nfcSetHce', null));
+    if (nfcHceCardId == id) nfcHceCardId = null;
+    _saveNfcCards();
+    _notify();
+    return true;
+  }
+
+  NfcCard? _findNfcCard(String id) {
+    for (final c in nfcCards) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _hceStateError(String error) => {
+    'ok': false,
+    'error': error,
+    'active': hceActive,
+    'cardId': hceNativeCardId,
+    'preferred': hcePreferred,
+  };
+
+  /// 用原生返回的真实快照（active / cardId / preferred）同步 Dart 状态与持久化，
+  /// 失败回滚、停止失败或状态不明时都不会保留错误的“模拟中”卡片。
+  Map<String, dynamic> _applyHceResult(
+    Map<String, dynamic> m, {
+    NfcCard? requestedCard,
+  }) {
+    final ok = m['ok'] == true;
+    final hasState = m.containsKey('active');
+    final bool active;
+    final String nativeCardId;
+    if (hasState) {
+      active = m['active'] == true;
+      nativeCardId = '${m['cardId'] ?? ''}';
+    } else {
+      // 兼容旧版原生或测试桩：仅返回 ok 时按请求推断。
+      active = ok;
+      nativeCardId = active ? (requestedCard?.id ?? '') : '';
+    }
+    final resolved = active
+        ? (nativeCardId.isNotEmpty ? nativeCardId : (requestedCard?.id ?? ''))
+        : '';
+    final matched = resolved.isNotEmpty && _findNfcCard(resolved) != null;
+    nfcHceCardId = matched ? resolved : null;
+    final actualActive = matched;
+    native = {
+      ...native,
+      'hceActive': actualActive,
+      'hceCardId': nfcHceCardId ?? '',
+      'hcePreferred': actualActive && (m['preferred'] != false),
+    };
+    // 原生声称成功但快照与请求不一致（例如要求启用却得到未启用，或返回了别的卡片）时，不允许假成功。
+    final idMismatch = requestedCard != null &&
+        nativeCardId.isNotEmpty &&
+        nativeCardId != requestedCard.id;
+    if (ok && hasState && (actualActive != (requestedCard != null) || idMismatch)) {
+      m['ok'] = false;
+      if (idMismatch) nfcHceCardId = matched ? resolved : null;
+      m['error'] ??= '手机模拟状态未确认，请重试';
     }
     _saveNfcCards();
     _notify();
+    return m;
+  }
+
+  /// 启动/回到前台时对账：Dart 保存的模拟卡片与原生快照互相校正。
+  Future<void> _reconcileHce() async {
+    if (_disposed) return;
+    final snap = native;
+    final nativeActive = snap['hceActive'] == true;
+    final nativeCardId = '${snap['hceCardId'] ?? ''}';
+    final savedId = nfcHceCardId;
+    final savedCard = savedId == null ? null : _findNfcCard(savedId);
+    if (nativeActive && nativeCardId.isNotEmpty && _findNfcCard(nativeCardId) != null) {
+      // 原生快照有效：以原生为准。
+      if (nfcHceCardId != nativeCardId) {
+        nfcHceCardId = nativeCardId;
+        _saveNfcCards();
+        _notify();
+      }
+      return;
+    }
+    if (nativeActive && nativeCardId.isEmpty && savedCard != null) {
+      // 旧版本原生只保存了内容没有 cardId：用 Dart 侧卡片补齐关联并核对内容。
+      await setNfcHceCard(savedCard);
+      return;
+    }
+    // 原生未启用、内容损坏或找不到对应卡片：清理 Dart 侧的“模拟中”并尽力关闭原生。
+    if (nativeActive) {
+      unawaited(
+        NativeBridge.tryCall('nfcSetHce', null, const Duration(seconds: 4)),
+      );
+    }
+    var changed = nativeActive;
+    if (nativeActive) {
+      native = {
+        ...native,
+        'hceActive': false,
+        'hceCardId': '',
+        'hcePreferred': false,
+      };
+    }
+    if (nfcHceCardId != null) {
+      nfcHceCardId = null;
+      _saveNfcCards();
+      changed = true;
+    }
+    if (changed) _notify();
   }
 
   /// 运行已保存 NFC 卡片的自动动作（系统 NFC 直达 → 原始链接 / 深链 → 应用首页兜底），
@@ -1560,12 +1765,14 @@ class AppState extends ChangeNotifier {
       final r = await NativeBridge.call('nfcRunActions', {
         'actions': actions,
         'bytes': card.bytes,
-      });
+      }, const Duration(seconds: 12));
       return r is Map
           ? Map<String, dynamic>.from(r)
           : {'ok': 0, 'notes': <String>[]};
     } catch (e) {
-      final message = e is PlatformException
+      final message = e is TimeoutException
+          ? '打开卡片对应的应用超时，请重试'
+          : e is PlatformException
           ? (e.message?.trim().isNotEmpty == true
                 ? e.message!.trim()
                 : '无法打开卡片对应的应用')
@@ -1578,44 +1785,52 @@ class AppState extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> setNfcHceCard(NfcCard? card) async {
+    if (_hceBusy) return _hceStateError('正在切换手机模拟，请稍候');
     if (card != null) {
-      if (card.bytes.isEmpty) {
-        return {'ok': false, 'error': '卡片内容为空，无法用于手机模拟'};
-      }
+      if (card.bytes.isEmpty) return _hceStateError('卡片内容为空，无法用于手机模拟');
       if (card.bytes.length > 8190) {
-        return {'ok': false, 'error': '卡片内容超过手机模拟容量（8190 字节）'};
+        return _hceStateError('卡片内容超过手机模拟容量（8190 字节）');
       }
     }
+    _hceBusy = true;
     try {
       final r = await NativeBridge.call(
         'nfcSetHce',
-        card == null ? null : {'bytes': card.bytes},
+        card == null ? null : {'bytes': card.bytes, 'cardId': card.id},
+        const Duration(seconds: 6),
       );
-      final m = r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
-      if (m['ok'] == true) {
-        nfcHceCardId = card?.id;
-        native = {
-          ...native,
-          'hceActive': card != null,
-          'hcePreferred': m['preferred'] != false,
-        };
-        _saveNfcCards();
-        _notify();
+      if (r is! Map) {
+        // 没有拿到原生快照时不猜测结果：保持现有状态并请求一次状态刷新。
+        unawaited(refreshStatus());
+        return _hceStateError('手机模拟未响应，请重试');
       }
-      return m;
+      return _applyHceResult(
+        Map<String, dynamic>.from(r),
+        requestedCard: card,
+      );
+    } on TimeoutException {
+      unawaited(refreshStatus());
+      return _hceStateError('切换手机模拟超时，请重试');
     } catch (e) {
       final message = e is PlatformException
           ? (e.message?.trim().isNotEmpty == true
                 ? e.message!.trim()
                 : '操作失败，请重试')
           : _friendlyErrorText(e.toString());
-      return {'ok': false, 'error': message};
+      unawaited(refreshStatus());
+      return _hceStateError(message);
+    } finally {
+      _hceBusy = false;
     }
   }
 
   /// 打开系统 NFC 设置页（用于确认 NFC 开关与系统级卡模拟选项）。
   Future<bool> openNfcSettings() async {
-    final ok = await NativeBridge.tryCall('openNfcSettings');
+    final ok = await NativeBridge.tryCall(
+      'openNfcSettings',
+      null,
+      const Duration(seconds: 4),
+    );
     return ok != null;
   }
 
@@ -1645,7 +1860,11 @@ class AppState extends ChangeNotifier {
 
   Future<Map<String, dynamic>> requestHealthPermission() async {
     _healthAutoEnablePending = true;
-    final raw = await NativeBridge.tryCall('healthRequestPermission');
+    final raw = await NativeBridge.tryCall(
+      'healthRequestPermission',
+      null,
+      const Duration(seconds: 20),
+    );
     await refreshStatus();
     await refreshHealthState();
     if (raw is Map) return Map<String, dynamic>.from(raw);
@@ -1720,7 +1939,7 @@ class AppState extends ChangeNotifier {
       'startMs': startMs,
       'endMs': endMs,
       'cadence': cadence,
-    });
+    }, const Duration(seconds: 15));
     if (res == true) return (ok: true, error: null);
     if (res is Map) {
       if (res['ok'] == true) return (ok: true, error: null);

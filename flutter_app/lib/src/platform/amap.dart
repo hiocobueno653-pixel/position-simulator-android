@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +23,9 @@ class AmapSettingsException implements Exception {
   String toString() => message;
 }
 
+/// 地图视图的实际加载状态：与「已同意隐私」「已配置 Key」两个配置状态严格区分。
+enum AmapMapStatus { idle, loading, loaded, error }
+
 class AmapSettings extends ChangeNotifier {
   Map<String, dynamic> config = {};
   bool satellite = false;
@@ -29,10 +34,51 @@ class AmapSettings extends ChangeNotifier {
 
   /// 本机地图配置读取失败时保存提示文案；读取成功或重试成功后清空。
   String? loadError;
+
+  /// 实际地图视图最近一次报告的加载状态与错误原因。
+  AmapMapStatus mapStatus = AmapMapStatus.idle;
+  String? mapError;
+
   bool get consent => config['consent'] == true;
   bool get hasKey => config['hasKey'] == true;
   String get keyHint => '${config['keyHint'] ?? ''}';
+
+  /// 配置层面可用：已同意隐私说明且已配置 Key（不代表地图已成功加载）。
   bool get ready => consent && hasKey;
+
+  /// 地图实际可浏览：配置可用且最新地图视图已成功加载。
+  bool get mapLoaded => ready && mapStatus == AmapMapStatus.loaded;
+
+  void reportMapStatus(AmapMapStatus status, {String? error}) {
+    if (_disposed) return;
+    final nextError = status == AmapMapStatus.error ? (error ?? '') : null;
+    if (mapStatus == status && mapError == nextError) return;
+    mapStatus = status;
+    mapError = nextError;
+    _notify();
+  }
+
+  /// 给界面展示的单一状态文案，覆盖未授权、缺 Key、加载中、加载成功与失败。
+  String get stateLabel {
+    if (!consent) return '未同意隐私说明';
+    if (!hasKey) return '未配置 Key';
+    switch (mapStatus) {
+      case AmapMapStatus.loaded:
+        return '地图可用';
+      case AmapMapStatus.error:
+        final detail = mapError?.trim() ?? '';
+        return detail.isEmpty ? '地图加载失败，请重试' : '地图加载失败：$detail';
+      case AmapMapStatus.loading:
+        return '正在加载地图…';
+      case AmapMapStatus.idle:
+        return '已配置 · 等待进入地图';
+    }
+  }
+
+  void _resetMapStatus() {
+    mapStatus = AmapMapStatus.idle;
+    mapError = null;
+  }
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -40,11 +86,16 @@ class AmapSettings extends ChangeNotifier {
 
   Future<void> refresh() async {
     try {
-      final result = await NativeBridge.call('amapConfig');
+      final result = await NativeBridge.call(
+        'amapConfig',
+        null,
+        const Duration(seconds: 5),
+      );
       if (_disposed) return;
       if (result is Map) {
         config = Map<String, dynamic>.from(result);
         loadError = null;
+        if (!ready) _resetMapStatus();
       } else if (result != null) {
         // 原生返回非 Map（例如旧版本或桌面占位）时保持现有配置，仅提示不可用。
         loadError = '未能读取本机地图配置，请重试';
@@ -65,11 +116,17 @@ class AmapSettings extends ChangeNotifier {
   Future<void> setConsent(bool agreed) async {
     dynamic result;
     try {
-      result = await NativeBridge.call('amapSetConsent', agreed);
+      result = await NativeBridge.call(
+        'amapSetConsent',
+        agreed,
+        const Duration(seconds: 6),
+      );
     } on PlatformException catch (e) {
       throw AmapSettingsException(e.message ?? '操作失败，请重试');
     } on MissingPluginException {
       throw const AmapSettingsException('当前版本不支持地图设置，请更新应用后重试');
+    } on TimeoutException {
+      throw const AmapSettingsException('操作超时，请重试');
     }
     if (_disposed) return;
     if (result is Map) {
@@ -80,6 +137,7 @@ class AmapSettings extends ChangeNotifier {
       throw const AmapSettingsException('操作失败，请重试');
     }
     revision++;
+    if (!ready) _resetMapStatus();
     _notify();
     if (consent != agreed) {
       throw AmapSettingsException(agreed ? '同意隐私说明失败，请重试' : '撤回隐私同意失败，请重试');
@@ -89,11 +147,17 @@ class AmapSettings extends ChangeNotifier {
   Future<void> setKey(String key) async {
     dynamic result;
     try {
-      result = await NativeBridge.call('amapSetKey', key);
+      result = await NativeBridge.call(
+        'amapSetKey',
+        key,
+        const Duration(seconds: 6),
+      );
     } on PlatformException catch (e) {
       throw AmapSettingsException(e.message ?? '保存失败，请重试');
     } on MissingPluginException {
       throw const AmapSettingsException('当前版本不支持地图设置，请更新应用后重试');
+    } on TimeoutException {
+      throw const AmapSettingsException('保存超时，请重试');
     }
     if (_disposed) return;
     if (result is! Map) {
@@ -102,6 +166,7 @@ class AmapSettings extends ChangeNotifier {
     final next = Map<String, dynamic>.from(result);
     config = next;
     revision++;
+    if (!ready) _resetMapStatus();
     _notify();
     if (key.isNotEmpty && next['hasKey'] != true) {
       throw const AmapSettingsException('高德 Key 保存失败，请重试');
@@ -126,11 +191,22 @@ class AmapSettings extends ChangeNotifier {
 
 class AmapController {
   MethodChannel? _channel;
-  Future<void> fit() async => _channel?.invokeMethod('fit');
-  Future<void> center(Coord point) async =>
-      _channel?.invokeMethod('center', _coord(point));
-  Future<void> zoom(double delta) async =>
-      _channel?.invokeMethod('zoom', delta);
+
+  Future<void> _invoke(String method, [dynamic arguments]) async {
+    final channel = _channel;
+    if (channel == null) return;
+    try {
+      await channel
+          .invokeMethod(method, arguments)
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // 地图视图已销毁或原生暂不可用时忽略，由下一次 update / 重建恢复。
+    }
+  }
+
+  Future<void> fit() => _invoke('fit');
+  Future<void> center(Coord point) => _invoke('center', _coord(point));
+  Future<void> zoom(double delta) => _invoke('zoom', delta);
 }
 
 Map<String, double> _coord(Coord point) => {'lat': point.lat, 'lng': point.lng};
@@ -172,6 +248,7 @@ class AmapView extends StatefulWidget {
 class _AmapViewState extends State<AmapView> {
   MethodChannel? _channel;
   String? _error;
+  int _attempt = 0; // 加载失败后的重试计数：变化时重建原生地图视图
   late bool _lastSatellite = widget.settings.satellite;
 
   @override
@@ -187,8 +264,12 @@ class _AmapViewState extends State<AmapView> {
     }
   }
 
-  Map<String, Object?> _data() => {
-    'points': widget.points.map(_coord).toList(),
+  static String get _defaultMapError => '地图加载失败，请检查网络、高德 Key 或设备兼容性';
+
+  /// [includePoints] 为 false 时只更新定位点/相机等轻量字段：
+  /// 模拟运行期间每秒都会刷新位置，避免重复下发整条路线并让原生端重建折线与标记。
+  Map<String, Object?> _data({bool includePoints = true}) => {
+    if (includePoints) 'points': widget.points.map(_coord).toList(),
     'position': widget.position == null ? null : _coord(widget.position!),
     'editable': widget.editable,
     'closed': widget.closed,
@@ -212,32 +293,59 @@ class _AmapViewState extends State<AmapView> {
       }
       widget.controller?._channel = _channel;
     }
-    if (!listEquals(oldWidget.points, widget.points) ||
-        oldWidget.position != widget.position ||
+    final geometryChanged =
+        !listEquals(oldWidget.points, widget.points) ||
         oldWidget.closed != widget.closed ||
-        oldWidget.editable != widget.editable) {
+        oldWidget.editable != widget.editable;
+    final positionChanged = oldWidget.position != widget.position;
+    if (geometryChanged) {
       _update();
+    } else if (positionChanged) {
+      _update(includePoints: false);
     }
     if (oldWidget.center != widget.center && widget.center != null) {
-      _channel?.invokeMethod('center', _coord(widget.center!));
+      _channel
+          ?.invokeMethod('center', _coord(widget.center!))
+          .catchError((_) {});
     }
     if (widget.center == null &&
         !widget.editable &&
         (oldWidget.center != null ||
             !listEquals(oldWidget.points, widget.points)) &&
         widget.points.isNotEmpty) {
-      _channel?.invokeMethod('fit');
+      _channel?.invokeMethod('fit').catchError((_) {});
     }
   }
 
-  Future<void> _update() async {
+  Future<void> _update({bool includePoints = true}) async {
+    final channel = _channel;
+    if (channel == null) return;
     try {
-      await _channel?.invokeMethod('update', _data());
+      await channel.invokeMethod(
+        'update',
+        _data(includePoints: includePoints),
+      );
     } on PlatformException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      _reportError(e.message ?? _defaultMapError);
     } on MissingPluginException {
       // Ignore in widget tests without an Android PlatformView host.
     }
+  }
+
+  void _reportError(String message) {
+    final text = message.trim().isEmpty ? _defaultMapError : message.trim();
+    if (mounted) setState(() => _error = text);
+    widget.settings.reportMapStatus(AmapMapStatus.error, error: text);
+  }
+
+  /// 加载失败后重建原生视图重试；原生初始化失败时旧的 PlatformView 无法恢复，必须重新创建。
+  void _retry() {
+    if (!widget.settings.ready) return;
+    widget.settings.reportMapStatus(AmapMapStatus.loading);
+    setState(() {
+      _error = null;
+      _attempt++;
+    });
   }
 
   void _created(int id) {
@@ -245,15 +353,17 @@ class _AmapViewState extends State<AmapView> {
     final channel = MethodChannel('position_simulator/amap/$id');
     _channel = channel;
     widget.controller?._channel = channel;
+    widget.settings.reportMapStatus(AmapMapStatus.loading);
     channel.setMethodCallHandler((call) async {
       if (!mounted) return;
       if (call.method == 'loaded') {
-        setState(() => _error = null);
+        if (_error != null) setState(() => _error = null);
+        widget.settings.reportMapStatus(AmapMapStatus.loaded);
         return;
       }
       if (call.method == 'error') {
         final message = '${call.arguments ?? ''}'.trim();
-        setState(() => _error = message.isEmpty ? '地图加载失败，请检查网络或高德 Key' : message);
+        _reportError(message.isEmpty ? _defaultMapError : message);
         return;
       }
       final data = call.arguments is Map ? call.arguments as Map : const {};
@@ -377,7 +487,7 @@ class _AmapViewState extends State<AmapView> {
           children: [
             Positioned.fill(
               child: AndroidView(
-                key: ValueKey(settings.revision),
+                key: ValueKey('${settings.revision}-$_attempt'),
                 viewType: 'position_simulator/amap',
                 creationParams: _data(),
                 creationParamsCodec: const StandardMessageCodec(),
@@ -407,15 +517,38 @@ class _AmapViewState extends State<AmapView> {
                   color: cs.errorContainer,
                   shape: AppShape.md,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      _error!,
-                      style: AppTextStyle.caption1
-                          .of(context)
-                          .copyWith(color: cs.onErrorContainer),
+                    padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _error!,
+                            style: AppTextStyle.caption1
+                                .of(context)
+                                .copyWith(color: cs.onErrorContainer),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        TextButton(
+                          onPressed: _retry,
+                          style: ButtonStyle.from(
+                            foregroundColor: cs.onErrorContainer,
+                            textStyle: AppTextStyle.caption1.of(
+                              context,
+                              emphasized: true,
+                            ),
+                            minimumSize: const Size(0, 32),
+                            tapTargetSize: TapTargetSize.shrinkWrap,
+                            padding: const EdgeInsetsDirectional.fromSTEB(
+                              8,
+                              4,
+                              8,
+                              4,
+                            ),
+                          ),
+                          child: const Text('重试'),
+                        ),
+                      ],
                     ),
                   ),
                 ),

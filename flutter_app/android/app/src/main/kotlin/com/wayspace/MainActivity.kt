@@ -38,6 +38,9 @@ import com.wayspace.native.OverlayControlService
 import com.wayspace.native.RealLocationLookup
 import com.wayspace.native.StepBridge
 import com.wayspace.nfc.CampusHceService
+import com.wayspace.nfc.HceBackend
+import com.wayspace.nfc.HceController
+import com.wayspace.nfc.HceSnapshot
 import com.wayspace.nfc.HceStore
 import com.wayspace.nfc.Type4Reader
 import com.wayspace.nfc.Type4Tag
@@ -69,6 +72,20 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     @Volatile private var nfcReaderOn = false
     @Volatile private var nfcReaderCompat = false
     @Volatile private var pendingWrite: ByteArray? = null
+    @Volatile private var hcePreferredRegistered = false
+
+    /** HCE 状态机：磁盘内容/开关与首选卡模拟服务注册作为一个整体提交或回滚。 */
+    private val hceController by lazy {
+        HceController(object : HceBackend {
+            override fun snapshot(): HceSnapshot = HceStore.snapshot(this@MainActivity)
+            override fun activate(bytes: ByteArray, cardId: String): Boolean =
+                HceStore.activate(this@MainActivity, bytes, cardId)
+            override fun deactivate(): Boolean = HceStore.deactivate(this@MainActivity)
+            override fun registerPreferred(): Boolean = setNfcPreferred()
+            override fun unregisterPreferred() = unsetNfcPreferred()
+            override val preferredRegistered: Boolean get() = hcePreferredRegistered
+        })
+    }
 
     private val runControls = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -137,6 +154,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             )
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val batteryIgnored = runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+        val hceSnapshot = HceStore.snapshot(this)
         return mapOf(
             "sdkInt" to Build.VERSION.SDK_INT,
             "manufacturer" to Build.MANUFACTURER,
@@ -162,7 +180,9 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             "hasNfc" to (nfcAdapter != null),
             "nfcEnabled" to (nfcAdapter?.isEnabled == true),
             "hceSupported" to packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION),
-            "hceActive" to HceStore.enabled(this),
+            "hceActive" to hceSnapshot.enabled,
+            "hceCardId" to if (hceSnapshot.enabled) hceSnapshot.cardId else "",
+            "hcePreferred" to (hceSnapshot.enabled && hcePreferredRegistered),
         )
     }
 
@@ -448,48 +468,34 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 }
                 "nfcSetHce" -> {
                     pendingWrite = null
-                    val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
-                    val raw = a["bytes"] as? List<*>
+                    val a = call.arguments as? Map<*, *>
+                    val raw = a?.get("bytes") as? List<*>
                     if (raw == null) {
-                        HceStore.setEnabled(this, false)
-                        runCatching { nfcAdapter?.let { CardEmulation.getInstance(it).unsetPreferredService(this) } }
-                        result.success(mapOf("ok" to true))
+                        result.success(hceController.disable())
                     } else {
-                        val bytes = raw.map { (it as Number).toInt().toByte() }.toByteArray()
-                        require(bytes.isNotEmpty()) { "NFC 卡片内容为空，无法模拟" }
-                        require(bytes.size <= Type4Tag.MAX_NDEF_BYTES) { "NFC 卡片内容超过手机模拟容量（${Type4Tag.MAX_NDEF_BYTES} 字节）" }
-                        NdefMessage(bytes)
                         val nfc = nfcAdapter
                         if (nfc == null) {
-                            result.success(mapOf("ok" to false, "error" to "此设备没有 NFC"))
+                            result.success(hceController.failed("此设备没有 NFC"))
                             return
                         }
                         if (!nfc.isEnabled) {
-                            result.success(mapOf("ok" to false, "error" to "请先开启系统 NFC"))
+                            result.success(hceController.failed("请先开启系统 NFC"))
                             return
                         }
                         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) {
-                            result.success(mapOf("ok" to false, "error" to "此设备不支持 NFC 卡模拟（HCE）"))
+                            result.success(hceController.failed("此设备不支持 NFC 卡模拟（HCE）"))
                             return
                         }
+                        val bytes = raw.map { (it as Number).toInt().toByte() }.toByteArray()
+                        val valid = runCatching { NdefMessage(bytes) }.isSuccess
+                        if (!valid) {
+                            result.success(hceController.failed("卡片内容不是有效的 NDEF 消息"))
+                            return
+                        }
+                        val cardId = (a["cardId"] as? String)?.trim().orEmpty()
                         nfc.disableReaderMode(this)
                         nfcReaderOn = false
-                        HceStore.setMessage(this, bytes)
-                        HceStore.setEnabled(this, true)
-                        // setPreferredService 仅在 Activity 处于前台时生效；必须确认注册成功，
-                        // 否则不能向界面报告“模拟中”。
-                        val preferred = setNfcPreferred()
-                        if (!preferred) {
-                            HceStore.setEnabled(this, false)
-                            result.success(
-                                mapOf(
-                                    "ok" to false,
-                                    "error" to "无法激活手机模拟：请确认 NFC 已开启并保持 WaySpace 在前台后重试",
-                                ),
-                            )
-                            return
-                        }
-                        result.success(mapOf("ok" to true, "preferred" to true))
+                        result.success(hceController.enable(bytes, cardId))
                     }
                 }
                 "nfcRunActions" -> result.success(nfcRunActions(call.arguments))
@@ -620,7 +626,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         maps.forEach { it.resume() }
         if (::mock.isInitialized && !mock.active) mock.clearStaleProviders()
         if (nfcReaderOn) configureNfcReader()
-        if (HceStore.enabled(this) && !nfcReaderOn) setNfcPreferred()
+        if (HceStore.enabled(this) && !nfcReaderOn) setNfcPreferred() else if (!HceStore.enabled(this)) hcePreferredRegistered = false
         channel?.invokeMethod("onResume", null)
     }
 
@@ -635,7 +641,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             )
         }
         nfcAdapter?.disableReaderMode(this)
-        runCatching { nfcAdapter?.let { CardEmulation.getInstance(it).unsetPreferredService(this) } }
+        unsetNfcPreferred()
         OverlayControlService.setAppForeground(this, false)
         super.onPause()
     }
@@ -657,11 +663,21 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     }
 
     private fun setNfcPreferred(): Boolean {
-        val nfc = nfcAdapter ?: return false
-        if (!nfc.isEnabled || !packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) return false
-        return runCatching {
+        val nfc = nfcAdapter
+        if (nfc == null || !nfc.isEnabled || !packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) {
+            hcePreferredRegistered = false
+            return false
+        }
+        val ok = runCatching {
             CardEmulation.getInstance(nfc).setPreferredService(this, ComponentName(this, CampusHceService::class.java))
         }.getOrDefault(false)
+        hcePreferredRegistered = ok
+        return ok
+    }
+
+    private fun unsetNfcPreferred() {
+        runCatching { nfcAdapter?.let { CardEmulation.getInstance(it).unsetPreferredService(this) } }
+        hcePreferredRegistered = false
     }
 
     private fun nfcErrorText(e: Exception): String = when (e) {
@@ -673,7 +689,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private fun configureNfcReader() {
         val nfc = nfcAdapter ?: return
         if (!nfc.isEnabled || !nfcReaderOn) return
-        runCatching { CardEmulation.getInstance(nfc).unsetPreferredService(this) }
+        unsetNfcPreferred()
         var flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
             NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V
         if (nfcReaderCompat) flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK

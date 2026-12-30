@@ -25,6 +25,7 @@ class _NfcPageState extends State<NfcPage> {
   bool _reading = false;
   bool _compat = false;
   bool _saveDialogOpen = false;
+  bool _hceBusy = false;
   int _seenSeq = 0;
 
   @override
@@ -181,8 +182,17 @@ class _NfcPageState extends State<NfcPage> {
     );
     if (!ok || !mounted) return;
     triggerPrismHaptic(state, selection: false);
-    state.deleteNfcCard(card.id);
-    showPrismBanner(context, '已删除「${card.name}」');
+    final deleted = await state.deleteNfcCard(card.id);
+    if (!mounted) return;
+    if (deleted) {
+      showPrismBanner(context, '已删除「${card.name}」');
+    } else {
+      showPrismBanner(
+        context,
+        '无法停止手机模拟，卡片未删除，请重试',
+        level: BannerLevel.warning,
+      );
+    }
   }
 
   Future<void> _renameCard(NfcCard card) async {
@@ -211,6 +221,7 @@ class _NfcPageState extends State<NfcPage> {
   }
 
   Future<void> _toggleHce(NfcCard card) async {
+    if (_hceBusy) return;
     final active = state.nfcHceCardId == card.id;
     if (!active && !state.hceSupported) {
       if (mounted) {
@@ -222,28 +233,36 @@ class _NfcPageState extends State<NfcPage> {
       }
       return;
     }
-    if (!active && _reading) {
-      // 开启手机模拟会结束读卡模式：先收起本页的“等待贴卡”状态，避免界面与原生不一致。
-      await state.nfcStopReader();
-      if (mounted) setState(() => _reading = false);
-    }
-    final res = await state.setNfcHceCard(active ? null : card);
-    if (!mounted) return;
-    if (res['ok'] == true) {
-      triggerPrismHaptic(state, selection: false);
-      showPrismBanner(
-        context,
-        active
-            ? '已停止手机模拟 NFC 卡片'
-            : '已设为手机模拟 NFC 卡片：${card.name} · 保持本应用在前台，另一台设备贴靠即可读取',
-        level: BannerLevel.success,
-      );
-    } else {
-      showPrismBanner(
-        context,
-        '${res['error'] ?? '无法启用手机模拟'}',
-        level: BannerLevel.warning,
-      );
+    _hceBusy = true;
+    try {
+      if (!active && _reading) {
+        // 开启手机模拟会结束读卡模式：先收起本页的“等待贴卡”状态，避免界面与原生不一致。
+        await state.nfcStopReader();
+        if (mounted) setState(() => _reading = false);
+      }
+      final res = await state.setNfcHceCard(active ? null : card);
+      if (!mounted) return;
+      if (res['ok'] == true) {
+        triggerPrismHaptic(state, selection: false);
+        showPrismBanner(
+          context,
+          active
+              ? '已停止手机模拟 NFC 卡片'
+              : '已设为手机模拟 NFC 卡片：${card.name} · 保持本应用在前台，另一台设备贴靠即可读取',
+          level: BannerLevel.success,
+        );
+      } else {
+        final fallback = active
+            ? '无法停止手机模拟，请重试'
+            : '无法启用手机模拟';
+        showPrismBanner(
+          context,
+          '${res['error'] ?? fallback}',
+          level: BannerLevel.warning,
+        );
+      }
+    } finally {
+      _hceBusy = false;
     }
   }
 
@@ -303,9 +322,19 @@ class _NfcPageState extends State<NfcPage> {
           children: [
             if (active)
               TonalChip(
-                label: _reading ? '读取中暂停' : '模拟中',
-                color: cs.successContainer,
-                foregroundColor: cs.onSuccessContainer,
+                label: _reading
+                    ? '读取中暂停'
+                    : !state.nfcOn
+                    ? 'NFC 未开启'
+                    : !state.hcePreferred
+                    ? '待前台激活'
+                    : '模拟中',
+                color: _reading || !state.nfcOn || !state.hcePreferred
+                    ? cs.warningContainer
+                    : cs.successContainer,
+                foregroundColor: _reading || !state.nfcOn || !state.hcePreferred
+                    ? cs.onWarningContainer
+                    : cs.onSuccessContainer,
               ),
             ElasticPress(
               child: PopupAnchor(
@@ -523,6 +552,10 @@ class _NfcPageState extends State<NfcPage> {
                       ? '点按运行 · 长按或 ⋯ 更多操作'
                       : (_reading
                             ? '读卡中 · 手机模拟已暂停'
+                            : !state.nfcOn
+                            ? 'NFC 已关闭 · 开启 NFC 后恢复手机模拟'
+                            : !state.hcePreferred
+                            ? '手机模拟待激活 · 请保持本应用在前台'
                             : '手机模拟中 · 保持本应用在前台，另一台设备贴靠背面即可读取'),
                   items: [for (final c in cards) _cardRow(context, c)],
                 ),
@@ -533,7 +566,11 @@ class _NfcPageState extends State<NfcPage> {
                     glyph: AppGlyphs.layers,
                     tone: GlyphTone.settings,
                     title: '手机模拟提示',
-                    subtitle: '模拟仅在本应用前台生效 · 点按查看系统 NFC 设置',
+                    subtitle: !state.nfcOn
+                        ? 'NFC 已关闭 · 点按打开系统 NFC 设置'
+                        : (state.hcePreferred
+                              ? '模拟仅在本应用前台生效 · 点按查看系统 NFC 设置'
+                              : '回到前台自动激活 · 点按查看系统 NFC 设置'),
                     onTap: _openNfcSettings,
                   ),
                 ),

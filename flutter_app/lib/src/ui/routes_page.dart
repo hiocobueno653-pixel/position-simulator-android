@@ -37,6 +37,11 @@ class _RoutesPageState extends State<RoutesPage> {
   final Map<String, ({SavedRoute route, bool closed, double length})>
   _lengthCache = {};
 
+  /// 路线行组件缓存：仅当同一路线实例、选中状态与闭路模式都未变化时复用同一个 Widget 实例。
+  /// Flutter 对 identical widget 会跳过整棵子树重建，使搜索输入、秒级状态刷新等操作不必重排队列表。
+  final Map<String, ({SavedRoute route, bool selected, bool closed, Widget widget})>
+  _rowCache = {};
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -98,9 +103,42 @@ class _RoutesPageState extends State<RoutesPage> {
   }
 
   void _pruneLengthCache() {
-    if (_lengthCache.length <= state.routes.length) return;
-    final ids = {for (final r in state.routes) r.id};
-    _lengthCache.removeWhere((id, _) => !ids.contains(id));
+    if (_lengthCache.length > state.routes.length) {
+      final ids = {for (final r in state.routes) r.id};
+      _lengthCache.removeWhere((id, _) => !ids.contains(id));
+    }
+    if (_rowCache.length > state.routes.length) {
+      final ids = {for (final r in state.routes) r.id};
+      _rowCache.removeWhere((id, _) => !ids.contains(id));
+    }
+  }
+
+  /// 路线页只关心路线库、选中项与闭路模式；模拟运行时的位置/计时通知不触发整页重建。
+  String _routesSignature() {
+    final b = StringBuffer(
+      '${state.selectedId}|${state.engine.closedRoute ? 1 : 0}|${state.routes.length}',
+    );
+    for (final r in state.routes) {
+      final first = r.points.isEmpty ? null : r.points.first;
+      final last = r.points.isEmpty ? null : r.points.last;
+      b
+        ..write('|')
+        ..write(r.id)
+        ..write(':')
+        ..write(r.updatedAt)
+        ..write(r.favorite ? 'f' : '-')
+        ..write(':')
+        ..write(r.name.hashCode)
+        ..write(':')
+        ..write(r.note.hashCode)
+        ..write(':')
+        ..write(r.points.length)
+        ..write(':')
+        ..write(first.hashCode)
+        ..write(':')
+        ..write(last.hashCode);
+    }
+    return b.toString();
   }
 
   /// 菜单项统一使用页面行的 context：PopupAnchor 的菜单项在收起动画结束、
@@ -224,6 +262,7 @@ class _RoutesPageState extends State<RoutesPage> {
         bar: bar,
         body: AppStateListener(
           state: state,
+          signatureBuilder: _routesSignature,
           builder: (context) {
             _pruneLengthCache();
             final routes = state.filterRoutes(
@@ -287,7 +326,7 @@ class _RoutesPageState extends State<RoutesPage> {
                     atTop: true,
                     last: true,
                     footer: '点按切换 · 长按或 ⋯ 更多操作',
-                    items: [for (final r in routes) _routeRow(context, r)],
+                    items: [for (final r in routes) _cachedRouteRow(context, r)],
                   ),
               ],
             );
@@ -295,6 +334,26 @@ class _RoutesPageState extends State<RoutesPage> {
         ),
       ),
     );
+  }
+
+  Widget _cachedRouteRow(BuildContext context, SavedRoute r) {
+    final selected = r.id == state.selectedId;
+    final closed = state.engine.closedRoute;
+    final hit = _rowCache[r.id];
+    if (hit != null &&
+        identical(hit.route, r) &&
+        hit.selected == selected &&
+        hit.closed == closed) {
+      return hit.widget;
+    }
+    final widget = _routeRow(context, r);
+    _rowCache[r.id] = (
+      route: r,
+      selected: selected,
+      closed: closed,
+      widget: widget,
+    );
+    return widget;
   }
 
   Widget _routeRow(BuildContext context, SavedRoute r) {

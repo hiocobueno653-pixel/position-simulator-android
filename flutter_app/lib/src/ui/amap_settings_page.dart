@@ -212,12 +212,18 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                                     ),
                               ),
                               Text(
-                                settings.ready
-                                    ? '地图可用'
-                                    : (hasKey ? 'Key 已填写 · 尚未同意隐私说明' : '填写 Key 并同意隐私说明后启用地图'),
+                                settings.stateLabel,
                                 style: AppTextStyle.caption1
                                     .of(context)
-                                    .copyWith(color: cs.onSurfaceVariant),
+                                    .copyWith(
+                                      color:
+                                          settings.mapStatus ==
+                                              AmapMapStatus.error
+                                          ? cs.destructive
+                                          : (settings.mapLoaded
+                                                ? cs.success
+                                                : cs.onSurfaceVariant),
+                                    ),
                               ),
                             ],
                           ),
