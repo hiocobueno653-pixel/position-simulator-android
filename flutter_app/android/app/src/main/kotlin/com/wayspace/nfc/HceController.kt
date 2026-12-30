@@ -52,6 +52,8 @@ class HceController(private val backend: HceBackend) {
     /** 前置条件不满足（无 NFC、NFC 已关闭、不支持 HCE 等）时返回带真实状态的失败结果。 */
     fun failed(error: String): Map<String, Any?> = result(false, error)
 
+    private fun success(): Map<String, Any?> = result(true, null)
+
     private fun restore(previous: HceSnapshot) {
         if (previous.enabled && previous.message != null) {
             if (backend.activate(previous.message, previous.cardId)) {
