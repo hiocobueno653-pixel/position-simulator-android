@@ -6,6 +6,7 @@ import 'package:position_simulator/src/core/geo.dart';
 import 'package:position_simulator/src/core/models.dart';
 import 'package:position_simulator/src/core/nfc_card.dart';
 import 'package:position_simulator/src/platform/amap.dart';
+import 'package:position_simulator/src/ui/amap_settings_page.dart';
 import 'package:position_simulator/src/platform/native_bridge.dart';
 import 'package:position_simulator/src/state/app_state.dart';
 import 'package:position_simulator/src/ui/coordinate_dialog.dart';

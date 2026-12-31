@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../platform/amap.dart';
+import 'amap_settings_page.dart';
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
 import 'about_page.dart';
@@ -11,6 +12,7 @@ import 'map_elevation_settings_page.dart';
 import 'motion_settings_page.dart';
 import 'output_settings_page.dart';
 import 'permissions_page.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'sensors_page.dart';

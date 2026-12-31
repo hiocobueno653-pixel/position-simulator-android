@@ -10,6 +10,7 @@ import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
 import 'amap_editor_page.dart';
 import 'coordinate_dialog.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'route_actions.dart';
@@ -64,7 +65,7 @@ class _RoutesPageState extends State<RoutesPage> {
 
   void _openSearch() {
     if (_searching || !_active) return;
-    triggerPrismHaptic(state);
+    triggerPrismHaptic(state.hapticFeedback);
     setState(() => _searching = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // 快速「展开后立刻关闭/切页」时回调可能晚于收起执行，必须再次确认仍处于搜索态。
@@ -86,7 +87,7 @@ class _RoutesPageState extends State<RoutesPage> {
 
   void _closeSearch() {
     if (!_searching) return;
-    triggerPrismHaptic(state);
+    triggerPrismHaptic(state.hapticFeedback);
     _resetSearch();
   }
 
@@ -286,7 +287,7 @@ class _RoutesPageState extends State<RoutesPage> {
                     ],
                     value: _filter,
                     onChanged: (v) {
-                      triggerPrismHaptic(state);
+                      triggerPrismHaptic(state.hapticFeedback);
                       setState(() => _filter = v);
                     },
                   ),
@@ -305,7 +306,7 @@ class _RoutesPageState extends State<RoutesPage> {
                         ? TonalButton(
                             label: '重置筛选',
                             onPressed: () {
-                              triggerPrismHaptic(state);
+                              triggerPrismHaptic(state.hapticFeedback);
                               _searchFocus.unfocus();
                               _search.clear();
                               setState(() {
@@ -374,7 +375,7 @@ class _RoutesPageState extends State<RoutesPage> {
             showPrismBanner(context, '请先停止模拟再切换路线', level: BannerLevel.warning);
             return;
           }
-          triggerPrismHaptic(state);
+          triggerPrismHaptic(state.hapticFeedback);
           state.selectRoute(r);
           showPrismBanner(
             context,
@@ -409,7 +410,7 @@ class _RoutesPageState extends State<RoutesPage> {
               child: IconButton(
                 tooltip: r.favorite ? '取消收藏' : '收藏',
                 onPressed: () {
-                  triggerPrismHaptic(state);
+                  triggerPrismHaptic(state.hapticFeedback);
                   toggleRouteFavorite(context, state, r);
                 },
                 icon: GlyphIcon(

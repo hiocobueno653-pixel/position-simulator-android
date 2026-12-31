@@ -4,6 +4,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../platform/amap.dart';
 import '../platform/native_bridge.dart';
+import 'amap_consent.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -394,4 +395,16 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
       ),
     );
   }
+}
+
+/// 打开「高德地图设置」二级页面（Key 状态、包名 / SHA1、Key 录入与隐私授权）。
+Future<void> showAmapSettings(
+  BuildContext context,
+  AmapSettings settings,
+) async {
+  await settings.refresh();
+  if (!context.mounted) return;
+  await Navigator.of(context, rootNavigator: true).push<void>(
+    CardPageRoute<void>(builder: (_) => AmapSettingsPage(settings: settings)),
+  );
 }

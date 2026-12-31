@@ -4,6 +4,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -151,7 +152,7 @@ class PermissionsPage extends StatelessWidget {
                     trailing: Switch(
                       value: state.overlayVisible,
                       onChanged: (_) async {
-                        triggerPrismHaptic(state);
+                        triggerPrismHaptic(state.hapticFeedback);
                         if (!state.overlayVisible && !state.overlayAllowed) {
                           showPrismBanner(
                             context,
@@ -259,7 +260,7 @@ class PermissionsPage extends StatelessWidget {
               color: cs.onSurfaceVariant.opacity60,
             ),
       onPressed: () {
-        triggerPrismHaptic(state);
+        triggerPrismHaptic(state.hapticFeedback);
         onPressed();
       },
     );

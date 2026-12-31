@@ -44,7 +44,7 @@ WaySpace（位置模拟）：Android 8.0+ 位置模拟与 NFC 工具（包名 `c
 
 ## 构建与发布
 
-主线源码位于 `flutter_app/`，Dart 负责界面和轨迹，Kotlin 负责高德视图、LocationManager、前台保活服务与悬浮控制。`android/` 保留早期原生实现作参考。
+主线源码位于 `flutter_app/`，Dart 负责界面和轨迹，Kotlin 负责高德视图、LocationManager、前台保活服务与悬浮控制。`android/` 保留早期原生实现作参考。分层规则与模块依赖见 [架构说明](docs/ARCHITECTURE.md)。
 
 GitHub Actions 在 `main`、PR、`v*` 标签和手动触发时运行：
 

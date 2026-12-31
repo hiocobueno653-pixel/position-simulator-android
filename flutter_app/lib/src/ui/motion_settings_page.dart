@@ -59,7 +59,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                   onChanged: e.running
                       ? null
                       : (v) {
-                          triggerPrismHaptic(state);
+                          triggerPrismHaptic(state.hapticFeedback);
                           e.fixedMode = v;
                           state.saveSettings();
                           state.touch();
@@ -141,7 +141,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                     semanticLabel:
                         '${presets[i].label} ${presets[i].speedKmh.toStringAsFixed(0)} km/h',
                     onTap: () {
-                      triggerPrismHaptic(state);
+                      triggerPrismHaptic(state.hapticFeedback);
                       state.applySpeedPreset(presets[i]);
                       _redraw();
                     },
@@ -367,7 +367,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                   );
                   return;
                 }
-                triggerPrismHaptic(state);
+                triggerPrismHaptic(state.hapticFeedback);
                 e.routeMode = mode;
                 state.saveSettings();
                 state.touch();
@@ -399,7 +399,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           IconButton(
             tooltip: '减少',
             onPressed: () {
-              triggerPrismHaptic(state);
+              triggerPrismHaptic(state.hapticFeedback);
               if (e.loopCount > 0) e.loopCount--;
               state.saveSettings();
               state.touch();
@@ -424,7 +424,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           IconButton(
             tooltip: '增加',
             onPressed: () {
-              triggerPrismHaptic(state);
+              triggerPrismHaptic(state.hapticFeedback);
               e.loopCount++;
               state.saveSettings();
               state.touch();

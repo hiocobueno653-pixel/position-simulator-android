@@ -7,9 +7,12 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../core/models.dart';
-import '../platform/amap.dart';
+import 'amap_consent.dart';
+import 'amap_settings_page.dart';
+import 'amap_view.dart';
 import '../state/app_state.dart';
 import 'nfc_actions.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 import 'setup_guide.dart';
@@ -122,7 +125,7 @@ class ConsolePage extends StatelessWidget {
   // ---------------- 悬浮窗开关 ----------------
 
   Future<void> _toggleOverlay(BuildContext context) async {
-    triggerPrismHaptic(state);
+    triggerPrismHaptic(state.hapticFeedback);
     final enabling = !state.overlayVisible;
     if (enabling && !state.overlayAllowed) {
       showPrismBanner(
@@ -314,7 +317,7 @@ class ConsolePage extends StatelessWidget {
                   loading: state.starting,
                   height: 42,
                   onPressed: () async {
-                    triggerPrismHaptic(state, selection: false);
+                    triggerPrismHaptic(state.hapticFeedback, selection: false);
                     if (bgMock) {
                       await state.stopSimulation();
                     } else if (!e.running) {
@@ -369,7 +372,7 @@ class ConsolePage extends StatelessWidget {
                           (state.locatingReal || state.starting)
                       ? null
                       : () async {
-                          triggerPrismHaptic(state);
+                          triggerPrismHaptic(state.hapticFeedback);
                           if (bgMock) {
                             await state.refreshStatus();
                           } else if (!running) {
@@ -407,7 +410,7 @@ class ConsolePage extends StatelessWidget {
                     semanticLabel:
                         '${presets[i].label} ${presets[i].speedKmh.toStringAsFixed(0)} km/h',
                     onTap: () {
-                      triggerPrismHaptic(state);
+                      triggerPrismHaptic(state.hapticFeedback);
                       state.applySpeedPreset(presets[i]);
                     },
                     builder: (fg) => SizedBox(
@@ -460,7 +463,7 @@ class ConsolePage extends StatelessWidget {
                   glyph: AppGlyphs.routePath,
                   label: '选择路线',
                   onPressed: () {
-                    triggerPrismHaptic(state);
+                    triggerPrismHaptic(state.hapticFeedback);
                     onSelectTab(2);
                   },
                 ),
@@ -610,7 +613,7 @@ class ConsolePage extends StatelessWidget {
             ? '尚未保存卡片 · 点按读取'
             : 'NFC 未开启 · 点按查看',
         onTap: () {
-          triggerPrismHaptic(state);
+          triggerPrismHaptic(state.hapticFeedback);
           onSelectTab(1);
         },
       );
@@ -636,7 +639,7 @@ class ConsolePage extends StatelessWidget {
               title: '全部卡片',
               subtitle: '${cards.length} 张 · 管理',
               onTap: () {
-                triggerPrismHaptic(state);
+                triggerPrismHaptic(state.hapticFeedback);
                 onSelectTab(1);
               },
             ),
@@ -729,7 +732,7 @@ class ConsolePage extends StatelessWidget {
                 onTap: e.running || state.locatingReal
                     ? null
                     : () async {
-                        triggerPrismHaptic(state);
+                        triggerPrismHaptic(state.hapticFeedback);
                         await state.locateReal(requestPermission: true);
                         if (state.realLocationError != null &&
                             context.mounted) {
@@ -812,7 +815,7 @@ class _FixedJoystickState extends State<_FixedJoystick> {
     final delta = local - center;
     final dist = delta.distance;
     final clamped = dist > _radius ? delta * (_radius / dist) : delta;
-    if (!_dragging) triggerPrismHaptic(widget.state, selection: false);
+    if (!_dragging) triggerPrismHaptic(widget.state.hapticFeedback, selection: false);
     setState(() {
       _knob = clamped;
       _dragging = true;
@@ -837,7 +840,7 @@ class _FixedJoystickState extends State<_FixedJoystick> {
   }
 
   void _nudge(int idx, double dNorth, double dEast) {
-    triggerPrismHaptic(widget.state);
+    triggerPrismHaptic(widget.state.hapticFeedback);
     setState(() => _lastNudge = idx);
     _nudgeTimer?.cancel();
     _nudgeTimer = Timer(const Duration(milliseconds: 650), () {

@@ -17,7 +17,7 @@ Future<bool> runNfcCardWithFeedback(
   NfcCard card,
 ) async {
   if (_nfcLaunching) return true;
-  triggerPrismHaptic(state);
+  triggerPrismHaptic(state.hapticFeedback);
   if (!card.canAutoRun) return false;
   _nfcLaunching = true;
   Map<String, dynamic> res;

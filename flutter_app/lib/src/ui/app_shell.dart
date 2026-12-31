@@ -59,7 +59,7 @@ class _AppShellState extends State<AppShell>
 
   void _selectTab(int next) {
     if (next == _index) return;
-    triggerPrismHaptic(widget.state);
+    triggerPrismHaptic(widget.state.hapticFeedback);
     setState(() {
       _direction = next > _index ? 1 : -1;
       _index = next;

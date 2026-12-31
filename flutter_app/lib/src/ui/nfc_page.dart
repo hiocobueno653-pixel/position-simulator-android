@@ -8,6 +8,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../core/nfc_card.dart';
 import '../state/app_state.dart';
 import 'nfc_actions.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -145,7 +146,7 @@ class _NfcPageState extends State<NfcPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => nameCtl.dispose());
     }
     if (saved == true && mounted) {
-      triggerPrismHaptic(state, selection: false);
+      triggerPrismHaptic(state.hapticFeedback, selection: false);
       state.addNfcCard(
         name: nameCtl.text,
         bytes: read.bytes,
@@ -181,7 +182,7 @@ class _NfcPageState extends State<NfcPage> {
       destructive: true,
     );
     if (!ok || !mounted) return;
-    triggerPrismHaptic(state, selection: false);
+    triggerPrismHaptic(state.hapticFeedback, selection: false);
     final deleted = await state.deleteNfcCard(card.id);
     if (!mounted) return;
     if (deleted) {
@@ -243,7 +244,7 @@ class _NfcPageState extends State<NfcPage> {
       final res = await state.setNfcHceCard(active ? null : card);
       if (!mounted) return;
       if (res['ok'] == true) {
-        triggerPrismHaptic(state, selection: false);
+        triggerPrismHaptic(state.hapticFeedback, selection: false);
         showPrismBanner(
           context,
           active
@@ -482,7 +483,7 @@ class _NfcPageState extends State<NfcPage> {
                             ? cs.onErrorFill
                             : cs.onPrimary,
                         onPressed: () {
-                          triggerPrismHaptic(state, selection: false);
+                          triggerPrismHaptic(state.hapticFeedback, selection: false);
                           if (!state.nfcOn && !_reading) {
                             state.refreshStatus();
                             return;
@@ -516,7 +517,7 @@ class _NfcPageState extends State<NfcPage> {
                         Switch(
                           value: _compat,
                           onChanged: (v) {
-                            triggerPrismHaptic(state);
+                            triggerPrismHaptic(state.hapticFeedback);
                             setState(() => _compat = v);
                             if (_reading) {
                               state.nfcStopReader();

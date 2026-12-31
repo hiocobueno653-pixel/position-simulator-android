@@ -6,6 +6,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../core/models.dart';
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -360,7 +361,7 @@ class HistoryPage extends StatelessWidget {
 
   /// 单条记录删除前确认，避免误触导致数据不可恢复。
   Future<void> _confirmDeleteRecord(BuildContext context, RunRecord r) async {
-    triggerPrismHaptic(state);
+    triggerPrismHaptic(state.hapticFeedback);
     final name = r.routeName.isEmpty ? '未命名路线' : r.routeName;
     final ok = await showPrismConfirmDialog(
       context,
@@ -370,7 +371,7 @@ class HistoryPage extends StatelessWidget {
       destructive: true,
     );
     if (!ok || !context.mounted) return;
-    triggerPrismHaptic(state, selection: false);
+    triggerPrismHaptic(state.hapticFeedback, selection: false);
     state.deleteRecord(r.id);
     showPrismBanner(context, '已删除运行记录');
   }

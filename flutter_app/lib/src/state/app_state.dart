@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/engine.dart';
+import '../core/formatting.dart';
 import '../core/geo.dart';
 import '../core/models.dart';
 import '../core/motion_sim.dart';
@@ -15,10 +16,18 @@ import '../core/route_geometry.dart';
 import '../platform/amap.dart';
 import '../platform/elevation.dart';
 import '../platform/native_bridge.dart';
+import 'health_step_writer.dart';
+import 'nfc_card_store.dart';
+import 'record_store.dart';
+import 'route_store.dart';
+import 'ui_preferences.dart';
 
 /// 全局应用状态：Dart 引擎 + 路线库 + 记录 + 与 Android 平台桥的状态。
 class AppState extends ChangeNotifier {
-  AppState({this.autoLocate = true});
+  AppState({this.autoLocate = true}) {
+    _ui.onChanged = _notify;
+    _health.onChanged = _notify;
+  }
   final bool autoLocate;
   bool _disposed = false, _resuming = false;
   int _realEpoch = 0;
@@ -33,6 +42,15 @@ class AppState extends ChangeNotifier {
   final int _origin = DateTime.now().millisecondsSinceEpoch;
   int _now() => _origin + _clock.elapsedMilliseconds;
   late final CampusRunEngine engine = CampusRunEngine(nowProvider: _now);
+  final UiPreferences _ui = UiPreferences();
+  final RecordStore _records = RecordStore();
+  final NfcCardStore _nfc = NfcCardStore();
+  final RouteStore _routes = RouteStore();
+  late final HealthStepWriter _health = HealthStepWriter(
+    totalSteps: () => engine.totalStepsIntValue(),
+    cadence: () => engine.effectiveCadence(),
+    runStartDate: () => engine.startDate,
+  );
   final AmapSettings maps = AmapSettings();
   final ElevationService elevation = ElevationService();
   bool elevationConsent = false;
@@ -44,9 +62,11 @@ class AppState extends ChangeNotifier {
   String? _lastSavedConfig;
   String? _lastSavedRoute;
 
-  List<SavedRoute> routes = [];
-  String selectedId = '';
-  List<RunRecord> records = [];
+  List<SavedRoute> get routes => _routes.items;
+  String get selectedId => _routes.selectedId;
+  set selectedId(String value) => _routes.selectedId = value;
+  List<RunRecord> get records => _records.items;
+  set records(List<RunRecord> value) => _records.items = value;
   Map<String, dynamic> native = {};
 
   bool initialized = false;
@@ -64,25 +84,24 @@ class AppState extends ChangeNotifier {
   /// 最近一次切换路线/定位时的空间跳跃距离（米），供冷却提示参考。
   double? lastJumpDistanceMeters;
 
-  /// 辅助功能、触感与 Prism 外观主题偏好。
-  bool reduceTransparency = false;
-  bool hapticFeedback = true;
-  int themeModeIndex = 0; // 0: system, 1: light, 2: dark
-  int colorStyleIndex = 0; // 0: vivid, 1: tinted, 2: soft, 3: monochrome
-  int seedColorValue = 0xFF007AFF;
-  bool pureBlackDark = false;
-  bool ultraGlass = false;
-  bool fixedNavBar = false; // 底栏：false 悬浮 / true 固定
-  int tabTransitionIndex = 0; // 选项卡动画：0 淡入 / 1 滑动
-  int textScaleMode = 0; // 文本缩放：0 跟随系统 / 1 自定义
-  double textScaleValue = 1.0; // 自定义文本缩放 0.8 - 1.4
-  int updateChannelIndex = 0; // 更新渠道：0 正式版 / 1 测试版
-  int _lastRouteId = 0;
-  int _lastNfcCardId = 0;
+  /// 辅助功能、触感与 Prism 外观主题偏好（委托给 UiPreferences 持久化）。
+  bool get reduceTransparency => _ui.reduceTransparency;
+  bool get hapticFeedback => _ui.hapticFeedback;
+  int get themeModeIndex => _ui.themeModeIndex;
+  int get colorStyleIndex => _ui.colorStyleIndex;
+  int get seedColorValue => _ui.seedColorValue;
+  bool get pureBlackDark => _ui.pureBlackDark;
+  bool get ultraGlass => _ui.ultraGlass;
+  bool get fixedNavBar => _ui.fixedNavBar;
+  int get tabTransitionIndex => _ui.tabTransitionIndex;
+  int get textScaleMode => _ui.textScaleMode;
+  double get textScaleValue => _ui.textScaleValue;
+  int get updateChannelIndex => _ui.updateChannelIndex;
 
   /// NFC 卡片：读到的 NDEF 内容保存下来，点击即可自动运行（网址／应用跳转）。
-  List<NfcCard> nfcCards = [];
-  String? nfcHceCardId; // 正在被用手机模拟（HCE）的卡片 id
+  List<NfcCard> get nfcCards => _nfc.cards;
+  String? get nfcHceCardId => _nfc.hceCardId; // 正在被用手机模拟（HCE）的卡片 id
+  set nfcHceCardId(String? value) => _nfc.hceCardId = value;
   bool _hceBusy = false; // HCE 切换进行中，防止并发/重复点击
   NfcReadResult? nfcLastRead;
   int nfcReadSeq = 0;
@@ -90,48 +109,19 @@ class AppState extends ChangeNotifier {
   bool nfcWriting = false;
   String nfcWriteStatus = '';
 
-  /// 是否把模拟步数与步频写入 Health Connect（其他应用可读）。
-  bool healthWrite = false;
-  bool _healthWriteConfigured = false;
-  bool _healthAutoEnablePending = false;
-  int healthStatus = 1; // Health Connect SDK 状态：1 不可用 2 需更新 3 可用
-  bool healthGranted = false;
-  int healthWrittenSteps = 0;
-  String? healthLastError;
-  int _healthLastMs = 0;
-  int _healthLastSteps = 0;
-  bool _healthWriting = false;
-  int _healthSession = 0;
-  final List<({int steps, int startMs, int endMs, double cadence})>
-  _pendingHealthSegments = [];
+  /// 是否把模拟步数与步频写入 Health Connect（其他应用可读），委托给 HealthStepWriter。
+  bool get healthWrite => _health.write;
+  int get healthStatus => _health.status;
+  bool get healthGranted => _health.granted;
+  int get healthWrittenSteps => _health.writtenSteps;
+  String? get healthLastError => _health.lastError;
+  int get healthPendingSteps => _health.pendingSteps;
 
-  int get healthPendingSteps =>
-      _pendingHealthSegments.fold(0, (sum, seg) => sum + seg.steps);
-
-  // ---- persistence keys ----
-  static const _kRoutes = 'position_simulator.routes.v1';
-  static const _kSelected = 'position_simulator.selected.v1';
-  static const _kRecords = 'position_simulator.records.v1';
+  // ---- persistence keys（路线库 / 记录 / NFC / 外观 / 健康数据由各自仓储持久化）----
   static const _kConfig = 'position_simulator.config.v1';
   static const _kRoute = 'position_simulator.route.v1';
   static const _kMotionEnabled = 'position_simulator.motion.enabled';
   static const _kMotionProfile = 'position_simulator.motion.profile';
-  static const _kReduceTransparency =
-      'position_simulator.ui.reduceTransparency';
-  static const _kHapticFeedback = 'position_simulator.ui.hapticFeedback';
-  static const _kThemeMode = 'position_simulator.ui.themeMode';
-  static const _kColorStyle = 'position_simulator.ui.colorStyle';
-  static const _kSeedColor = 'position_simulator.ui.seedColor';
-  static const _kPureBlackDark = 'position_simulator.ui.pureBlackDark';
-  static const _kUltraGlass = 'position_simulator.ui.ultraGlass';
-  static const _kFixedNavBar = 'position_simulator.ui.fixedNavBar';
-  static const _kTabTransition = 'position_simulator.ui.tabTransition';
-  static const _kTextScaleMode = 'position_simulator.ui.textScaleMode';
-  static const _kTextScaleValue = 'position_simulator.ui.textScaleValue';
-  static const _kUpdateChannel = 'position_simulator.ui.updateChannel';
-  static const _kNfcCards = 'position_simulator.nfc.cards.v1';
-  static const _kNfcHceCard = 'position_simulator.nfc.hceCard.v1';
-  static const _kHealthWrite = 'position_simulator.health.writeSteps';
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -292,7 +282,7 @@ class AppState extends ChangeNotifier {
       if (_disposed) return;
       await _reconcileHce();
       if (_disposed) return;
-      unawaited(_retryPendingHealthSegments());
+      unawaited(_health.retryPending());
       unawaited(_syncOverlayState());
       if (autoLocate &&
           !previewSelectedRoute &&
@@ -358,54 +348,11 @@ class AppState extends ChangeNotifier {
     if (p == null) return;
 
     // 各持久化分区独立隔离，避免单个键损坏导致其他设置/记录全部丢失。
-    try {
-      final rawRoutes = p.getString(_kRoutes);
-      if (rawRoutes != null && rawRoutes.isNotEmpty) {
-        final decoded = jsonDecode(rawRoutes);
-        if (decoded is List) {
-          final restored = <SavedRoute>[];
-          for (final item in decoded) {
-            if (item is! Map) continue;
-            try {
-              final r = SavedRoute.fromJson(Map<String, dynamic>.from(item));
-              if (r.id.isNotEmpty && r.points.isNotEmpty) {
-                validateRoute(r.points);
-                restored.add(r);
-              }
-            } catch (_) {
-              // 仅跳过损坏的单条路线
-            }
-          }
-          routes = restored;
-        }
-      }
-    } catch (_) {}
-
-    try {
-      final savedSel = p.getString(_kSelected) ?? '';
-      selectedId = routes.any((r) => r.id == savedSel) ? savedSel : '';
-    } catch (_) {
-      selectedId = '';
-    }
-
-    try {
-      final rawRecords = p.getString(_kRecords);
-      if (rawRecords != null && rawRecords.isNotEmpty) {
-        final decoded = jsonDecode(rawRecords);
-        if (decoded is List) {
-          final restored = <RunRecord>[];
-          for (final item in decoded) {
-            if (item is! Map) continue;
-            try {
-              restored.add(RunRecord.fromJson(Map<String, dynamic>.from(item)));
-            } catch (_) {
-              // 仅跳过损坏的单条记录
-            }
-          }
-          records = restored;
-        }
-      }
-    } catch (_) {}
+    _routes.load(p);
+    _records.load(p);
+    _nfc.load(p);
+    _ui.load(p);
+    _health.load(p);
 
     try {
       final cfg = p.getString(_kConfig);
@@ -442,44 +389,6 @@ class AppState extends ChangeNotifier {
       motion.profile = (p.getInt(_kMotionProfile) ?? 0).clamp(0, 3);
       _savedMotionEnabled = motion.enabled;
       _savedMotionProfile = motion.profile;
-      reduceTransparency = p.getBool(_kReduceTransparency) ?? false;
-      hapticFeedback = p.getBool(_kHapticFeedback) ?? true;
-      themeModeIndex = (p.getInt(_kThemeMode) ?? 0).clamp(0, 2);
-      colorStyleIndex = (p.getInt(_kColorStyle) ?? 0).clamp(0, 3);
-      seedColorValue = p.getInt(_kSeedColor) ?? 0xFF007AFF;
-      pureBlackDark = p.getBool(_kPureBlackDark) ?? false;
-      ultraGlass = p.getBool(_kUltraGlass) ?? false;
-      fixedNavBar = p.getBool(_kFixedNavBar) ?? false;
-      tabTransitionIndex = (p.getInt(_kTabTransition) ?? 0).clamp(0, 1);
-      textScaleMode = (p.getInt(_kTextScaleMode) ?? 0).clamp(0, 1);
-      textScaleValue = (p.getDouble(_kTextScaleValue) ?? 1.0).clamp(0.8, 1.4);
-      updateChannelIndex = (p.getInt(_kUpdateChannel) ?? 0).clamp(0, 1);
-    } catch (_) {}
-
-    try {
-      final rawNfc = p.getString(_kNfcCards);
-      if (rawNfc != null && rawNfc.isNotEmpty) {
-        final decoded = jsonDecode(rawNfc);
-        if (decoded is List) {
-          final restored = <NfcCard>[];
-          for (final item in decoded) {
-            if (item is! Map) continue;
-            final c = NfcCard.fromJson(Map<String, dynamic>.from(item));
-            if (c != null && c.id.isNotEmpty) restored.add(c);
-          }
-          nfcCards = restored;
-        }
-      }
-    } catch (_) {}
-
-    try {
-      final hid = p.getString(_kNfcHceCard);
-      nfcHceCardId = nfcCards.any((c) => c.id == hid) ? hid : null;
-    } catch (_) {}
-
-    try {
-      _healthWriteConfigured = p.containsKey(_kHealthWrite);
-      healthWrite = p.getBool(_kHealthWrite) ?? false;
     } catch (_) {}
   }
 
@@ -493,37 +402,7 @@ class AppState extends ChangeNotifier {
     unawaited(refreshHealthState());
   }
 
-  Future<void> refreshHealthState() async {
-    try {
-      final r = await NativeBridge.tryCall(
-        'healthState',
-        null,
-        const Duration(seconds: 6),
-      );
-      if (_disposed || r is! Map) return;
-      healthStatus = (r['status'] as num?)?.toInt() ?? 1;
-      healthGranted = r['granted'] == true;
-      // 用户完成 Health Connect 授权后自动开启写入开关，避免“已授权但开关仍关闭”导致一步不写。
-      if (healthGranted &&
-          !healthWrite &&
-          (!_healthWriteConfigured || _healthAutoEnablePending)) {
-        healthWrite = true;
-        _healthWriteConfigured = true;
-        _healthAutoEnablePending = false;
-        _prefs?.setBool(_kHealthWrite, true);
-      }
-      if (healthGranted) {
-        if (healthLastError != null &&
-            healthLastError!.contains('权限')) {
-          healthLastError = null;
-        }
-        if (_pendingHealthSegments.isNotEmpty) {
-          unawaited(_retryPendingHealthSegments());
-        }
-      }
-      _notify();
-    } catch (_) {}
-  }
+  Future<void> refreshHealthState() => _health.refreshState();
 
   Future<void> callNative(String method) async {
     try {
@@ -605,103 +484,33 @@ class AppState extends ChangeNotifier {
     _prefs?.setInt(_kMotionProfile, motion.profile);
   }
 
-  void setReduceTransparency(bool value) {
-    if (reduceTransparency == value) return;
-    reduceTransparency = value;
-    _prefs?.setBool(_kReduceTransparency, value);
-    _notify();
-  }
+  void setReduceTransparency(bool value) =>
+      _ui.setReduceTransparency(value);
 
-  void setHapticFeedback(bool value) {
-    if (hapticFeedback == value) return;
-    hapticFeedback = value;
-    _prefs?.setBool(_kHapticFeedback, value);
-    _notify();
-  }
+  void setHapticFeedback(bool value) => _ui.setHapticFeedback(value);
 
-  void setThemeModeIndex(int value) {
-    final next = value.clamp(0, 2);
-    if (themeModeIndex == next) return;
-    themeModeIndex = next;
-    _prefs?.setInt(_kThemeMode, next);
-    _notify();
-  }
+  void setThemeModeIndex(int value) => _ui.setThemeModeIndex(value);
 
-  void setColorStyleIndex(int value) {
-    final next = value.clamp(0, 3);
-    if (colorStyleIndex == next) return;
-    colorStyleIndex = next;
-    _prefs?.setInt(_kColorStyle, next);
-    _notify();
-  }
+  void setColorStyleIndex(int value) => _ui.setColorStyleIndex(value);
 
-  void setSeedColorValue(int value) {
-    if (seedColorValue == value) return;
-    seedColorValue = value;
-    _prefs?.setInt(_kSeedColor, value);
-    _notify();
-  }
+  void setSeedColorValue(int value) => _ui.setSeedColorValue(value);
 
-  void setPureBlackDark(bool value) {
-    if (pureBlackDark == value) return;
-    pureBlackDark = value;
-    _prefs?.setBool(_kPureBlackDark, value);
-    _notify();
-  }
+  void setPureBlackDark(bool value) => _ui.setPureBlackDark(value);
 
   /// 液态玻璃档位：0 无（纯色浮层）/ 1 标准 / 2 极致。
-  int get glassLevel => reduceTransparency ? 0 : (ultraGlass ? 2 : 1);
+  int get glassLevel => _ui.glassLevel;
 
-  void setGlassLevel(int level) {
-    final next = level.clamp(0, 2);
-    final nextReduce = next == 0;
-    final nextUltra = next == 2;
-    if (reduceTransparency == nextReduce && ultraGlass == nextUltra) return;
-    reduceTransparency = nextReduce;
-    ultraGlass = nextUltra;
-    _prefs?.setBool(_kReduceTransparency, nextReduce);
-    _prefs?.setBool(_kUltraGlass, nextUltra);
-    _notify();
-  }
+  void setGlassLevel(int level) => _ui.setGlassLevel(level);
 
-  void setFixedNavBar(bool value) {
-    if (fixedNavBar == value) return;
-    fixedNavBar = value;
-    _prefs?.setBool(_kFixedNavBar, value);
-    _notify();
-  }
+  void setFixedNavBar(bool value) => _ui.setFixedNavBar(value);
 
-  void setTabTransitionIndex(int value) {
-    final next = value.clamp(0, 1);
-    if (tabTransitionIndex == next) return;
-    tabTransitionIndex = next;
-    _prefs?.setInt(_kTabTransition, next);
-    _notify();
-  }
+  void setTabTransitionIndex(int value) => _ui.setTabTransitionIndex(value);
 
-  void setTextScaleMode(int value) {
-    final next = value.clamp(0, 1);
-    if (textScaleMode == next) return;
-    textScaleMode = next;
-    _prefs?.setInt(_kTextScaleMode, next);
-    _notify();
-  }
+  void setTextScaleMode(int value) => _ui.setTextScaleMode(value);
 
-  void setTextScaleValue(double value) {
-    final next = value.clamp(0.8, 1.4);
-    if (textScaleValue == next) return;
-    textScaleValue = next;
-    _prefs?.setDouble(_kTextScaleValue, next);
-    _notify();
-  }
+  void setTextScaleValue(double value) => _ui.setTextScaleValue(value);
 
-  void setUpdateChannelIndex(int value) {
-    final next = value.clamp(0, 1);
-    if (updateChannelIndex == next) return;
-    updateChannelIndex = next;
-    _prefs?.setInt(_kUpdateChannel, next);
-    _notify();
-  }
+  void setUpdateChannelIndex(int value) => _ui.setUpdateChannelIndex(value);
 
   Future<void> allowElevation() async {
     elevationConsent = true;
@@ -715,53 +524,22 @@ class AppState extends ChangeNotifier {
     _notify();
   }
 
-  void _saveRoutes() {
-    _prefs?.setString(
-      _kRoutes,
-      jsonEncode([for (final r in routes) r.toJson()]),
-    );
-    _prefs?.setString(_kSelected, selectedId);
-  }
+  void _saveRoutes() => _routes.save();
 
-  void _saveRecords() {
-    _prefs?.setString(
-      _kRecords,
-      jsonEncode([for (final r in records) r.toJson()]),
-    );
-  }
 
   // ===================== route library =====================
 
-  List<SavedRoute> get sortedRoutes {
-    final copy = List<SavedRoute>.of(routes);
-    copy.sort((a, b) {
-      if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
-      return b.updatedAt.compareTo(a.updatedAt);
-    });
-    return copy;
-  }
+  List<SavedRoute> get sortedRoutes => _routes.sorted;
 
   List<SavedRoute> filterRoutes(
     String query, {
     bool favoritesOnly = false,
     bool? fixedOnly,
-  }) {
-    final q = query.trim().toLowerCase();
-    return sortedRoutes.where((r) {
-      if (favoritesOnly && !r.favorite) return false;
-      if (fixedOnly != null && r.isFixedPoint != fixedOnly) return false;
-      if (q.isEmpty) return true;
-      return r.name.toLowerCase().contains(q) ||
-          r.note.toLowerCase().contains(q);
-    }).toList();
-  }
-
-  String _nextRouteId() {
-    var next = DateTime.now().microsecondsSinceEpoch;
-    if (next <= _lastRouteId) next = _lastRouteId + 1;
-    _lastRouteId = next;
-    return '$next';
-  }
+  }) => _routes.filter(
+    query,
+    favoritesOnly: favoritesOnly,
+    fixedOnly: fixedOnly,
+  );
 
   SavedRoute saveRoute(
     String name,
@@ -777,16 +555,8 @@ class AppState extends ChangeNotifier {
         RouteGeometry.build(points, closed: engine.closedRoute).length < 30.0) {
       throw ArgumentError('路线至少需要 30 米');
     }
-    SavedRoute? existing;
-    if (id != null) {
-      for (final item in routes) {
-        if (item.id == id) {
-          existing = item;
-          break;
-        }
-      }
-    }
-    final useId = id ?? _nextRouteId();
+    final existing = id == null ? null : _routes.byId(id);
+    final useId = id ?? _routes.nextId();
     final r = SavedRoute(
       id: useId,
       name: name.trim().isEmpty ? '未命名路线' : name.trim(),
@@ -795,8 +565,7 @@ class AppState extends ChangeNotifier {
       favorite: favorite ?? existing?.favorite ?? false,
       note: (note ?? existing?.note ?? '').trim(),
     );
-    routes.removeWhere((e) => e.id == useId);
-    routes.insert(0, r);
+    _routes.put(r);
     _saveRoutes();
     _notify();
     return r;
@@ -804,7 +573,7 @@ class AppState extends ChangeNotifier {
 
   void deleteRoute(String id) {
     if (busy) throw StateError('请先停止模拟再删除路线');
-    routes.removeWhere((r) => r.id == id);
+    _routes.remove(id);
     if (selectedId == id) {
       selectedId = '';
       previewSelectedRoute = false;
@@ -843,11 +612,8 @@ class AppState extends ChangeNotifier {
   }
 
   bool toggleFavoriteRoute(String id) {
-    final idx = routes.indexWhere((r) => r.id == id);
-    if (idx < 0) return false;
-    final next = !routes[idx].favorite;
-    routes[idx] = routes[idx].copyWith(favorite: next);
-    _saveRoutes();
+    final next = _routes.toggleFavorite(id);
+    if (next == null) return false;
     _notify();
     return next;
   }
@@ -1070,7 +836,7 @@ class AppState extends ChangeNotifier {
     message = null;
     _tickCount = 0;
     // 从定点起点切入路线移动时重置步数时间窗起点，避免把起点等待时长算进步频记录区间。
-    _resetHealthAnchor(resetWritten: false);
+    _health.resetAnchor(resetWritten: false);
     saveSettings();
     await NativeBridge.tryCall(
       'mockSetRoute',
@@ -1229,7 +995,7 @@ class AppState extends ChangeNotifier {
     _lastRunNotified = false;
     _tickCount = 0;
     _pendingImmediatePush = false;
-    _resetHealthAnchor(resetWritten: true);
+    _health.resetAnchor(resetWritten: true);
     await NativeBridge.tryCall(
       'mockSetRoute',
       _nativeRoutePayload(),
@@ -1319,9 +1085,9 @@ class AppState extends ChangeNotifier {
     unawaited(_syncOverlayState());
     if (engine.userPaused) {
       // 暂停前立刻把已产生的步数冲刷入库，避免暂停时段被拉长算进下一条步频记录。
-      unawaited(_flushHealthSteps(force: true));
+      unawaited(_health.flush(force: true));
     } else {
-      _resetHealthAnchor(resetWritten: false);
+      _health.resetAnchor(resetWritten: false);
     }
     // 立即同步暂停状态到步频桥，避免目标应用在暂停后继续收到模拟步态。
     _publishStepBridge();
@@ -1396,8 +1162,7 @@ class AppState extends ChangeNotifier {
       const Duration(seconds: 3),
     );
     if (engine.startDate > 0) {
-      records.insert(
-        0,
+      _records.add(
         RunRecord(
           id: engine.startDate,
           endedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1410,16 +1175,10 @@ class AppState extends ChangeNotifier {
           activityMode: engine.activityMode,
         ),
       );
-      if (records.length > 200) records = records.sublist(0, 200);
-      _saveRecords();
     }
     await refreshStatus();
     // 结束前把尚未落盘的尾段步数刷新进 Health Connect，再重置会话计数。
-    await _flushHealthSteps(force: true);
-    _healthSession++;
-    _healthLastMs = 0;
-    _healthLastSteps = 0;
-    _healthWriting = false;
+    await _health.finishRun();
     unawaited(
       NativeBridge.tryCall('stepBridgeUpdate', {
         'steps': engine.totalStepsIntValue(),
@@ -1437,74 +1196,27 @@ class AppState extends ChangeNotifier {
   }
 
   void deleteRecord(int id) {
-    records.removeWhere((r) => r.id == id);
-    _saveRecords();
+    _records.remove(id);
     _notify();
   }
 
   void clearRecords() {
-    records.clear();
-    _saveRecords();
+    _records.clear();
     _notify();
   }
 
-  RunSummary get runSummary {
-    var totalDist = 0.0;
-    var totalSteps = 0;
-    var totalDuration = 0;
-    for (final r in records) {
-      totalDist += r.distance;
-      totalSteps += r.steps;
-      totalDuration += r.duration;
-    }
-    return RunSummary(
-      totalSessions: records.length,
-      totalDistance: totalDist,
-      totalSteps: totalSteps,
-      totalDurationSeconds: totalDuration,
-    );
-  }
+  RunSummary get runSummary => _records.summary;
 
   /// 导出安全转义的 CSV 文本（遵循 RFC-4180 并中和电子表格公式注入）。
-  String exportRecordsCsv() {
-    String csvCell(String text) {
-      final safe = RegExp(r'^[=+\-@\t\r]').hasMatch(text) ? "'$text" : text;
-      return '"${safe.replaceAll('"', '""')}"';
-    }
-
-    final b = StringBuffer(
-      'time,route,distance_m,steps,laps,duration_s,reason\n',
-    );
-    for (final r in records) {
-      b.writeln(
-        '${r.endedAt},${csvCell(r.routeName)},${r.distance.toStringAsFixed(1)},${r.steps},${r.laps},${r.duration},${csvCell(r.reason)}',
-      );
-    }
-    return b.toString();
-  }
+  String exportRecordsCsv() => _records.exportCsv();
 
   // ===================== summaries =====================
 
   // ===================== NFC 卡片 =====================
 
-  NfcCard? get nfcHceCard {
-    for (final c in nfcCards) {
-      if (c.id == nfcHceCardId) return c;
-    }
-    return null;
-  }
+  NfcCard? get nfcHceCard => _nfc.byId(nfcHceCardId);
 
-  void _saveNfcCards() {
-    _prefs?.setString(
-      _kNfcCards,
-      jsonEncode([for (final c in nfcCards) c.toJson()]),
-    );
-    if (nfcHceCardId == null) {
-      _prefs?.remove(_kNfcHceCard);
-    } else {
-      _prefs?.setString(_kNfcHceCard, nfcHceCardId!);
-    }
-  }
+  void _saveNfcCards() => _nfc.save();
 
   void _handleNfcTag(dynamic args) {
     try {
@@ -1612,30 +1324,19 @@ class AppState extends ChangeNotifier {
     String uid = '',
     String tech = '',
   }) {
-    // 毫秒/微秒时钟在部分平台粒度较粗，连续保存卡片可能落在同一微秒；保证 id 单调唯一。
-    var now = DateTime.now().microsecondsSinceEpoch;
-    if (now <= _lastNfcCardId) now = _lastNfcCardId + 1;
-    _lastNfcCardId = now;
-    final card = NfcCard(
-      id: 'nfc_$now',
-      name: name.trim().isEmpty ? 'NFC 卡片' : name.trim(),
-      bytes: List<int>.unmodifiable(bytes),
-      records: List<NdefRecordView>.unmodifiable(records),
+    final card = _nfc.add(
+      name: name,
+      bytes: bytes,
+      records: records,
       uid: uid,
       tech: tech,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
     );
-    nfcCards.insert(0, card);
-    _saveNfcCards();
     _notify();
     return card;
   }
 
   void renameNfcCard(String id, String name) {
-    for (final c in nfcCards) {
-      if (c.id == id) c.name = name.trim().isEmpty ? 'NFC 卡片' : name.trim();
-    }
-    _saveNfcCards();
+    _nfc.rename(id, name);
     _notify();
   }
 
@@ -1647,18 +1348,9 @@ class AppState extends ChangeNotifier {
       final res = await setNfcHceCard(null);
       if (res['ok'] != true || nfcHceCardId != null) return false;
     }
-    nfcCards.removeWhere((c) => c.id == id);
-    if (nfcHceCardId == id) nfcHceCardId = null;
-    _saveNfcCards();
+    _nfc.remove(id);
     _notify();
     return true;
-  }
-
-  NfcCard? _findNfcCard(String id) {
-    for (final c in nfcCards) {
-      if (c.id == id) return c;
-    }
-    return null;
   }
 
   Map<String, dynamic> _hceStateError(String error) => {
@@ -1690,7 +1382,7 @@ class AppState extends ChangeNotifier {
     final resolved = active
         ? (nativeCardId.isNotEmpty ? nativeCardId : (requestedCard?.id ?? ''))
         : '';
-    final matched = resolved.isNotEmpty && _findNfcCard(resolved) != null;
+    final matched = resolved.isNotEmpty && _nfc.byId(resolved) != null;
     nfcHceCardId = matched ? resolved : null;
     final actualActive = matched;
     native = {
@@ -1720,8 +1412,8 @@ class AppState extends ChangeNotifier {
     final nativeActive = snap['hceActive'] == true;
     final nativeCardId = '${snap['hceCardId'] ?? ''}';
     final savedId = nfcHceCardId;
-    final savedCard = savedId == null ? null : _findNfcCard(savedId);
-    if (nativeActive && nativeCardId.isNotEmpty && _findNfcCard(nativeCardId) != null) {
+    final savedCard = savedId == null ? null : _nfc.byId(savedId);
+    if (nativeActive && nativeCardId.isNotEmpty && _nfc.byId(nativeCardId) != null) {
       // 原生快照有效：以原生为准。
       if (nfcHceCardId != nativeCardId) {
         nfcHceCardId = nativeCardId;
@@ -1836,32 +1528,10 @@ class AppState extends ChangeNotifier {
     return ok != null;
   }
 
-  void setHealthWrite(bool value) {
-    healthWrite = value;
-    _healthWriteConfigured = true;
-    _healthAutoEnablePending = value;
-    _prefs?.setBool(_kHealthWrite, value);
-    _healthSession++;
-    _healthLastMs = DateTime.now().millisecondsSinceEpoch;
-    _healthLastSteps = engine.totalStepsIntValue();
-    _healthWriting = false;
-    if (value && healthGranted && _pendingHealthSegments.isNotEmpty) {
-      unawaited(_retryPendingHealthSegments());
-    }
-    _notify();
-  }
-
-  void _resetHealthAnchor({required bool resetWritten}) {
-    _healthLastMs = DateTime.now().millisecondsSinceEpoch;
-    _healthLastSteps = engine.totalStepsIntValue();
-    if (resetWritten) {
-      healthWrittenSteps = 0;
-      healthLastError = null;
-    }
-  }
+  void setHealthWrite(bool value) => _health.setWrite(value);
 
   Future<Map<String, dynamic>> requestHealthPermission() async {
-    _healthAutoEnablePending = true;
+    _health.markPermissionRequested();
     final raw = await NativeBridge.tryCall(
       'healthRequestPermission',
       null,
@@ -1874,34 +1544,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 写入一条 10 步测试记录（含步频），用于验证 Health Connect 通道已真正打通。
-  Future<Map<String, dynamic>> testHealthWrite() async {
-    if (!healthGranted) {
-      return {'ok': false, 'error': '请先授权 Health Connect 步数权限'};
-    }
-    final endMs = DateTime.now().millisecondsSinceEpoch;
-    final startMs = endMs - 4000;
-    final cadence = engine.cadence.clamp(100.0, 260.0);
-    final outcome = await _invokeHealthWrite(
-      steps: 10,
-      startMs: startMs,
-      endMs: endMs,
-      cadence: cadence,
-    );
-    if (outcome.ok) {
-      healthWrittenSteps += 10;
-      healthLastError = null;
-      if (!healthWrite) {
-        healthWrite = true;
-        _healthWriteConfigured = true;
-        _prefs?.setBool(_kHealthWrite, true);
-      }
-      _notify();
-      return {'ok': true, 'steps': 10, 'cadence': cadence};
-    }
-    healthLastError = outcome.error ?? '写入失败';
-    _notify();
-    return {'ok': false, 'error': healthLastError};
-  }
+  Future<Map<String, dynamic>> testHealthWrite() => _health.testWrite();
 
   /// 对外共享的步频快照：暂停或静止（含定点/起点等待）时不输出步频，
   /// 避免目标应用在暂停后仍收到模拟步态；摇杆移动或路线运行时按实际步频输出。
@@ -1927,152 +1570,7 @@ class AppState extends ChangeNotifier {
         'running': snap.running,
       }),
     );
-    unawaited(_flushHealthSteps(force: false));
-  }
-
-  Future<({bool ok, String? error})> _invokeHealthWrite({
-    required int steps,
-    required int startMs,
-    required int endMs,
-    required double cadence,
-  }) async {
-    final res = await NativeBridge.tryCall('healthWriteSteps', {
-      'steps': steps,
-      'startMs': startMs,
-      'endMs': endMs,
-      'cadence': cadence,
-    }, const Duration(seconds: 15));
-    if (res == true) return (ok: true, error: null);
-    if (res is Map) {
-      if (res['ok'] == true) return (ok: true, error: null);
-      final err = res['error']?.toString();
-      return (ok: false, error: (err == null || err.isEmpty) ? '写入失败' : err);
-    }
-    return (ok: false, error: '健康连接未响应');
-  }
-
-  void _enqueuePendingHealthSegment(
-    ({int steps, int startMs, int endMs, double cadence}) seg,
-  ) {
-    if (_pendingHealthSegments.length >= 64) {
-      final last = _pendingHealthSegments.removeLast();
-      _pendingHealthSegments.add((
-        steps: last.steps + seg.steps,
-        startMs: last.startMs,
-        endMs: seg.endMs,
-        cadence: seg.cadence,
-      ));
-      return;
-    }
-    _pendingHealthSegments.add(seg);
-  }
-
-  /// 切回前台或下次成功写入时补写此前因后台限制失败的 Health Connect 步数分段。
-  Future<void> _retryPendingHealthSegments() async {
-    if (!healthWrite ||
-        !healthGranted ||
-        _healthWriting ||
-        _disposed ||
-        _pendingHealthSegments.isEmpty) {
-      return;
-    }
-    _healthWriting = true;
-    var changed = false;
-    try {
-      while (_pendingHealthSegments.isNotEmpty && !_disposed) {
-        final seg = _pendingHealthSegments.first;
-        final outcome = await _invokeHealthWrite(
-          steps: seg.steps,
-          startMs: seg.startMs,
-          endMs: seg.endMs,
-          cadence: seg.cadence,
-        );
-        if (_disposed) return;
-        if (outcome.ok) {
-          _pendingHealthSegments.removeAt(0);
-          healthWrittenSteps += seg.steps;
-          healthLastError = null;
-          changed = true;
-        } else {
-          healthLastError = outcome.error;
-          changed = true;
-          break;
-        }
-      }
-    } finally {
-      _healthWriting = false;
-      if (changed && !_disposed) _notify();
-    }
-  }
-
-  /// 批量写入 Health Connect（每 10 秒或满 20 步写一条含步频的记录，暂停/结束时强制冲刷）；
-  /// 写入失败（如系统限制后台写入）时保留在待补写队列，回到前台后自动补写，不丢步数。
-  Future<void> _flushHealthSteps({required bool force}) async {
-    if (!healthWrite || !healthGranted || _healthWriting || _disposed) return;
-    final steps = engine.totalStepsIntValue();
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (_healthLastMs == 0) {
-      if (force && steps > 0 && engine.startDate > 0 && now > engine.startDate) {
-        _healthLastMs = engine.startDate;
-        _healthLastSteps = 0;
-      } else {
-        _healthLastMs = now;
-        _healthLastSteps = steps;
-        return;
-      }
-    }
-    final delta = steps - _healthLastSteps;
-    final elapsedMs = now - _healthLastMs;
-    if (delta <= 0 || (!force && elapsedMs <= 0)) {
-      if (force && _pendingHealthSegments.isNotEmpty) {
-        await _retryPendingHealthSegments();
-      }
-      return;
-    }
-    if (!force && delta < 20 && elapsedMs < 10000) return;
-    final session = _healthSession;
-    final cadence = engine.effectiveCadence();
-    final int startMs = elapsedMs > 0
-        ? _healthLastMs
-        : now -
-              math.max<int>(
-                1000,
-                (delta * 60000 / math.max(cadence, 60.0)).round(),
-              );
-    _healthLastMs = now;
-    _healthLastSteps = steps;
-    _healthWriting = true;
-    var ok = false;
-    try {
-      final outcome = await _invokeHealthWrite(
-        steps: delta,
-        startMs: startMs,
-        endMs: now,
-        cadence: cadence,
-      );
-      if (_disposed || session != _healthSession) return;
-      if (outcome.ok) {
-        ok = true;
-        healthWrittenSteps += delta;
-        healthLastError = null;
-      } else {
-        healthLastError = outcome.error;
-        _enqueuePendingHealthSegment((
-          steps: delta,
-          startMs: startMs,
-          endMs: now,
-          cadence: cadence,
-        ));
-      }
-      _notify();
-    } finally {
-      if (session == _healthSession) {
-        _healthWriting = false;
-      }
-    }
-    if (ok && _pendingHealthSegments.isNotEmpty) {
-      await _retryPendingHealthSegments();
-    }
+    unawaited(_health.flush(force: false));
   }
 
   String get statusLabel {
@@ -2112,38 +1610,14 @@ class AppState extends ChangeNotifier {
     return 'WGS-84 ${w.lat.toStringAsFixed(6)}, ${w.lng.toStringAsFixed(6)}';
   }
 
-  String durationText(int seconds) {
-    final safe = math.max(0, seconds);
-    final h = safe ~/ 3600;
-    final m = (safe % 3600) ~/ 60;
-    final s = safe % 60;
-    if (h > 0) {
-      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-    }
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-  }
+  String durationText(int seconds) => Formats.duration(seconds);
 
-  static String fmtDistance(double d) => d.toStringAsFixed(0);
-  static String fmtSpeedKmh(double speed) =>
-      '${(speed * 3.6).toStringAsFixed(1)} km/h';
-  static String fmtEta(int? seconds) {
-    if (seconds == null || seconds <= 0) return '--';
-    final h = seconds ~/ 3600;
-    final m = (seconds % 3600) ~/ 60;
-    final s = seconds % 60;
-    if (h > 0) return '$h 时 $m 分';
-    if (m > 0) return '$m 分 $s 秒';
-    return '$s 秒';
-  }
-
-  static String fmtPace(double speed) {
-    if (speed <= 0) return '--';
-    final sec = (1000 / speed).round();
-    return '${sec ~/ 60}\'${(sec % 60).toString().padLeft(2, '0')}"';
-  }
-
+  static String fmtDistance(double d) => Formats.distance(d);
+  static String fmtSpeedKmh(double speed) => Formats.speedKmh(speed);
+  static String fmtEta(int? seconds) => Formats.eta(seconds);
+  static String fmtPace(double speed) => Formats.pace(speed);
   static double clampNum(double v, double lo, double hi) =>
-      math.min(math.max(v, lo), hi);
+      Formats.clamp(v, lo, hi);
 
   @override
   void dispose() {
@@ -2152,6 +1626,7 @@ class AppState extends ChangeNotifier {
     _generation++;
     _timer?.cancel();
     NativeBridge.onEvent = null;
+    _health.dispose();
     maps.dispose();
     super.dispose();
   }

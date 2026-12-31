@@ -2,9 +2,10 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-import '../platform/amap.dart';
+import 'amap_settings_page.dart';
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -222,7 +223,7 @@ class SetupSection extends StatelessWidget {
                           color: cs.onSurfaceVariant.opacity60,
                         ),
                   onPressed: () {
-                    triggerPrismHaptic(state);
+                    triggerPrismHaptic(state.hapticFeedback);
                     step.onTap();
                   },
                 ),

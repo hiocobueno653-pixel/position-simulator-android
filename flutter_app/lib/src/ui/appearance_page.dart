@@ -3,6 +3,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../state/app_state.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -32,7 +33,7 @@ class AppearancePage extends StatelessWidget {
           segments: segments,
           value: value,
           onChanged: (v) {
-            triggerPrismHaptic(state);
+            triggerPrismHaptic(state.hapticFeedback);
             onChanged(v);
           },
         ),
@@ -77,7 +78,7 @@ class AppearancePage extends StatelessWidget {
                     glyph: AppGlyphs.refresh,
                     tooltip: '恢复默认颜色',
                     onPressed: () {
-                      triggerPrismHaptic(state);
+                      triggerPrismHaptic(state.hapticFeedback);
                       state.setSeedColorValue(0xFF007AFF);
                     },
                   ),
@@ -99,7 +100,7 @@ class AppearancePage extends StatelessWidget {
                             color: Color(preset.color),
                             selected: state.seedColorValue == preset.color,
                             onTap: () {
-                              triggerPrismHaptic(state);
+                              triggerPrismHaptic(state.hapticFeedback);
                               state.setSeedColorValue(preset.color);
                             },
                           ),
@@ -113,7 +114,7 @@ class AppearancePage extends StatelessWidget {
                     options: const ['鲜明', '浸染', '柔和', '纯净'],
                     current: state.colorStyleIndex,
                     onPick: (i) {
-                      triggerPrismHaptic(state);
+                      triggerPrismHaptic(state.hapticFeedback);
                       state.setColorStyleIndex(i);
                     },
                   ),
@@ -161,7 +162,7 @@ class AppearancePage extends StatelessWidget {
                             segments: const [(0, '跟随系统'), (1, '自定义')],
                             value: state.textScaleMode,
                             onChanged: (v) {
-                              triggerPrismHaptic(state);
+                              triggerPrismHaptic(state.hapticFeedback);
                               state.setTextScaleMode(v);
                             },
                           ),
@@ -228,7 +229,7 @@ class AppearancePage extends StatelessWidget {
                       value: state.hapticFeedback,
                       onChanged: (v) {
                         state.setHapticFeedback(v);
-                        if (v) triggerPrismHaptic(state);
+                        if (v) triggerPrismHaptic(state.hapticFeedback);
                       },
                     ),
                   ),
@@ -700,7 +701,7 @@ class _CustomColorSheetState extends State<_CustomColorSheet> {
   }
 
   void _apply() {
-    triggerPrismHaptic(widget.state);
+    triggerPrismHaptic(widget.state.hapticFeedback);
     widget.state.setSeedColorValue(_argbOf(_hsv.toColor()));
     Navigator.of(context).pop();
   }
@@ -787,7 +788,7 @@ class _CustomColorSheetState extends State<_CustomColorSheet> {
               segments: const [(0, '网格'), (1, '光谱'), (2, '滑块')],
               value: _mode,
               onChanged: (v) {
-                triggerPrismHaptic(widget.state);
+                triggerPrismHaptic(widget.state.hapticFeedback);
                 setState(() => _mode = v);
               },
             ),

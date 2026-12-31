@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/native_bridge.dart';
 import '../state/app_state.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -74,7 +75,7 @@ class _AboutPageState extends State<AboutPage> {
     if (_inFlight) {
       if (!silent && !_interactiveCheck) {
         _interactiveCheck = true;
-        triggerPrismHaptic(state);
+        triggerPrismHaptic(state.hapticFeedback);
         if (mounted) setState(() => _checking = true);
       }
       return;
@@ -82,7 +83,7 @@ class _AboutPageState extends State<AboutPage> {
     _inFlight = true;
     _interactiveCheck = !silent;
     if (!silent) {
-      triggerPrismHaptic(state);
+      triggerPrismHaptic(state.hapticFeedback);
       if (mounted) setState(() => _checking = true);
     }
     (String?, String?, String?) release;
@@ -314,7 +315,7 @@ class _AboutPageState extends State<AboutPage> {
                     trailing: Switch(
                       value: _autoCheckUpdate,
                       onChanged: (v) {
-                        triggerPrismHaptic(state);
+                        triggerPrismHaptic(state.hapticFeedback);
                         _setAutoCheck(v);
                       },
                     ),
@@ -327,7 +328,7 @@ class _AboutPageState extends State<AboutPage> {
                     options: const ['正式版', '测试版'],
                     current: state.updateChannelIndex,
                     onPick: (i) {
-                      triggerPrismHaptic(state);
+                      triggerPrismHaptic(state.hapticFeedback);
                       state.setUpdateChannelIndex(i);
                     },
                   ),

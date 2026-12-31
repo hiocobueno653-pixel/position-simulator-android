@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../state/app_state.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -13,7 +14,7 @@ class SensorsPage extends StatelessWidget {
   const SensorsPage({super.key, required this.state});
 
   Future<void> _requestHealthPermission(BuildContext context) async {
-    triggerPrismHaptic(state);
+    triggerPrismHaptic(state.hapticFeedback);
     final res = await state.requestHealthPermission();
     if (!context.mounted) return;
     if (res['ok'] != true) {
@@ -147,7 +148,7 @@ class SensorsPage extends StatelessWidget {
                     trailing: Switch(
                       value: state.healthWrite,
                       onChanged: (v) {
-                        triggerPrismHaptic(state);
+                        triggerPrismHaptic(state.hapticFeedback);
                         state.setHealthWrite(v);
                         if (v && !state.healthGranted) {
                           _requestHealthPermission(context);
@@ -168,7 +169,7 @@ class SensorsPage extends StatelessWidget {
                       subtitle: '立即写入 10 步并核验健康连接通道',
                       showChevron: true,
                       onPressed: () async {
-                        triggerPrismHaptic(state);
+                        triggerPrismHaptic(state.hapticFeedback);
                         final res = await state.testHealthWrite();
                         if (!context.mounted) return;
                         showPrismBanner(
@@ -317,7 +318,7 @@ class _WaveSheet extends StatelessWidget {
                     trailing: Switch(
                       value: m.enabled,
                       onChanged: (v) {
-                        triggerPrismHaptic(state);
+                        triggerPrismHaptic(state.hapticFeedback);
                         m.enabled = v;
                         state.touch();
                       },
@@ -366,7 +367,7 @@ class _WaveSheet extends StatelessWidget {
                             ],
                             value: m.profile.clamp(0, 3),
                             onChanged: (v) {
-                              triggerPrismHaptic(state);
+                              triggerPrismHaptic(state.hapticFeedback);
                               m.profile = v;
                               state.touch();
                             },

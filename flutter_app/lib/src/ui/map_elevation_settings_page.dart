@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../state/app_state.dart';
+import 'app_state_listener.dart';
 import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
@@ -91,7 +92,7 @@ class MapElevationSettingsPage extends StatelessWidget {
                     trailing: Switch(
                       value: state.elevationConsent,
                       onChanged: (v) {
-                        triggerPrismHaptic(state);
+                        triggerPrismHaptic(state.hapticFeedback);
                         if (v) {
                           state.allowElevation();
                         } else {
