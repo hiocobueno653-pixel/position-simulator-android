@@ -51,6 +51,31 @@ android {
         versionName = flutter.versionName
         // 仅保留中文与英文 AndroidX 资源表，裁剪其余 80+ 语言包。
         resourceConfigurations += listOf("zh", "zh-rCN", "en")
+
+        // 独立 ABI 构建：flutter build apk --target-platform android-arm64（不启用 split-per-abi）时，
+        // Flutter 插件在未拆分模式下会把 abiFilters 重置为全部默认 ABI，第三方 SDK（高德）自带的
+        // armeabi-v7a 等原生库仍会被打进 APK。这里按 --target-platform 精确裁剪，
+        // 让 arm64-v8a 独立正式包只包含 arm64-v8a 原生库，同时与通用包共用同一公式 versionCode。
+        val targetPlatforms = (project.findProperty("target-platform") as? String)
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        val splitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean() ?: false
+        if (!splitPerAbi && targetPlatforms.size == 1) {
+            val abi = when (targetPlatforms.single()) {
+                "android-arm64" -> "arm64-v8a"
+                "android-arm" -> "armeabi-v7a"
+                "android-x64" -> "x86_64"
+                else -> null
+            }
+            if (abi != null) {
+                ndk {
+                    abiFilters.clear()
+                    abiFilters.add(abi)
+                }
+            }
+        }
     }
 
     signingConfigs {
