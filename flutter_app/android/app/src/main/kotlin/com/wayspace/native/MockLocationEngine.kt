@@ -58,6 +58,7 @@ class MockLocationEngine(private val ctx: Context) {
     @Volatile private var sample: Sample? = null
     @Volatile var lastSampleAt: Long = 0
         private set
+    @Volatile private var lastPushedMono: Long = 0
     private var routeTrack: RouteTrack? = null
     private var bgLastMaintainAt: Long = 0
     private var bgTraveled: Double = 0.0
@@ -68,6 +69,16 @@ class MockLocationEngine(private val ctx: Context) {
     private var lockInStage: Int = 0
     private var lastTargetLat: Double = Double.NaN
     private var lastTargetLng: Double = Double.NaN
+
+    // 最近一次 push 后回传给 Dart 的进度快照（用于检测并同步后台推进）。
+    @Volatile var lastPushAdvanced: Double = 0.0
+        private set
+    @Volatile var lastPushTraveled: Double = 0.0
+        private set
+    @Volatile var lastPushReversing: Boolean = false
+        private set
+    @Volatile var lastPushLaps: Int = 0
+        private set
 
     private val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -169,6 +180,7 @@ class MockLocationEngine(private val ctx: Context) {
         traveled: Double,
         reversing: Boolean,
         laps: Int,
+        expectedLength: Double = 0.0,
     ) {
         if (rawPoints.size < 2) {
             routeTrack = null
@@ -205,6 +217,13 @@ class MockLocationEngine(private val ctx: Context) {
             routeTrack = null
             return
         }
+        // Dart 侧按地图坐标（GCJ-02）计算路线长度；把原生 WGS-84 弧长缩放到同一基准，
+        // 使后台推进的 traveled / 圈数边界与 Dart 引擎一致。
+        if (expectedLength.isFinite() && expectedLength > 0.5 && kotlin.math.abs(expectedLength - acc) > 1e-6) {
+            val scale = expectedLength / acc
+            for (i in cum.indices) cum[i] *= scale
+            acc = expectedLength
+        }
         routeTrack = RouteTrack(lats, lngs, alts, hasAlts, cum, acc, closed, !closed && pingPong)
         bgTraveled = traveled.coerceIn(0.0, acc)
         bgReversing = !closed && pingPong && reversing
@@ -236,21 +255,52 @@ class MockLocationEngine(private val ctx: Context) {
         prime: Boolean = false,
     ): Boolean {
         if (!active) return false
+        val nowMono = SystemClock.elapsedRealtime()
+        val track = routeTrack
+        val incomingTraveled = traveled?.takeIf { it.isFinite() }
+        // Dart 推送的进度落后于原生后台推进（且存在未消费的后台增量）时保留原生进度：
+        // 本次按原生进度采样位置并回传增量，等 Dart 同步后的下一次推送再接受其进度，
+        // 避免把后台里程/圈数清零或让轨迹向后跳变。
+        val nativeAhead = track != null && incomingTraveled != null &&
+            bgAdvancedMeters > 0.5 && incomingTraveled + 0.02 < bgTraveled
+        val outLat: Double
+        val outLng: Double
+        val outAlt: Double
+        val outBearing: Double
+        if (nativeAhead) {
+            val pos = sampleTrack(track!!, bgTraveled, bgReversing, altitude, bearing)
+            outLat = pos[0]
+            outLng = pos[1]
+            outAlt = pos[2]
+            outBearing = pos[3]
+            lastPushAdvanced = bgAdvancedMeters
+            lastPushTraveled = bgTraveled
+            lastPushReversing = bgReversing
+            lastPushLaps = bgLaps
+        } else {
+            if (incomingTraveled != null) bgTraveled = incomingTraveled.coerceAtLeast(0.0)
+            if (reversing != null) bgReversing = reversing
+            if (laps != null && laps >= 0) bgLaps = laps
+            bgAdvancedMeters = 0.0
+            lastPushAdvanced = 0.0
+            lastPushTraveled = bgTraveled
+            lastPushReversing = bgReversing
+            lastPushLaps = bgLaps
+            outLat = lat
+            outLng = lng
+            outAlt = altitude
+            outBearing = bearing
+        }
         val jumped = !lastTargetLat.isFinite() ||
             !lastTargetLng.isFinite() ||
-            haversineMeters(lastTargetLat, lastTargetLng, lat, lng) > 15.0
+            haversineMeters(lastTargetLat, lastTargetLng, outLat, outLng) > 15.0
         val shouldPrime = (prime || needsLockIn || jumped) && speed <= 0.001
-        val currentSample = Sample(lat, lng, altitude, accuracy, speed, bearing, accuracyVertical)
+        val currentSample = Sample(outLat, outLng, outAlt, accuracy, speed, outBearing, accuracyVertical)
         sample = currentSample
-        lastTargetLat = lat
-        lastTargetLng = lng
-        val nowMono = SystemClock.elapsedRealtime()
+        lastTargetLat = outLat
+        lastTargetLng = outLng
         lastSampleAt = nowMono
         bgLastMaintainAt = nowMono
-        if (traveled != null && traveled.isFinite()) bgTraveled = traveled.coerceAtLeast(0.0)
-        if (reversing != null) bgReversing = reversing
-        if (laps != null && laps >= 0) bgLaps = laps
-        bgAdvancedMeters = 0.0
         if (shouldPrime) {
             needsLockIn = false
             lockInStage = 4
@@ -263,11 +313,13 @@ class MockLocationEngine(private val ctx: Context) {
             needsLockIn = false
             lockInStage = 0
         }
-        return publish(lat, lng, altitude, accuracy, speed, bearing, accuracyVertical)
+        return publish(outLat, outLng, outAlt, accuracy, speed, outBearing, accuracyVertical)
     }
 
     @Synchronized fun maintain() {
-        if (!active || System.currentTimeMillis() - lastPushedAt < 200) return
+        if (!active) return
+        // 使用单调时钟节流：系统时间被回拨/校正时后台推进仍能正常接管。
+        if (lastPushedMono > 0 && SystemClock.elapsedRealtime() - lastPushedMono < 200) return
         val s = sample ?: return
         val nowMono = SystemClock.elapsedRealtime()
         val age = (nowMono - lastSampleAt).coerceAtLeast(0L)
@@ -502,6 +554,7 @@ class MockLocationEngine(private val ctx: Context) {
         lastDelivered = delivered
         if (delivered < installed.size) lastWarning = "仅成功投递 $delivered/${installed.size} 个模拟通道，请检查定位诊断"
         lastPushedAt = System.currentTimeMillis()
+        lastPushedMono = SystemClock.elapsedRealtime()
         if (delivered == 0) {
             active = false
             return false
@@ -527,6 +580,12 @@ class MockLocationEngine(private val ctx: Context) {
         lockInStage = 0
         lastTargetLat = Double.NaN
         lastTargetLng = Double.NaN
+        lastSampleAt = 0
+        lastPushedMono = 0
+        lastPushAdvanced = 0.0
+        lastPushTraveled = 0.0
+        lastPushReversing = false
+        lastPushLaps = 0
         for (p in installed.toList()) {
             runCatching { lm.setTestProviderEnabled(p, false) }
             runCatching { lm.removeTestProvider(p); installed.remove(p) }

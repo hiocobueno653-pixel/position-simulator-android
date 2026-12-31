@@ -43,6 +43,10 @@ jobs:
         run: |
           flutter analyze --no-fatal-infos
           flutter test
+      - name: Verify version policy
+        run: |
+          python3 tools/verify_android_apk.py --check-policy
+          python3 -m unittest discover -s tools -p "test_*.py" -v
       - name: Restore release signing key
         if: github.event_name != 'pull_request'
         env:
@@ -62,13 +66,18 @@ jobs:
         env:
           AMAP_ANDROID_KEY: ${{ github.event_name != 'pull_request' && secrets.AMAP_ANDROID_KEY || '' }}
         run: |
+          set -euo pipefail
           if [ -f android/gradlew ]; then chmod +x android/gradlew; fi
+          mkdir -p ../artifacts
           flutter build apk --debug --target-platform android-arm64 --no-pub
+          cp build/app/outputs/flutter-apk/app-debug.apk ../artifacts/position-simulator-flutter-debug.apk
           if [ "$GITHUB_EVENT_NAME" != 'pull_request' ]; then
             test -n "$AMAP_ANDROID_KEY" || { echo 'Configure AMAP_ANDROID_KEY before building a release with maps.'; exit 1; }
             flutter build apk --release --target-platform android-arm,android-arm64 --no-pub
-            echo '=== build arm64-v8a split APK ==='
-            flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+            cp build/app/outputs/flutter-apk/app-release.apk ../artifacts/position-simulator-flutter-release.apk
+            echo '=== build arm64-v8a standalone APK (no --split-per-abi: same versionCode as universal) ==='
+            flutter build apk --release --target-platform android-arm64 --no-pub
+            cp build/app/outputs/flutter-apk/app-release.apk ../artifacts/position-simulator-flutter-release-arm64-v8a.apk
           fi
       - name: Android native unit tests
         working-directory: flutter_app/android
@@ -81,17 +90,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          cp flutter_app/build/app/outputs/flutter-apk/app-debug.apk artifacts/position-simulator-flutter-debug.apk
-          python tools/verify_android_apk.py artifacts/position-simulator-flutter-debug.apk --require-abi arm64-v8a
+          ls -l artifacts
+          python3 tools/verify_android_apk.py artifacts/position-simulator-flutter-debug.apk --kind debug
           if [ "$IS_PULL_REQUEST" != 'true' ]; then
-            cp flutter_app/build/app/outputs/flutter-apk/app-release.apk artifacts/position-simulator-flutter-release.apk
-            python tools/verify_android_apk.py artifacts/position-simulator-flutter-release.apk --require-map-key --require-abi arm64-v8a
-            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose artifacts/position-simulator-flutter-release.apk
-            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 artifacts/position-simulator-flutter-release.apk
-            cp flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk artifacts/position-simulator-flutter-release-arm64-v8a.apk
-            python tools/verify_android_apk.py artifacts/position-simulator-flutter-release-arm64-v8a.apk --require-map-key --require-abi arm64-v8a
-            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose artifacts/position-simulator-flutter-release-arm64-v8a.apk
-            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 artifacts/position-simulator-flutter-release-arm64-v8a.apk
+            # 用实际 APK 的 versionCode 校验跨架构配对：通用包与 ARM64 独立包必须一致且高于历史基线。
+            python3 tools/verify_android_apk.py --release-pair artifacts/position-simulator-flutter-release.apk artifacts/position-simulator-flutter-release-arm64-v8a.apk
+            for apk in artifacts/position-simulator-flutter-release.apk artifacts/position-simulator-flutter-release-arm64-v8a.apk; do
+              "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+              "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+            done
           fi
           (cd artifacts && sha256sum *.apk > SHA256SUMS.txt)
       - name: Upload Flutter APKs

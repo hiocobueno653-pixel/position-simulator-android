@@ -18,6 +18,9 @@ Future<Coord?> showCoordinateDialog(BuildContext context, Coord initial) async {
     builder: (sheetContext) => StatefulBuilder(
       builder: (ctx, setS) {
         final cs = ctx.colorScheme;
+        // 手机紧凑抽屉：底部操作栏固定在抽屉底部，正文只滚动表单内容，
+        // 避免小屏 + 大字号时「取消 / 定位」被挤出可视区域而无法点按。
+        final compact = ViewScope.isMobileOf(ctx);
         void submit() {
           try {
             Navigator.of(ctx).pop(draft.read(lat.text, lng.text));
@@ -31,11 +34,46 @@ Future<Coord?> showCoordinateDialog(BuildContext context, Coord initial) async {
           }
         }
 
+        Widget actionsRow() => Row(
+          spacing: 10,
+          children: [
+            Expanded(
+              child: PrismActionButton(
+                label: '取消',
+                height: 46,
+                backgroundColor: cs.surfaceContainerHigh,
+                foregroundColor: cs.onSurface,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ),
+            Expanded(
+              flex: 2,
+              child: PrismActionButton(
+                label: '定位',
+                height: 46,
+                glyph: AppGlyphs.compass,
+                onPressed: submit,
+              ),
+            ),
+          ],
+        );
+
         return PrismScaffold(
           bar: buildPrismSheetBar(
             title: '输入坐标',
             actions: [prismCloseButton(ctx)],
           ),
+          footActions: compact
+              ? Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    ctx.listInsets.margin,
+                    10,
+                    ctx.listInsets.margin,
+                    MediaQuery.paddingOf(ctx).bottom + 12,
+                  ),
+                  child: actionsRow(),
+                )
+              : null,
           // 用随内容收缩的 SingleChildScrollView，而不是撑满可用高度的 ListView，
           // 让 fitsContent 的表单抽屉贴合内容高度（不再出现大片底部留白）；
           // 顶部使用 sheetBodyTopPadding 为悬浮工具栏留出空间，避免「坐标系」被遮挡。
@@ -44,7 +82,7 @@ Future<Coord?> showCoordinateDialog(BuildContext context, Coord initial) async {
               ctx.listInsets.margin,
               sheetBodyTopPadding(ctx),
               ctx.listInsets.margin,
-              MediaQuery.paddingOf(ctx).bottom + 20,
+              compact ? 12 : MediaQuery.paddingOf(ctx).bottom + 20,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,7 +124,8 @@ Future<Coord?> showCoordinateDialog(BuildContext context, Coord initial) async {
                 FilledInputTheme(
                   child: TextField(
                     controller: lat,
-                    autofocus: true,
+                    // 横屏/短屏下自动弹出键盘会把表单压到几乎不可见：仅在高度充足时自动聚焦。
+                    autofocus: MediaQuery.sizeOf(ctx).height >= 480,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                       signed: true,
@@ -117,30 +156,7 @@ Future<Coord?> showCoordinateDialog(BuildContext context, Coord initial) async {
                       .of(ctx)
                       .copyWith(color: cs.onSurfaceVariant),
                 ),
-                const SizedBox(height: 18),
-                Row(
-                  spacing: 10,
-                  children: [
-                    Expanded(
-                      child: PrismActionButton(
-                        label: '取消',
-                        height: 46,
-                        backgroundColor: cs.surfaceContainerHigh,
-                        foregroundColor: cs.onSurface,
-                        onPressed: () => Navigator.of(ctx).pop(),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 2,
-                      child: PrismActionButton(
-                        label: '定位',
-                        height: 46,
-                        glyph: AppGlyphs.compass,
-                        onPressed: submit,
-                      ),
-                    ),
-                  ],
-                ),
+                if (!compact) ...[const SizedBox(height: 18), actionsRow()],
               ],
             ),
           ),

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "policy": "versionCode = major * 1_000_000 + minor * 10_000 + patch * 100；末两位保留给同一版本的补丁构建（正式版为 00），minor 与 patch 均不得超过 99，major 不得超过 2099。",
+  "highest_released_version": "6.1.3",
+  "highest_released_version_code": 62103,
+  "notes": [
+    "6.1.3 及更早版本的 arm64-v8a 独立包由 flutter build apk --split-per-abi 产出，Flutter 会自动叠加 ABI 偏移（arm64-v8a +2000），所以 6.1.3 通用包为 60103、arm64-v8a 独立包为 62103。",
+    "旧 ARM64 包的 versionCode 高于同版本通用包，导致已安装旧 ARM64 包的设备无法覆盖升级到新版本通用包。",
+    "6.1.4 起取消 split-per-abi 的 ABI 偏移：通用正式包与 arm64-v8a 独立正式包使用完全相同的公式 versionCode（6.1.4 = 6010400），高于历史最高的 62103；同一版本内通用包与 ARM64 包可互相覆盖，之后每个版本单调递增。",
+    "本文件记录已经对外发布过的最高 versionCode，作为防回退基线。每次发布正式版后，把 highest_released_version 与 highest_released_version_code 更新为该版本的值。"
+  ]
+}

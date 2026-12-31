@@ -10,6 +10,29 @@ val signingProps = Properties()
 val signingPropsFile = rootProject.file("signing.properties")
 if (signingPropsFile.exists()) signingPropsFile.inputStream().use { signingProps.load(it) }
 
+// 版本号长期策略（与 tools/version_policy.py、docs/VERSIONING.md 保持一致）：
+//   versionCode = major * 1_000_000 + minor * 10_000 + patch * 100
+// 同一版本的所有 ABI 共用该 versionCode；这里强制 pubspec 的 +versionCode 与版本名一致，
+// 防止只改版本名或回退到旧的 ABI 偏移写法。
+val expectedVersionCode = run {
+    val name = flutter.versionName
+    val match = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(name)
+        ?: throw GradleException("pubspec.yaml 的版本名必须为 major.minor.patch 形式：$name")
+    val major = match.groupValues[1].toInt()
+    val minor = match.groupValues[2].toInt()
+    val patch = match.groupValues[3].toInt()
+    if (major > 2099 || minor > 99 || patch > 99) {
+        throw GradleException("版本 $name 超出长期 versionCode 策略范围（major≤2099，minor/patch≤99）")
+    }
+    major * 1_000_000 + minor * 10_000 + patch * 100
+}
+if (flutter.versionCode != expectedVersionCode) {
+    throw GradleException(
+        "pubspec.yaml 的 versionCode（${flutter.versionCode}）与长期策略不符：" +
+            "版本 ${flutter.versionName} 应写为 +$expectedVersionCode"
+    )
+}
+
 android {
     namespace = "com.wayspace"
     compileSdk = 36
@@ -24,7 +47,7 @@ android {
         applicationId = "com.wayspace"
         minSdk = 26
         targetSdk = 36
-        versionCode = flutter.versionCode
+        versionCode = expectedVersionCode
         versionName = flutter.versionName
         // 仅保留中文与英文 AndroidX 资源表，裁剪其余 80+ 语言包。
         resourceConfigurations += listOf("zh", "zh-rCN", "en")

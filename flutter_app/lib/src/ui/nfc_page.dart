@@ -253,9 +253,7 @@ class _NfcPageState extends State<NfcPage> {
           level: BannerLevel.success,
         );
       } else {
-        final fallback = active
-            ? '无法停止手机模拟，请重试'
-            : '无法启用手机模拟';
+        final fallback = active ? '无法停止手机模拟，请重试' : '无法启用手机模拟';
         showPrismBanner(
           context,
           '${res['error'] ?? fallback}',
@@ -322,20 +320,24 @@ class _NfcPageState extends State<NfcPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (active)
-              TonalChip(
-                label: _reading
-                    ? '读取中暂停'
-                    : !state.nfcOn
-                    ? 'NFC 未开启'
-                    : !state.hcePreferred
-                    ? '待前台激活'
-                    : '模拟中',
-                color: _reading || !state.nfcOn || !state.hcePreferred
-                    ? cs.warningContainer
-                    : cs.successContainer,
-                foregroundColor: _reading || !state.nfcOn || !state.hcePreferred
-                    ? cs.onWarningContainer
-                    : cs.onSuccessContainer,
+              // 行尾宽度受限时允许状态胶囊收缩并省略，避免窄屏/大字号下把 ⋯ 按钮挤出溢出。
+              Flexible(
+                child: TonalChip(
+                  label: _reading
+                      ? '读取中暂停'
+                      : !state.nfcOn
+                      ? 'NFC 未开启'
+                      : !state.hcePreferred
+                      ? '待前台激活'
+                      : '模拟中',
+                  color: _reading || !state.nfcOn || !state.hcePreferred
+                      ? cs.warningContainer
+                      : cs.successContainer,
+                  foregroundColor:
+                      _reading || !state.nfcOn || !state.hcePreferred
+                      ? cs.onWarningContainer
+                      : cs.onSuccessContainer,
+                ),
               ),
             ElasticPress(
               child: PopupAnchor(
@@ -350,8 +352,7 @@ class _NfcPageState extends State<NfcPage> {
                     color: cs.onSurfaceVariant,
                   ),
                 ),
-                popupBuilder: (_) =>
-                    PopupMenu(items: _menuItems(card, active)),
+                popupBuilder: (_) => PopupMenu(items: _menuItems(card, active)),
               ),
             ),
           ],
@@ -371,7 +372,7 @@ class _NfcPageState extends State<NfcPage> {
             data: IconButtonData(
               glyph: AppGlyphs.refresh,
               tooltip: '刷新 NFC 状态',
-              onPressed: state.refreshStatus,
+              onPressed: state.refreshNfcStatus,
             ),
           ),
         ],
@@ -400,7 +401,6 @@ class _NfcPageState extends State<NfcPage> {
               ? cs.onPrimaryContainer
               : cs.onSuccessContainer;
           return PrismScrollBody(
-            startsWithSection: true,
             children: [
               PrismGlassCard(
                 padding: const EdgeInsets.all(16),
@@ -464,9 +464,7 @@ class _NfcPageState extends State<NfcPage> {
                       transitionBuilder: (child, animation) => FadeTransition(
                         opacity: animation,
                         child: ScaleTransition(
-                          scale: animation.drive(
-                            Tween(begin: 0.96, end: 1.0),
-                          ),
+                          scale: animation.drive(Tween(begin: 0.96, end: 1.0)),
                           child: child,
                         ),
                       ),
@@ -476,14 +474,15 @@ class _NfcPageState extends State<NfcPage> {
                             ? '点按停止读取'
                             : (state.nfcOn ? '开始读取 NFC 标签' : '重新检查 NFC 状态'),
                         glyph: _reading ? AppGlyphs.stop : AppGlyphs.nfc,
-                        backgroundColor: _reading
-                            ? cs.errorFill
-                            : cs.primary,
+                        backgroundColor: _reading ? cs.errorFill : cs.primary,
                         foregroundColor: _reading
                             ? cs.onErrorFill
                             : cs.onPrimary,
                         onPressed: () {
-                          triggerPrismHaptic(state.hapticFeedback, selection: false);
+                          triggerPrismHaptic(
+                            state.hapticFeedback,
+                            selection: false,
+                          );
                           if (!state.nfcOn && !_reading) {
                             state.refreshStatus();
                             return;

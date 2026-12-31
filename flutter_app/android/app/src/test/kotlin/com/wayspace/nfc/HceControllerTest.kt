@@ -155,6 +155,19 @@ class HceControllerTest {
         assertEquals(null, backend.snap.message)
     }
 
+    @Test fun rollbackFailureAfterRegisterFailureReportsStillActiveCardHonestly() {
+        val backend = FakeBackend()
+        backend.registerFailures = 1
+        backend.allowDeactivate = false // 回滚时的 deactivate 也失败：磁盘仍停在新卡片启用状态
+        val result = HceController(backend).enable(bytesA, "card-a")
+        assertEquals(false, result["ok"])
+        assertEquals(true, result["active"])
+        assertEquals("card-a", result["cardId"])
+        assertEquals(false, result["preferred"])
+        assertTrue((result["error"] as String).contains("未能恢复到启用前状态"))
+        assertTrue(backend.snap.enabled)
+    }
+
     @Test fun disableStopsAndClearsContent() {
         val backend = FakeBackend()
         val controller = HceController(backend)

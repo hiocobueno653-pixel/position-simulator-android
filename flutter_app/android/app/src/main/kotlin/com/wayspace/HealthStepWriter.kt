@@ -12,7 +12,9 @@ import androidx.health.connect.client.records.StepsCadenceRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.math.max
@@ -86,7 +88,9 @@ object HealthStepWriter {
 
     /**
      * 同时写入 Health Connect 的步数（StepsRecord）与步频（StepsCadenceRecord，同属 WRITE_STEPS 权限）。
-     * 采用 phone autoRecorded 元数据（避免部分运动应用过滤 manualEntry 手动记录），并返回结构化结果与失败原因。
+     * 模拟步数如实标记为 manualEntry（由应用生成、并非设备传感器自动采集），不伪装成手机自动记录；
+     * 传入稳定的 clientRecordId 时由 Health Connect 按记录 ID 幂等覆盖，超时重试不会重复累计。
+     * 返回结构化结果与失败原因。
      */
     fun writeSteps(
         context: Context,
@@ -94,6 +98,7 @@ object HealthStepWriter {
         startMs: Long,
         endMs: Long,
         cadence: Double = 0.0,
+        clientRecordId: String? = null,
     ): Map<String, Any?> {
         if (steps <= 0 || endMs <= startMs) {
             return mapOf("ok" to false, "error" to "无效的步数或时间区间")
@@ -109,7 +114,13 @@ object HealthStepWriter {
                 manufacturer = Build.MANUFACTURER?.takeIf { it.isNotBlank() },
                 model = Build.MODEL?.takeIf { it.isNotBlank() },
             )
-            val meta = Metadata.autoRecorded(device = device)
+            // 稳定的 clientRecordId（同一时间窗补写复用同一 ID）+ manualEntry 来源标识。
+            val recordId = clientRecordId?.trim()?.takeIf { it.isNotEmpty() }
+            val meta = if (recordId != null) {
+                Metadata.manualEntry(recordId, 1L, device)
+            } else {
+                Metadata.manualEntry(device)
+            }
             val stepsRecord = StepsRecord(
                 startTime = startInstant,
                 endTime = endInstant,
@@ -143,16 +154,22 @@ object HealthStepWriter {
             )
             runBlocking {
                 try {
-                    client.insertRecords(listOf<Record>(stepsRecord, cadenceRecord))
+                    // 10 秒超时早于 Dart 侧 15 秒超时，超时后返回结构化失败并依靠 clientRecordId 幂等补写。
+                    withTimeout(WRITE_TIMEOUT_MS) {
+                        client.insertRecords(listOf<Record>(stepsRecord, cadenceRecord))
+                    }
                 } catch (_: IllegalArgumentException) {
                     // 极少数旧版实现不支持 StepsCadenceRecord 时退回仅写步数，不阻断步数入库。
-                    client.insertRecords(listOf<Record>(stepsRecord))
+                    withTimeout(WRITE_TIMEOUT_MS) {
+                        client.insertRecords(listOf<Record>(stepsRecord))
+                    }
                 }
             }
             mapOf("ok" to true, "steps" to steps, "cadence" to rate)
         } catch (e: Throwable) {
             val raw = e.message.orEmpty()
             val msg = when {
+                e is TimeoutCancellationException -> "写入健康连接超时，稍后自动补写"
                 e is SecurityException &&
                     (raw.contains("background", ignoreCase = true) ||
                         raw.contains("foreground", ignoreCase = true)) ->
@@ -163,4 +180,6 @@ object HealthStepWriter {
             mapOf("ok" to false, "error" to msg)
         }
     }
+
+    private const val WRITE_TIMEOUT_MS = 10_000L
 }

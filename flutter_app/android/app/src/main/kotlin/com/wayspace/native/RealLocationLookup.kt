@@ -19,6 +19,7 @@ class RealLocationLookup(private val activity:Activity) {
     private var pending:MethodChannel.Result?=null
     private var listener:LocationListener?=null
     private fun real(l:Location)=!(if(Build.VERSION.SDK_INT>=31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider) && l.hasAccuracy()
+    private fun fresh(l:Location)=System.currentTimeMillis()-l.time in 0..15000
     fun cancel() {listener?.let {runCatching{manager.removeUpdates(it)}};listener=null;handler.removeCallbacksAndMessages(null);val r=pending;pending=null;r?.success(null)}
     fun locate(result:MethodChannel.Result) {
         cancel()
@@ -26,11 +27,12 @@ class RealLocationLookup(private val activity:Activity) {
         check(activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED) {"请先允许精确定位权限"}
         val providers=manager.getProviders(true).filter{it=="gps"||it=="network"||it=="fused"}
         check(providers.isNotEmpty()) {"系统定位已关闭，请在系统设置中开启"}
-        val cached=providers.mapNotNull {runCatching{manager.getLastKnownLocation(it)}.getOrNull()}.filter{real(it)&&System.currentTimeMillis()-it.time in 0..15000}.minByOrNull{it.accuracy}
+        val cached=providers.mapNotNull {runCatching{manager.getLastKnownLocation(it)}.getOrNull()}.filter{real(it)&&fresh(it)}.minByOrNull{it.accuracy}
         pending=result
         if(cached!=null) {finish(cached);return}
         val observer=object:LocationListener {
-            override fun onLocationChanged(location:Location) {if(real(location)) finish(location)}
+            // 部分 ROM 注册监听后会立即回放旧缓存位置：与缓存分支一致，拒绝过期的回放坐标。
+            override fun onLocationChanged(location:Location) {if(real(location)&&fresh(location)) finish(location)}
             override fun onProviderEnabled(provider:String)=Unit
             override fun onProviderDisabled(provider:String)=Unit
             @Deprecated("Legacy location callback") override fun onStatusChanged(provider:String?,status:Int,extras:Bundle?)=Unit

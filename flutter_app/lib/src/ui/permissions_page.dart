@@ -112,7 +112,8 @@ class PermissionsPage extends StatelessWidget {
                     title: '精确定位权限',
                     subtitle: state.fineLocation ? '已允许' : '点按申请',
                     ok: state.fineLocation,
-                    onPressed: () => _call(context, 'requestLocationPermission'),
+                    onPressed: () =>
+                        _call(context, 'requestLocationPermission'),
                   ),
                   _permissionRow(
                     context,
@@ -219,10 +220,23 @@ class PermissionsPage extends StatelessWidget {
       final ok = await NativeBridge.call(
         method,
         null,
-        const Duration(seconds: 5),
+        method == 'requestLocationPermission'
+            ? const Duration(seconds: 20)
+            : const Duration(seconds: 5),
       );
       await state.refreshStatus();
       if (!context.mounted) return;
+      // 定位权限请求返回真实授予结果：拒绝/永久拒绝都给出明确、可理解的反馈。
+      if (ok is Map && ok['granted'] == false) {
+        showPrismBanner(
+          context,
+          ok['permanentlyDenied'] == true
+              ? '定位权限已被拒绝，请到系统应用详情中手动开启精确定位权限'
+              : '未授予精确定位权限，可再次点按授权',
+          level: BannerLevel.warning,
+        );
+        return;
+      }
       if (ok == false) {
         showPrismBanner(context, '操作未完成，请重试', level: BannerLevel.warning);
       }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show Factory, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -74,11 +76,19 @@ class _AmapViewState extends State<AmapView> {
   MethodChannel? _channel;
   String? _error;
   int _attempt = 0; // 加载失败后的重试计数：变化时重建原生地图视图
+  int _generation = 0; // 实例代际：重建/重试后旧实例的迟到回调与异常一律丢弃
+  int _lastRevision = -1;
+  bool _lastReady = false;
+  Timer? _loadTimer;
   late bool _lastSatellite = widget.settings.satellite;
+
+  static const _loadTimeout = Duration(seconds: 20);
 
   @override
   void initState() {
     super.initState();
+    _lastRevision = widget.settings.revision;
+    _lastReady = widget.settings.ready;
     widget.settings.addListener(_onSettingsChanged);
   }
 
@@ -102,6 +112,35 @@ class _AmapViewState extends State<AmapView> {
     'center': widget.center == null ? null : _coord(widget.center!),
     'fit': widget.center == null,
   };
+
+  void _cancelLoadTimer() {
+    _loadTimer?.cancel();
+    _loadTimer = null;
+  }
+
+  void _startLoadTimer(int generation) {
+    _cancelLoadTimer();
+    _loadTimer = Timer(_loadTimeout, () {
+      if (!mounted || generation != _generation || _error != null) return;
+      _reportError('地图加载超时，请检查网络后重试', generation: generation);
+    });
+  }
+
+  void _detachChannel() {
+    final channel = _channel;
+    _channel = null;
+    channel?.setMethodCallHandler(null);
+    if (widget.controller?._channel == channel) {
+      widget.controller?._channel = null;
+    }
+  }
+
+  /// 作废当前原生地图实例：取消超时、解绑通道并递增代际，旧实例后续任何回调都会被忽略。
+  void _invalidateInstance() {
+    _cancelLoadTimer();
+    _detachChannel();
+    _generation++;
+  }
 
   @override
   void didUpdateWidget(covariant AmapView oldWidget) {
@@ -144,30 +183,41 @@ class _AmapViewState extends State<AmapView> {
 
   Future<void> _update({bool includePoints = true}) async {
     final channel = _channel;
+    final generation = _generation;
     if (channel == null) return;
     try {
-      await channel.invokeMethod(
-        'update',
-        _data(includePoints: includePoints),
-      );
+      await channel.invokeMethod('update', _data(includePoints: includePoints));
     } on PlatformException catch (e) {
-      _reportError(e.message ?? _defaultMapError);
+      // 旧实例（已被重建/重试/销毁）的迟到异常不得污染新地图状态。
+      if (!mounted ||
+          generation != _generation ||
+          !identical(channel, _channel)) {
+        return;
+      }
+      _reportError(e.message ?? _defaultMapError, generation: generation);
     } on MissingPluginException {
       // Ignore in widget tests without an Android PlatformView host.
     }
   }
 
-  void _reportError(String message) {
+  void _reportError(String message, {int? generation}) {
     if (!mounted) return; // 页面已销毁后的迟到错误不再污染全局地图状态
+    if (generation != null && generation != _generation) return;
+    _cancelLoadTimer();
     final text = message.trim().isEmpty ? _defaultMapError : message.trim();
     setState(() => _error = text);
-    widget.settings.reportMapStatus(AmapMapStatus.error, error: text);
+    widget.settings.reportMapStatus(
+      AmapMapStatus.error,
+      error: text,
+      owner: this,
+    );
   }
 
   /// 加载失败后重建原生视图重试；原生初始化失败时旧的 PlatformView 无法恢复，必须重新创建。
   void _retry() {
     if (!widget.settings.ready) return;
-    widget.settings.reportMapStatus(AmapMapStatus.loading);
+    _invalidateInstance();
+    widget.settings.reportMapStatus(AmapMapStatus.loading, owner: this);
     setState(() {
       _error = null;
       _attempt++;
@@ -175,21 +225,33 @@ class _AmapViewState extends State<AmapView> {
   }
 
   void _created(int id) {
-    _channel?.setMethodCallHandler(null);
+    if (!mounted) return;
+    _invalidateInstance();
+    final generation = _generation;
     final channel = MethodChannel('position_simulator/amap/$id');
     _channel = channel;
     widget.controller?._channel = channel;
-    widget.settings.reportMapStatus(AmapMapStatus.loading);
+    _error = null;
+    _startLoadTimer(generation);
+    widget.settings.reportMapStatus(AmapMapStatus.loading, owner: this);
     channel.setMethodCallHandler((call) async {
-      if (!mounted) return;
+      if (!mounted ||
+          generation != _generation ||
+          !identical(channel, _channel)) {
+        return;
+      }
       if (call.method == 'loaded') {
+        _cancelLoadTimer();
         if (_error != null) setState(() => _error = null);
-        widget.settings.reportMapStatus(AmapMapStatus.loaded);
+        widget.settings.reportMapStatus(AmapMapStatus.loaded, owner: this);
         return;
       }
       if (call.method == 'error') {
         final message = '${call.arguments ?? ''}'.trim();
-        _reportError(message.isEmpty ? _defaultMapError : message);
+        _reportError(
+          message.isEmpty ? _defaultMapError : message,
+          generation: generation,
+        );
         return;
       }
       final data = call.arguments is Map ? call.arguments as Map : const {};
@@ -220,17 +282,33 @@ class _AmapViewState extends State<AmapView> {
 
   @override
   void dispose() {
+    _invalidateInstance();
     widget.settings.removeListener(_onSettingsChanged);
-    _channel?.setMethodCallHandler(null);
-    if (widget.controller?._channel == _channel) {
-      widget.controller?._channel = null;
-    }
+    widget.settings.unregisterMap(this);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
+    final settings = widget.settings;
+    // 同意 / Key 变化（revision 递增或 ready 翻转）会使 AndroidView 按 key 重建：
+    // 在 build 阶段同步作废旧通道、超时计时器与旧错误浮层，旧地图实例迟到的
+    // loaded/error 回调不再污染新实例（通知 Settings 延迟到帧后，避免 build 期间触发重建）。
+    if (_lastRevision != settings.revision || _lastReady != settings.ready) {
+      _lastRevision = settings.revision;
+      _lastReady = settings.ready;
+      _invalidateInstance();
+      _error = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (widget.settings.ready) {
+          widget.settings.reportMapStatus(AmapMapStatus.loading, owner: this);
+        } else {
+          widget.settings.unregisterMap(this);
+        }
+      });
+    }
     return ListenableBuilder(
       listenable: widget.settings,
       builder: (context, _) {

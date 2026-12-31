@@ -25,17 +25,33 @@ class AmapAccess(private val activity: Activity) {
             "sha1" to sha1(),
         )
     }
-    fun setConsent(agreed: Boolean) {
-        prefs.edit().putBoolean("consent", agreed).apply()
+
+    /**
+     * 同步落盘并读回校验隐私授权；返回 false 表示写入未确认成功。
+     * 只有确认 consent=false 已落盘后才关闭 SDK 隐私同意，避免内存/磁盘状态分叉。
+     */
+    fun setConsent(agreed: Boolean): Boolean {
+        val committed = prefs.edit().putBoolean("consent", agreed).commit()
+        if (!committed || prefs.getBoolean("consent", !agreed) != agreed) return false
         if (!agreed && initialized) {
-            MapsInitializer.updatePrivacyAgree(activity, false)
-            ServiceSettings.updatePrivacyAgree(activity, false)
+            runCatching {
+                MapsInitializer.updatePrivacyAgree(activity, false)
+                ServiceSettings.updatePrivacyAgree(activity, false)
+            }
         }
+        return true
     }
-    fun setKey(value: String) {
+
+    /** 同步落盘并读回校验 Key；返回 false 表示保存/清除未确认成功。 */
+    fun setKey(value: String): Boolean {
         require(value.isEmpty() || valid(value)) { "请输入 32 位高德 Android SDK Key" }
-        if (value.isEmpty()) prefs.edit().remove("key").apply() else prefs.edit().putString("key", value).apply()
+        val edit = prefs.edit()
+        if (value.isEmpty()) edit.remove("key") else edit.putString("key", value)
+        if (!edit.commit()) return false
+        val stored = prefs.getString("key", null)
+        return if (value.isEmpty()) stored == null else stored == value
     }
+
     fun initialize() {
         check(consent) { "请先阅读并同意高德地图隐私说明" }
         check(valid(key)) { "尚未配置高德 Android SDK Key，请到地图设置中配置" }
@@ -52,6 +68,7 @@ class AmapAccess(private val activity: Activity) {
         }
         initialized = true
     }
+
     @Suppress("DEPRECATION")
     private fun sha1(): String = runCatching {
         val certificate = if (android.os.Build.VERSION.SDK_INT >= 28) activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo!!.apkContentsSigners.first()

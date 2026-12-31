@@ -22,8 +22,7 @@ class UiPreferences {
   double textScaleValue = 1.0; // 自定义文本缩放 0.8 - 1.4
   int updateChannelIndex = 0; // 更新渠道：0 正式版 / 1 测试版
 
-  static const kReduceTransparency =
-      'position_simulator.ui.reduceTransparency';
+  static const kReduceTransparency = 'position_simulator.ui.reduceTransparency';
   static const kHapticFeedback = 'position_simulator.ui.hapticFeedback';
   static const kThemeMode = 'position_simulator.ui.themeMode';
   static const kColorStyle = 'position_simulator.ui.colorStyle';
@@ -36,24 +35,46 @@ class UiPreferences {
   static const kTextScaleValue = 'position_simulator.ui.textScaleValue';
   static const kUpdateChannel = 'position_simulator.ui.updateChannel';
 
-  /// 从本地存储恢复全部偏好；单个键损坏或类型不符时回退默认值。
+  /// 从本地存储恢复全部偏好；单个键损坏或类型不符时只回退该键的默认值，不影响其余偏好。
   void load(SharedPreferences? p) {
     _prefs = p;
     if (p == null) return;
-    try {
-      reduceTransparency = p.getBool(kReduceTransparency) ?? false;
-      hapticFeedback = p.getBool(kHapticFeedback) ?? true;
-      themeModeIndex = (p.getInt(kThemeMode) ?? 0).clamp(0, 2);
-      colorStyleIndex = (p.getInt(kColorStyle) ?? 0).clamp(0, 3);
-      seedColorValue = p.getInt(kSeedColor) ?? 0xFF007AFF;
-      pureBlackDark = p.getBool(kPureBlackDark) ?? false;
-      ultraGlass = p.getBool(kUltraGlass) ?? false;
-      fixedNavBar = p.getBool(kFixedNavBar) ?? false;
-      tabTransitionIndex = (p.getInt(kTabTransition) ?? 0).clamp(0, 1);
-      textScaleMode = (p.getInt(kTextScaleMode) ?? 0).clamp(0, 1);
-      textScaleValue = (p.getDouble(kTextScaleValue) ?? 1.0).clamp(0.8, 1.4);
-      updateChannelIndex = (p.getInt(kUpdateChannel) ?? 0).clamp(0, 1);
-    } catch (_) {}
+    bool safeBool(String key, bool fallback) {
+      try {
+        return p.getBool(key) ?? fallback;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    int safeInt(String key, int fallback) {
+      try {
+        return p.getInt(key) ?? fallback;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    double safeDouble(String key, double fallback) {
+      try {
+        return p.getDouble(key) ?? fallback;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    reduceTransparency = safeBool(kReduceTransparency, false);
+    hapticFeedback = safeBool(kHapticFeedback, true);
+    themeModeIndex = safeInt(kThemeMode, 0).clamp(0, 2);
+    colorStyleIndex = safeInt(kColorStyle, 0).clamp(0, 3);
+    seedColorValue = safeInt(kSeedColor, 0xFF007AFF);
+    pureBlackDark = safeBool(kPureBlackDark, false);
+    ultraGlass = safeBool(kUltraGlass, false);
+    fixedNavBar = safeBool(kFixedNavBar, false);
+    tabTransitionIndex = safeInt(kTabTransition, 0).clamp(0, 1);
+    textScaleMode = safeInt(kTextScaleMode, 0).clamp(0, 1);
+    textScaleValue = safeDouble(kTextScaleValue, 1.0).clamp(0.8, 1.4);
+    updateChannelIndex = safeInt(kUpdateChannel, 0).clamp(0, 1);
   }
 
   void _notify() => onChanged?.call();

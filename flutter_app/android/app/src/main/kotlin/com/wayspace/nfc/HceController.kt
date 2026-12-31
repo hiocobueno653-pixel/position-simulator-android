@@ -31,8 +31,15 @@ class HceController(private val backend: HceBackend) {
             return failed("无法保存手机模拟数据，请重试")
         }
         if (!backend.registerPreferred()) {
-            restore(previous)
-            return failed("无法激活手机模拟：请确认 NFC 已开启并保持 WaySpace 在前台后重试")
+            val safe = restore(previous)
+            return failed(
+                if (safe) {
+                    "无法激活手机模拟：请确认 NFC 已开启并保持 WaySpace 在前台后重试"
+                } else {
+                    // 回滚也失败：磁盘仍停在新卡片启用状态，如实告知用户手动停止，绝不假装已关闭。
+                    "无法激活手机模拟，且未能恢复到启用前状态；手机模拟仍处于启用状态，请手动停止后重试"
+                }
+            )
         }
         return success()
     }
@@ -54,7 +61,8 @@ class HceController(private val backend: HceBackend) {
 
     private fun success(): Map<String, Any?> = result(true, null)
 
-    private fun restore(previous: HceSnapshot) {
+    /** 恢复到启用前快照；返回 false 表示回滚后磁盘仍处于启用状态（回滚失败）。 */
+    private fun restore(previous: HceSnapshot): Boolean {
         if (previous.enabled && previous.message != null) {
             val current = backend.snapshot()
             val alreadyPrevious =
@@ -64,16 +72,17 @@ class HceController(private val backend: HceBackend) {
             if (alreadyPrevious) {
                 // 落盘失败后磁盘仍保持启用前的旧内容：无需重写，重新注册首选服务即可。
                 backend.registerPreferred()
-                return
+                return true
             }
             if (backend.activate(previous.message, previous.cardId)) {
                 backend.registerPreferred()
-                return
+                return true
             }
         }
         // 无法恢复到启用前状态：明确同步为未启用，避免留下半启用或错卡状态。
         backend.unregisterPreferred()
         backend.deactivate()
+        return !backend.snapshot().enabled
     }
 
     private fun result(ok: Boolean, error: String?): Map<String, Any?> {

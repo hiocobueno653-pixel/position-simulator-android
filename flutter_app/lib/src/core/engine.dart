@@ -288,6 +288,8 @@ class CampusRunEngine {
   }
 
   /// 二段启动：从「起点定点模拟」平滑切换到沿路线移动。
+  /// 步数累计不在切换时清零：定点摇杆阶段的步数同样属于本次运行，
+  /// 让运行记录、Health Connect 写入与界面统计保持同一口径。
   bool beginRouteFromFixed([int? now]) {
     if (!_running || !fixedMode) return false;
     if (_routePoints.length < 2 || routeLength < 30.0) {
@@ -303,9 +305,6 @@ class CampusRunEngine {
     _userPausedMillis = 0;
     _joystickCourse = null;
     _joystickSpeed = 0.0;
-    _stepAcc = 0;
-    _totalSteps = 0;
-    _totalStepsInt = 0;
     _resumeRamp = 0;
     userPaused = false;
     startDate = now ?? _nowProvider();
@@ -416,7 +415,7 @@ class CampusRunEngine {
 
   /// 在定点模式下按北/东米数平移位置（支持 360° 虚拟摇杆与微调）。
   void nudgeFixedBy(double northMeters, double eastMeters) {
-    if (!fixedMode || _routePoints.isEmpty) return;
+    if (!fixedMode || _routePoints.isEmpty || userPaused) return;
     if (!northMeters.isFinite || !eastMeters.isFinite) return;
     final current = _routePoints[0];
     final moved = Geo.offset(current, northMeters, eastMeters);
@@ -433,7 +432,9 @@ class CampusRunEngine {
       }
     }
     _routePoints[0] = updated;
-    postChange();
+    // 起点已经移动：同步重建路线几何缓存，否则切换到沿路线移动时会跳回旧起点，
+    // 下发给原生的路线也与界面不一致。
+    rebuildCache();
   }
 
   /// 虚拟摇杆单步推进：bearingDegrees 为正北顺时针角度，intensity 为 0..1 推杆力度。

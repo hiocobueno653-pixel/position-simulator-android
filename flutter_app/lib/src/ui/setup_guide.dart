@@ -55,72 +55,94 @@ List<_SetupStep> _stepsOf(BuildContext context, AppState state) {
   // 准备项统一走这里：调用失败时在抽屉内横幅提示，不让异常冒出中断界面。
   Future<void> invoke(String method) async {
     try {
-      await NativeBridge.call(method, null, const Duration(seconds: 5));
+      final res = await NativeBridge.call(
+        method,
+        null,
+        method == 'requestLocationPermission'
+            ? const Duration(seconds: 20)
+            : const Duration(seconds: 5),
+      );
       await state.refreshStatus();
+      if (!context.mounted) return;
+      if (res is Map && res['granted'] == false) {
+        showPrismBanner(
+          context,
+          res['permanentlyDenied'] == true
+              ? '定位权限已被拒绝，请到系统应用详情中手动开启精确定位权限'
+              : '未授予精确定位权限，可再次点按授权',
+          level: BannerLevel.warning,
+        );
+      } else if (res == false) {
+        showPrismBanner(context, '操作未完成，请重试', level: BannerLevel.warning);
+      }
     } catch (e) {
       if (context.mounted) {
-        showPrismBanner(context, friendlyErrorMessage(e), level: BannerLevel.error);
+        showPrismBanner(
+          context,
+          friendlyErrorMessage(e),
+          level: BannerLevel.error,
+        );
       }
     }
   }
 
   return [
-  _SetupStep(
-    glyph: AppGlyphs.crosshair,
-    tone: GlyphTone.connection,
-    title: '精确定位权限',
-    doneText: '已允许',
-    todoText: '点按申请',
-    done: state.fineLocation,
-    onTap: () => invoke('requestLocationPermission'),
-  ),
-  _SetupStep(
-    glyph: AppGlyphs.phone,
-    tone: GlyphTone.settings,
-    title: '模拟位置应用',
-    doneText: '已选择',
-    todoText: '去开发者选项选择「WaySpace」',
-    done: state.mockAllowed,
-    onTap: () => invoke('openDeveloperSettings'),
-  ),
-  _SetupStep(
-    glyph: AppGlyphs.homePin,
-    tone: GlyphTone.system,
-    title: '系统定位服务',
-    doneText: '已开启',
-    todoText: '点按开启',
-    done: state.locationEnabled,
-    onTap: () => invoke('openLocationSettings'),
-  ),
-  _SetupStep(
-    glyph: AppGlyphs.map,
-    tone: GlyphTone.data,
-    title: '高德地图 Key',
-    doneText: '已配置',
-    todoText: '填写高德 Android SDK Key',
-    done: state.maps.ready,
-    onTap: () => showAmapSettings(context, state.maps),
-  ),
-  _SetupStep(
-    glyph: AppGlyphs.layers,
-    tone: GlyphTone.system,
-    title: '悬浮窗权限',
-    doneText: '已授权',
-    todoText: '点按授权',
-    done: state.overlayAllowed,
-    onTap: () => invoke('openOverlaySettings'),
-  ),
-  _SetupStep(
-    glyph: AppGlyphs.nfc,
-    tone: GlyphTone.connection,
-    title: 'NFC（可选）',
-    doneText: state.nfcOn ? 'NFC 已开启' : '设备支持 NFC',
-    todoText: '未开启或无 NFC',
-    done: state.hasNfc && state.nfcOn,
-    optional: true,
-    onTap: state.refreshStatus,
-  ),
-];
+    _SetupStep(
+      glyph: AppGlyphs.crosshair,
+      tone: GlyphTone.connection,
+      title: '精确定位权限',
+      doneText: '已允许',
+      todoText: '点按申请',
+      done: state.fineLocation,
+      onTap: () => invoke('requestLocationPermission'),
+    ),
+    _SetupStep(
+      glyph: AppGlyphs.phone,
+      tone: GlyphTone.settings,
+      title: '模拟位置应用',
+      doneText: '已选择',
+      todoText: '去开发者选项选择「WaySpace」',
+      done: state.mockAllowed,
+      onTap: () => invoke('openDeveloperSettings'),
+    ),
+    _SetupStep(
+      glyph: AppGlyphs.homePin,
+      tone: GlyphTone.system,
+      title: '系统定位服务',
+      doneText: '已开启',
+      todoText: '点按开启',
+      done: state.locationEnabled,
+      onTap: () => invoke('openLocationSettings'),
+    ),
+    _SetupStep(
+      glyph: AppGlyphs.map,
+      tone: GlyphTone.data,
+      title: '高德地图 Key',
+      doneText: '已配置',
+      todoText: '填写高德 Android SDK Key',
+      done: state.maps.ready,
+      onTap: () => showAmapSettings(context, state.maps),
+    ),
+    _SetupStep(
+      glyph: AppGlyphs.layers,
+      tone: GlyphTone.system,
+      title: '悬浮窗权限',
+      doneText: '已授权',
+      todoText: '点按授权',
+      done: state.overlayAllowed,
+      onTap: () => invoke('openOverlaySettings'),
+    ),
+    _SetupStep(
+      glyph: AppGlyphs.nfc,
+      tone: GlyphTone.connection,
+      title: 'NFC（可选）',
+      doneText: state.nfcOn ? 'NFC 已开启' : '设备支持 NFC',
+      todoText: '未开启或无 NFC',
+      done: state.hasNfc && state.nfcOn,
+      optional: true,
+      onTap: state.refreshStatus,
+    ),
+  ];
 }
 
 /// 首次使用「开始前准备」清单：进度卡 + 可点按的步骤行。
@@ -192,10 +214,7 @@ class SetupSection extends StatelessWidget {
                   ProportionBar(
                     segments: [
                       (value: done, color: cs.successFill),
-                      (
-                        value: total - done,
-                        color: cs.surfaceContainerHighest,
-                      ),
+                      (value: total - done, color: cs.surfaceContainerHighest),
                     ],
                   ),
                 ],
@@ -244,10 +263,7 @@ void showSetupGuide(
   showTallFormSheet<void>(
     context: context,
     builder: (ctx) => PrismScaffold(
-      bar: buildPrismSheetBar(
-        title: '使用说明',
-        actions: [prismCloseButton(ctx)],
-      ),
+      bar: buildPrismSheetBar(title: '使用说明', actions: [prismCloseButton(ctx)]),
       body: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           ctx.listInsets.margin,

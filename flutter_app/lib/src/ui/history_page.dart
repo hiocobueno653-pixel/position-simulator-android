@@ -15,197 +15,213 @@ class HistoryPage extends StatelessWidget {
   final AppState state;
   const HistoryPage({super.key, required this.state});
 
+  /// 记录集合签名：仅在记录增删/清空时重建整页，模拟运行中的每秒通知不会重绘 200 张记录卡与图表。
+  String _signature() {
+    final records = state.records;
+    if (records.isEmpty) return '0';
+    var sum = 0;
+    for (final r in records) {
+      sum += r.id ^ r.endedAt;
+    }
+    return '${records.length}|${records.first.id}|${records.last.id}|$sum';
+  }
+
   @override
   Widget build(BuildContext context) {
-    return PrismScaffold(
-      bar: buildPrismBar(
-        title: '运行记录',
-        rootPage: false,
-        leading: prismBackButton(context),
-        listenable: state,
-        groupActions: true,
-        actions: [
-          if (state.records.isNotEmpty)
-            AppBarActionButton(
-              data: IconButtonData(
-                glyph: AppGlyphs.exportDoc,
-                tooltip: '导出 CSV',
-                onPressed: () => _exportCsv(context),
+    return AppStateListener(
+      state: state,
+      signatureBuilder: _signature,
+      builder: (context) => PrismScaffold(
+        bar: buildPrismBar(
+          title: '运行记录',
+          rootPage: false,
+          leading: prismBackButton(context),
+          listenable: state,
+          groupActions: true,
+          actions: [
+            if (state.records.isNotEmpty)
+              AppBarActionButton(
+                data: IconButtonData(
+                  glyph: AppGlyphs.exportDoc,
+                  tooltip: '导出 CSV',
+                  onPressed: () => _exportCsv(context),
+                ),
               ),
-            ),
-          if (state.records.isNotEmpty)
-            AppBarActionButton(
-              data: IconButtonData(
-                glyph: AppGlyphs.trash,
-                tooltip: '清空记录',
-                onPressed: () => _clearAll(context),
+            if (state.records.isNotEmpty)
+              AppBarActionButton(
+                data: IconButtonData(
+                  glyph: AppGlyphs.trash,
+                  tooltip: '清空记录',
+                  onPressed: () => _clearAll(context),
+                ),
               ),
-            ),
-        ],
-      ),
-      body: AppStateListener(
-        state: state,
-        builder: (context) {
-          final cs = context.colorScheme;
-          final summary = state.runSummary;
-          final km = (summary.totalDistance / 1000).toStringAsFixed(2);
-          var runMeters = 0;
-          var walkMeters = 0;
-          var cycleMeters = 0;
-          for (final r in state.records) {
-            final m = r.distance.round().clamp(0, 1 << 30);
-            switch (r.activityMode) {
-              case 'walk':
-                walkMeters += m;
-              case 'cycle':
-                cycleMeters += m;
-              default:
-                runMeters += m;
+          ],
+        ),
+        body: Builder(
+          builder: (context) {
+            final cs = context.colorScheme;
+            final summary = state.runSummary;
+            final km = (summary.totalDistance / 1000).toStringAsFixed(2);
+            var runMeters = 0;
+            var walkMeters = 0;
+            var cycleMeters = 0;
+            for (final r in state.records) {
+              final m = r.distance.round().clamp(0, 1 << 30);
+              switch (r.activityMode) {
+                case 'walk':
+                  walkMeters += m;
+                case 'cycle':
+                  cycleMeters += m;
+                default:
+                  runMeters += m;
+              }
             }
-          }
-          final trendValues = [
-            for (final r in state.records.take(16).toList().reversed)
-              r.distance / 1000.0,
-          ];
-          return PrismScrollBody(
-            children: [
-              if (state.records.isNotEmpty) ...[
-                Card(
-                inert: true,
-                radius: AppCorner.xl,
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+            final trendValues = [
+              for (final r in state.records.take(16).toList().reversed)
+                r.distance / 1000.0,
+            ];
+            return PrismScrollBody(
+              children: [
+                if (state.records.isNotEmpty) ...[
+                  Card(
+                    inert: true,
+                    radius: AppCorner.xl,
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Text(
-                            '总里程 · 公里',
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '总里程 · 公里',
+                                style: AppTextStyle.caption1
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: cs.onSurfaceVariant),
+                              ),
+                            ),
+                            if (summary.averageSpeedMps > 0.1)
+                              TonalChip(
+                                label:
+                                    '均速 ${AppState.fmtSpeedKmh(summary.averageSpeedMps)}',
+                                color: cs.primaryContainer,
+                                foregroundColor: cs.onPrimaryContainer,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          km,
+                          style: AppTextStyle.display
+                              .of(context, emphasized: true)
+                              .copyWith(
+                                color: cs.primary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                        const SizedBox(height: 14),
+                        PrismMetricTray(
+                          tiles: [
+                            PrismMetricTile(
+                              label: '次数',
+                              value: '${summary.totalSessions}',
+                              unit: '次',
+                            ),
+                            PrismMetricTile(
+                              label: '步数',
+                              value: '${summary.totalSteps}',
+                              unit: '步',
+                            ),
+                            PrismMetricTile(
+                              label: '时长',
+                              value: state.durationText(
+                                summary.totalDurationSeconds,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (runMeters + walkMeters + cycleMeters > 0) ...[
+                          const SizedBox(height: 14),
+                          ProportionBar(
+                            segments: [
+                              (value: runMeters, color: cs.primary),
+                              (value: walkMeters, color: cs.successFill),
+                              (value: cycleMeters, color: cs.warningFill),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 14,
+                            runSpacing: 4,
+                            children: [
+                              if (runMeters > 0)
+                                _legendDot(
+                                  context,
+                                  cs.primary,
+                                  '跑步 ${(runMeters / 1000).toStringAsFixed(2)} km',
+                                ),
+                              if (walkMeters > 0)
+                                _legendDot(
+                                  context,
+                                  cs.successFill,
+                                  '步行 ${(walkMeters / 1000).toStringAsFixed(2)} km',
+                                ),
+                              if (cycleMeters > 0)
+                                _legendDot(
+                                  context,
+                                  cs.warningFill,
+                                  '骑行 ${(cycleMeters / 1000).toStringAsFixed(2)} km',
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (trendValues.length >= 2) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            '近期单次里程趋势（公里）',
                             style: AppTextStyle.caption1
-                                .of(context, emphasized: true)
+                                .of(context)
                                 .copyWith(color: cs.onSurfaceVariant),
                           ),
-                        ),
-                        if (summary.averageSpeedMps > 0.1)
-                          TonalChip(
-                            label:
-                                '均速 ${AppState.fmtSpeedKmh(summary.averageSpeedMps)}',
-                            color: cs.primaryContainer,
-                            foregroundColor: cs.onPrimaryContainer,
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            height: 60,
+                            child: LineChart.monotone(
+                              values: trendValues,
+                              revision: state.records.length,
+                              capacity: trendValues.length,
+                              minScale: 0.5,
+                              color: cs.primary,
+                            ),
                           ),
+                        ],
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      km,
-                      style: AppTextStyle.display
-                          .of(context, emphasized: true)
-                          .copyWith(
-                            color: cs.primary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                    ),
-                    const SizedBox(height: 14),
-                    PrismMetricTray(
-                      tiles: [
-                        PrismMetricTile(
-                          label: '次数',
-                          value: '${summary.totalSessions}',
-                          unit: '次',
-                        ),
-                        PrismMetricTile(
-                          label: '步数',
-                          value: '${summary.totalSteps}',
-                          unit: '步',
-                        ),
-                        PrismMetricTile(
-                          label: '时长',
-                          value: state.durationText(
-                            summary.totalDurationSeconds,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (runMeters + walkMeters + cycleMeters > 0) ...[
-                      const SizedBox(height: 14),
-                      ProportionBar(
-                        segments: [
-                          (value: runMeters, color: cs.primary),
-                          (value: walkMeters, color: cs.successFill),
-                          (value: cycleMeters, color: cs.warningFill),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 14,
-                        runSpacing: 4,
-                        children: [
-                          if (runMeters > 0)
-                            _legendDot(
-                              context,
-                              cs.primary,
-                              '跑步 ${(runMeters / 1000).toStringAsFixed(2)} km',
-                            ),
-                          if (walkMeters > 0)
-                            _legendDot(
-                              context,
-                              cs.successFill,
-                              '步行 ${(walkMeters / 1000).toStringAsFixed(2)} km',
-                            ),
-                          if (cycleMeters > 0)
-                            _legendDot(
-                              context,
-                              cs.warningFill,
-                              '骑行 ${(cycleMeters / 1000).toStringAsFixed(2)} km',
-                            ),
-                        ],
-                      ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (state.records.isEmpty)
+                  const PrismEmptyCard(
+                    illustration: AppIllustration.history,
+                    title: '暂无运行记录',
+                    description: '每次模拟结束后会自动在本机记录里程、步数、圈数与耗时，并支持导出 CSV。',
+                  )
+                else
+                  generateSection(
+                    title: '历史明细（${state.records.length}）',
+                    atTop: true,
+                    last: true,
+                    footer: '长按条目可复制或删除。',
+                    items: [
+                      for (final r in state.records) _recordCard(context, r),
                     ],
-                    if (trendValues.length >= 2) ...[
-                      const SizedBox(height: 14),
-                      Text(
-                        '近期单次里程趋势（公里）',
-                        style: AppTextStyle.caption1
-                            .of(context)
-                            .copyWith(color: cs.onSurfaceVariant),
-                      ),
-                      const SizedBox(height: 6),
-                      SizedBox(
-                        height: 60,
-                        child: LineChart.monotone(
-                          values: trendValues,
-                          revision: state.records.length,
-                          capacity: trendValues.length,
-                          minScale: 0.5,
-                          color: cs.primary,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                ),
-                const SizedBox(height: 14),
+                  ),
               ],
-              if (state.records.isEmpty)
-                const PrismEmptyCard(
-                  illustration: AppIllustration.history,
-                  title: '暂无运行记录',
-                  description: '每次模拟结束后会自动在本机记录里程、步数、圈数与耗时，并支持导出 CSV。',
-                )
-              else
-                generateSection(
-                  title: '历史明细（${state.records.length}）',
-                  atTop: true,
-                  last: true,
-                  footer: '长按条目可复制或删除。',
-                  items: [
-                    for (final r in state.records) _recordCard(context, r),
-                  ],
-                ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

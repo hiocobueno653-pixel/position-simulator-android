@@ -26,12 +26,27 @@ class AmapSettings extends ChangeNotifier {
   int revision = 0;
   bool _disposed = false;
 
+  /// 设置页打开中标记：刷新配置期间重复点按不会叠出多个设置页。
+  bool _opening = false;
+  bool beginOpen() {
+    if (_opening) return false;
+    _opening = true;
+    return true;
+  }
+
+  void endOpen() => _opening = false;
+
+  /// 隐私同意弹窗进行中标记：快速连点不会并发弹出多个弹窗或重复提交授权。
+  bool consentBusy = false;
+
   /// 本机地图配置读取失败时保存提示文案；读取成功或重试成功后清空。
   String? loadError;
 
-  /// 实际地图视图最近一次报告的加载状态与错误原因。
+  /// 实际地图视图最近一次报告的加载状态与错误原因（多个存活视图按最近上报者聚合）。
   AmapMapStatus mapStatus = AmapMapStatus.idle;
   String? mapError;
+  final Map<Object, ({AmapMapStatus status, String? error})> _viewStates = {};
+  Object? _lastViewOwner;
 
   bool get consent => config['consent'] == true;
   bool get hasKey => config['hasKey'] == true;
@@ -43,11 +58,31 @@ class AmapSettings extends ChangeNotifier {
   /// 地图实际可浏览：配置可用且最新地图视图已成功加载。
   bool get mapLoaded => ready && mapStatus == AmapMapStatus.loaded;
 
-  void reportMapStatus(AmapMapStatus status, {String? error}) {
+  void reportMapStatus(AmapMapStatus status, {String? error, Object? owner}) {
     if (_disposed) return;
     final nextError = status == AmapMapStatus.error ? (error ?? '') : null;
-    if (mapStatus == status && mapError == nextError) return;
-    mapStatus = status;
+    final key = owner ?? this;
+    _viewStates[key] = (status: status, error: nextError);
+    _lastViewOwner = key;
+    _applyAggregate();
+  }
+
+  /// 地图视图销毁时注销其状态并回退到其它仍存活视图（例如首页地图）的真实状态。
+  void unregisterMap(Object owner) {
+    if (_disposed) return;
+    if (_viewStates.remove(owner) == null) return;
+    if (_lastViewOwner == owner) {
+      _lastViewOwner = _viewStates.isEmpty ? null : _viewStates.keys.last;
+    }
+    _applyAggregate();
+  }
+
+  void _applyAggregate() {
+    final state = _lastViewOwner == null ? null : _viewStates[_lastViewOwner];
+    final nextStatus = state?.status ?? AmapMapStatus.idle;
+    final nextError = state?.error;
+    if (mapStatus == nextStatus && mapError == nextError) return;
+    mapStatus = nextStatus;
     mapError = nextError;
     _notify();
   }
@@ -70,6 +105,8 @@ class AmapSettings extends ChangeNotifier {
   }
 
   void _resetMapStatus() {
+    _viewStates.clear();
+    _lastViewOwner = null;
     mapStatus = AmapMapStatus.idle;
     mapError = null;
   }
@@ -164,6 +201,9 @@ class AmapSettings extends ChangeNotifier {
     _notify();
     if (key.isNotEmpty && next['hasKey'] != true) {
       throw const AmapSettingsException('高德 Key 保存失败，请重试');
+    }
+    if (key.isEmpty && next['hasKey'] == true) {
+      throw const AmapSettingsException('清除高德 Key 失败，请重试');
     }
   }
 

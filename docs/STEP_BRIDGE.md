@@ -14,7 +14,10 @@
 
 - 开关：「步频与计步 → 写入 Health Connect 步数」；首次使用点「授权 Health Connect 步数权限」。
 - 权限：`android.permission.health.WRITE_STEPS`（Manifest 已声明）。
-- 运行时：约每 1 秒把新增步数写成一条 `StepsRecord(startTime, endTime, count, metadata)` 插入 Health Connect。
+- 运行时：约每 1 秒把新增步数写成一条 `StepsRecord(startTime, endTime, count, metadata)` 插入 Health Connect；每 10 秒或满 20 步批量写入，暂停/结束时强制冲刷尾段。
+- 来源标识：模拟步数使用 `Metadata.manualEntry(device, clientRecordId, version)`，如实标记为应用生成（非设备传感器自动采集），不伪装成手机自动记录。
+- 幂等与补写：每段带确定性 `clientRecordId`（`wayspace-steps-<startMs>-<endMs>`），超时重试会被 Health Connect 视为同一条记录而覆盖，不会重复累计；失败/超时/权限撤回期间的待补写分段持久化在本机 `position_simulator.health.pending.v1`，重新授权或回到前台后自动补写，进程回收不丢步。
+- 统计口径：界面「本次已写入」只统计当前（或刚结束的）运行会话；测试写入不会修改开关或计入本次统计。
 - 其他应用读取：申请 Health Connect 的 `READ_STEPS` 即可看到这些步数记录（Android 14+ Health Connect 系统内置；旧系统需安装 Health Connect App）。
 
 ## 2. 只读 ContentProvider（其他应用直接 query）

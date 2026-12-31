@@ -84,49 +84,46 @@ void main() {
     expect(actions.any((a) => a['type'] == 'uri'), isTrue);
   });
 
-  test(
-    'NfcCard keeps the original tag URL ahead of the query-param scheme deep link',
-    () {
-      const url =
-          'https://render.alipay.com/p/s/ulink/qd?s=dc&scheme=alipay%3A%2F%2Fnfc%2Fapp%3Fid%3D12345';
-      final card = NfcCard(
-        id: 'c-deep',
-        name: '支付宝碰一下',
-        bytes: [
-          ...NdefCodec.uri(url),
-          ...NdefCodec.application('com.eg.android.AlipayGphone'),
-        ],
-        records: [
-          ...NdefCodec.decode(NdefCodec.uri(url)),
-          ...NdefCodec.decode(
-            NdefCodec.application('com.eg.android.AlipayGphone'),
-          ),
-        ],
-      );
-      final actions = card.autoActions;
-      // 系统贴卡时派发的是 ACTION_NDEF_DISCOVERED + 原始 URL，必须排在最前；
-      // 直接打开 alipay://nfc/app 只会命中一个立即退出的中转页（真机实测无反应）。
-      expect(actions[0], {
-        'type': 'ndef',
-        'value': url,
-        'package': 'com.eg.android.AlipayGphone',
-      });
-      expect(actions[1], {
-        'type': 'uri',
-        'value': url,
-        'package': 'com.eg.android.AlipayGphone',
-      });
-      expect(actions[2], {
-        'type': 'uri',
-        'value': 'alipay://nfc/app?id=12345',
-        'package': 'com.eg.android.AlipayGphone',
-      });
-      expect(actions.last, {
-        'type': 'package',
-        'value': 'com.eg.android.AlipayGphone',
-      });
-    },
-  );
+  test('NfcCard keeps the original tag URL ahead of the query-param scheme deep link', () {
+    const url =
+        'https://render.alipay.com/p/s/ulink/qd?s=dc&scheme=alipay%3A%2F%2Fnfc%2Fapp%3Fid%3D12345';
+    final card = NfcCard(
+      id: 'c-deep',
+      name: '支付宝碰一下',
+      bytes: [
+        ...NdefCodec.uri(url),
+        ...NdefCodec.application('com.eg.android.AlipayGphone'),
+      ],
+      records: [
+        ...NdefCodec.decode(NdefCodec.uri(url)),
+        ...NdefCodec.decode(
+          NdefCodec.application('com.eg.android.AlipayGphone'),
+        ),
+      ],
+    );
+    final actions = card.autoActions;
+    // 系统贴卡时派发的是 ACTION_NDEF_DISCOVERED + 原始 URL，必须排在最前；
+    // 直接打开 alipay://nfc/app 只会命中一个立即退出的中转页（真机实测无反应）。
+    expect(actions[0], {
+      'type': 'ndef',
+      'value': url,
+      'package': 'com.eg.android.AlipayGphone',
+    });
+    expect(actions[1], {
+      'type': 'uri',
+      'value': url,
+      'package': 'com.eg.android.AlipayGphone',
+    });
+    expect(actions[2], {
+      'type': 'uri',
+      'value': 'alipay://nfc/app?id=12345',
+      'package': 'com.eg.android.AlipayGphone',
+    });
+    expect(actions.last, {
+      'type': 'package',
+      'value': 'com.eg.android.AlipayGphone',
+    });
+  });
 
   test(
     'direct custom-scheme URI is used for the in-app page before AAR launch',
@@ -217,9 +214,34 @@ void main() {
   test('AppState handles nfcTag event, saves and deletes a card', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
+    const channel = MethodChannel('com.wayspace/native');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'getStatus':
+              return {'hasNfc': true, 'nfcEnabled': true};
+            case 'nfcStartReader':
+            case 'nfcStopReader':
+              return true;
+            default:
+              return true;
+          }
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
     final s = AppState(autoLocate: false);
     await s.init();
+    // 未开始读卡时的标签事件（包括取消后的迟到回调）不应被处理。
     final bytes = NdefCodec.uri('https://example.com/checkin').toList();
+    NativeBridge.onEvent?.call('nfcTag', {
+      'bytes': bytes,
+      'uid': 'AA:BB',
+      'tech': 'Ndef',
+    });
+    expect(s.nfcLastRead, isNull);
+    expect(await s.nfcStartReader(), isTrue);
     NativeBridge.onEvent?.call('nfcTag', {
       'bytes': bytes,
       'uid': 'AA:BB',
@@ -238,7 +260,15 @@ void main() {
     expect(s.nfcCards.first.name, '操场签到');
     s.renameNfcCard(c.id, '操场 NFC');
     expect(s.nfcCards.first.name, '操场 NFC');
-    s.deleteNfcCard(c.id);
+    await s.nfcStopReader();
+    // 停止读卡后再次到达的迟到事件必须被丢弃，不得覆盖/清空本次结果。
+    NativeBridge.onEvent?.call('nfcTag', {
+      'bytes': NdefCodec.uri('https://example.com/late').toList(),
+      'uid': 'CC:DD',
+      'tech': 'Ndef',
+    });
+    expect(s.nfcLastRead!.records.single.value, 'https://example.com/checkin');
+    await s.deleteNfcCard(c.id);
     expect(s.nfcCards, isEmpty);
     s.dispose();
   });
@@ -284,48 +314,48 @@ void main() {
     },
   );
 
-  test('AppState runNfcCard sends actions with raw NDEF bytes to native', () async {
-    TestWidgetsFlutterBinding.ensureInitialized();
-    SharedPreferences.setMockInitialValues({});
-    const channel = MethodChannel('com.wayspace/native');
-    final calls = <MethodCall>[];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          calls.add(call);
-          if (call.method == 'nfcRunActions') {
-            return {'ok': 1, 'exact': true, 'launchedBy': 'ndef'};
-          }
-          return true;
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null),
-    );
-    final s = AppState(autoLocate: false);
-    await s.init();
-    final bytes = [
-      ...NdefCodec.uri('https://render.alipay.com/p/s/ulink/qd?s=dc'),
-      ...NdefCodec.application('com.eg.android.AlipayGphone'),
-    ];
-    final card = s.addNfcCard(
-      name: '碰一下',
-      bytes: bytes,
-      records: const [
-        NdefRecordView(
-          'uri',
-          'https://render.alipay.com/p/s/ulink/qd?s=dc',
-        ),
-        NdefRecordView('app', 'com.eg.android.AlipayGphone'),
-      ],
-    );
-    final res = await s.runNfcCard(card);
-    expect(res['ok'], 1);
-    final call = calls.singleWhere((c) => c.method == 'nfcRunActions');
-    final args = Map<String, dynamic>.from(call.arguments as Map);
-    expect(args['bytes'], bytes);
-    final actions = (args['actions'] as List).cast<Map>();
-    expect(actions.first['type'], 'ndef');
-    expect(actions.first['package'], 'com.eg.android.AlipayGphone');
-    s.dispose();
-  });
+  test(
+    'AppState runNfcCard sends actions with raw NDEF bytes to native',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      const channel = MethodChannel('com.wayspace/native');
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            if (call.method == 'nfcRunActions') {
+              return {'ok': 1, 'exact': true, 'launchedBy': 'ndef'};
+            }
+            return true;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      final s = AppState(autoLocate: false);
+      await s.init();
+      final bytes = [
+        ...NdefCodec.uri('https://render.alipay.com/p/s/ulink/qd?s=dc'),
+        ...NdefCodec.application('com.eg.android.AlipayGphone'),
+      ];
+      final card = s.addNfcCard(
+        name: '碰一下',
+        bytes: bytes,
+        records: const [
+          NdefRecordView('uri', 'https://render.alipay.com/p/s/ulink/qd?s=dc'),
+          NdefRecordView('app', 'com.eg.android.AlipayGphone'),
+        ],
+      );
+      final res = await s.runNfcCard(card);
+      expect(res['ok'], 1);
+      final call = calls.singleWhere((c) => c.method == 'nfcRunActions');
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['bytes'], bytes);
+      final actions = (args['actions'] as List).cast<Map>();
+      expect(actions.first['type'], 'ndef');
+      expect(actions.first['package'], 'com.eg.android.AlipayGphone');
+      s.dispose();
+    },
+  );
 }

@@ -42,6 +42,8 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
 
   Future<void> _saveKey() async {
     if (_saving) return;
+    // 释放输入焦点并收起键盘，避免短屏/横屏下弹窗或错误提示被键盘遮挡。
+    FocusManager.instance.primaryFocus?.unfocus();
     final trimmed = _key.text.trim();
     if (!RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(trimmed)) {
       setState(() => _error = '请输入有效的 32 位高德 Android SDK Key');
@@ -74,21 +76,18 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
       if (agreed && settings.consent) {
         showPrismBanner(
           context,
-          '已同意高德隐私说明，地图已启用',
+          settings.hasKey ? '已同意高德隐私说明，地图已启用' : '已同意高德隐私说明，请继续填写高德 Key',
           level: BannerLevel.success,
         );
       } else if (!settings.consent) {
-        showPrismBanner(
-          context,
-          '尚未同意隐私说明，地图暂未启用',
-          level: BannerLevel.info,
-        );
+        showPrismBanner(context, '尚未同意隐私说明，地图暂未启用', level: BannerLevel.info);
       }
     }
   }
 
   Future<void> _clearKey() async {
     if (_clearing || _saving) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     final ok = await showPrismConfirmDialog(
       context,
       title: '清除本机高德 Key',
@@ -134,7 +133,7 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
         if (agreed && settings.consent) {
           showPrismBanner(
             context,
-            '已同意高德隐私说明，地图已启用',
+            settings.hasKey ? '已同意高德隐私说明，地图已启用' : '已同意高德隐私说明，请继续填写高德 Key',
             level: BannerLevel.success,
           );
         }
@@ -153,13 +152,13 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
   }
 
   Future<void> _openUrl(String url) async {
-    final ok = await NativeBridge.tryCall('openUrl', url);
-    if (!mounted || ok == true) return;
-    showPrismBanner(
-      context,
-      '无法打开浏览器，请手动访问：$url',
-      level: BannerLevel.warning,
+    final ok = await NativeBridge.tryCall(
+      'openUrl',
+      url,
+      const Duration(seconds: 5),
     );
+    if (!mounted || ok == true) return;
+    showPrismBanner(context, '无法打开浏览器，请手动访问：$url', level: BannerLevel.warning);
   }
 
   void _copyBinding() {
@@ -322,7 +321,8 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                         Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: TextButton(
-                            onPressed: () => setState(() => _obscure = !_obscure),
+                            onPressed: () =>
+                                setState(() => _obscure = !_obscure),
                             child: Text(_obscure ? '显示 Key' : '隐藏 Key'),
                           ),
                         ),
@@ -385,7 +385,8 @@ class _AmapSettingsPageState extends State<AmapSettingsPage> {
                     title: '高德隐私政策',
                     subtitle: '在浏览器中查看官方说明',
                     showChevron: true,
-                    onPressed: () => _openUrl('https://lbs.amap.com/pages/privacy/'),
+                    onPressed: () =>
+                        _openUrl('https://lbs.amap.com/pages/privacy/'),
                   ),
                 ],
               ),
@@ -402,9 +403,15 @@ Future<void> showAmapSettings(
   BuildContext context,
   AmapSettings settings,
 ) async {
-  await settings.refresh();
-  if (!context.mounted) return;
-  await Navigator.of(context, rootNavigator: true).push<void>(
-    CardPageRoute<void>(builder: (_) => AmapSettingsPage(settings: settings)),
-  );
+  // 刷新配置期间重复点按（各入口共用同一 settings）只打开一个设置页。
+  if (!settings.beginOpen()) return;
+  try {
+    await settings.refresh();
+    if (!context.mounted) return;
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      CardPageRoute<void>(builder: (_) => AmapSettingsPage(settings: settings)),
+    );
+  } finally {
+    settings.endOpen();
+  }
 }

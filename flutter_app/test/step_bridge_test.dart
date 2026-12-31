@@ -142,93 +142,99 @@ void main() {
     );
     expect(totalWritten, s.engine.totalStepsIntValue());
     expect(s.healthWrittenSteps, s.engine.totalStepsIntValue());
-    expect((writes.first['cadence'] as num?)?.toDouble() ?? 0.0, greaterThan(0));
+    expect(
+      (writes.first['cadence'] as num?)?.toDouble() ?? 0.0,
+      greaterThan(0),
+    );
     s.dispose();
   });
 
-  test(
-    'granting Health Connect permission auto-enables healthWrite and failed background writes retry on resume',
-    () async {
-      var granted = false;
-      var failWrite = true;
-      final writes = <Map<String, dynamic>>[];
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            switch (call.method) {
-              case 'getStatus':
-                return {
-                  'fineLocation': true,
-                  'locationEnabled': true,
-                  'mockAllowed': true,
-                  'mockActive': false,
-                };
-              case 'healthState':
-                return {'status': 3, 'granted': granted};
-              case 'healthRequestPermission':
-                granted = true;
-                return {'ok': true, 'status': 3, 'method': 'permission_controller'};
-              case 'healthWriteSteps':
-                final args = Map<String, dynamic>.from(call.arguments as Map);
-                if (failWrite) {
-                  return {'ok': false, 'error': '系统限制后台写入健康连接，回到前台后自动补写'};
-                }
-                writes.add(args);
-                return {'ok': true, 'steps': args['steps']};
-              case 'mockStart':
-              case 'mockPush':
-                return {'ok': true, 'delivered': 1};
-              case 'getRealLocation':
-                return {'lat': 31.2304, 'lng': 121.4737, 'accuracy': 5};
-              default:
-                return true;
-            }
-          });
+  test('granting Health Connect permission auto-enables healthWrite and failed background writes retry on resume', () async {
+    var granted = false;
+    var failWrite = true;
+    final writes = <Map<String, dynamic>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'getStatus':
+              return {
+                'fineLocation': true,
+                'locationEnabled': true,
+                'mockAllowed': true,
+                'mockActive': false,
+              };
+            case 'healthState':
+              return {'status': 3, 'granted': granted};
+            case 'healthRequestPermission':
+              granted = true;
+              return {
+                'ok': true,
+                'status': 3,
+                'method': 'permission_controller',
+              };
+            case 'healthWriteSteps':
+              final args = Map<String, dynamic>.from(call.arguments as Map);
+              if (failWrite) {
+                return {'ok': false, 'error': '系统限制后台写入健康连接，回到前台后自动补写'};
+              }
+              writes.add(args);
+              return {'ok': true, 'steps': args['steps']};
+            case 'mockStart':
+            case 'mockPush':
+              return {'ok': true, 'delivered': 1};
+            case 'getRealLocation':
+              return {'lat': 31.2304, 'lng': 121.4737, 'accuracy': 5};
+            default:
+              return true;
+          }
+        });
 
-      final s = AppState(autoLocate: false);
-      await s.init();
-      expect(s.healthGranted, isFalse);
-      expect(s.healthWrite, isFalse);
+    final s = AppState(autoLocate: false);
+    await s.init();
+    expect(s.healthGranted, isFalse);
+    expect(s.healthWrite, isFalse);
 
-      // 完成授权后自动开启 healthWrite，无需再手动拨开关。
-      await s.requestHealthPermission();
-      expect(s.healthGranted, isTrue);
-      expect(s.healthWrite, isTrue);
+    // 完成授权后自动开启 healthWrite，无需再手动拨开关。
+    await s.requestHealthPermission();
+    expect(s.healthGranted, isTrue);
+    expect(s.healthWrite, isTrue);
 
-      s.selectRoute(
-        s.saveRoute('补写测试', [
-          Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
-          Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
-        ]),
-      );
-      expect(await s.startPointSimulation(), isTrue);
-      expect(await s.startRouteAfterPointSimulation(), isTrue);
-      s.engine.fixedMode = true;
-      for (var i = 1; i <= 6; i++) {
-        s.engine.stepJoystick(bearingDegrees: 0, intensity: 1.0, dtSeconds: 0.25);
-      }
-      final expectedSteps = s.engine.totalStepsIntValue();
-      expect(expectedSteps, greaterThan(0));
+    s.selectRoute(
+      s.saveRoute('补写测试', [
+        Geo.wgsToGcj(const Coord(31.2300, 121.4730)),
+        Geo.wgsToGcj(const Coord(31.2310, 121.4740)),
+      ]),
+    );
+    expect(await s.startPointSimulation(), isTrue);
+    expect(await s.startRouteAfterPointSimulation(), isTrue);
+    s.engine.fixedMode = true;
+    for (var i = 1; i <= 6; i++) {
+      s.engine.stepJoystick(bearingDegrees: 0, intensity: 1.0, dtSeconds: 0.25);
+    }
+    final expectedSteps = s.engine.totalStepsIntValue();
+    expect(expectedSteps, greaterThan(0));
 
-      // 后台写入失败时进入待补写队列并记录错误，不丢步数。
-      await s.stopSimulation();
-      expect(writes, isEmpty);
-      expect(s.healthPendingSteps, expectedSteps);
-      expect(s.healthLastError, contains('后台写入'));
+    // 后台写入失败时进入待补写队列并记录错误，不丢步数。
+    await s.stopSimulation();
+    expect(writes, isEmpty);
+    expect(s.healthPendingSteps, expectedSteps);
+    expect(s.healthLastError, contains('后台写入'));
 
-      // 回到前台恢复写入后，刷新状态自动补写队列。
-      failWrite = false;
-      await s.refreshHealthState();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(s.healthPendingSteps, 0);
-      expect(s.healthWrittenSteps, expectedSteps);
-      expect(s.healthLastError, isNull);
-      expect(writes, hasLength(1));
+    // 回到前台恢复写入后，刷新状态自动补写队列。
+    failWrite = false;
+    await s.refreshHealthState();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(s.healthPendingSteps, 0);
+    expect(s.healthWrittenSteps, expectedSteps);
+    expect(s.healthLastError, isNull);
+    expect(writes, hasLength(1));
 
-      // 一键测试写入 10 步与步频。
-      final testRes = await s.testHealthWrite();
-      expect(testRes['ok'], isTrue);
-      expect(s.healthWrittenSteps, expectedSteps + 10);
-      s.dispose();
-    },
-  );
+    // 一键测试写入 10 步与步频：只写入测试记录，不计入“本次已写入”统计。
+    final testRes = await s.testHealthWrite();
+    expect(testRes['ok'], isTrue);
+    expect(s.healthWrittenSteps, expectedSteps);
+    expect(writes, hasLength(2));
+    expect(writes.last['steps'], 10);
+    s.dispose();
+  });
 }

@@ -23,7 +23,11 @@ import 'setup_guide.dart';
 class ConsolePage extends StatelessWidget {
   final AppState state;
   final ValueChanged<int> onSelectTab;
-  const ConsolePage({super.key, required this.state, required this.onSelectTab});
+  const ConsolePage({
+    super.key,
+    required this.state,
+    required this.onSelectTab,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -66,33 +70,50 @@ class ConsolePage extends StatelessWidget {
               maxWidth: wide ? 960 : 720,
               children: [
                 if (!setupDone) ...[
-                  _setupHint(context),
+                  KeyedSubtree(
+                    key: const ValueKey('console-setup-hint'),
+                    child: _setupHint(context),
+                  ),
                   const SizedBox(height: 10),
                 ],
                 if (wide)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 16,
-                    children: [
-                      Expanded(flex: 11, child: _heroCard(context)),
-                      Expanded(
-                        flex: 10,
-                        child: Column(
-                          children: [
-                            _mapSection(context, height: 260),
-                            const SizedBox(height: 8),
-                            _nfcQuickSection(context),
-                          ],
+                  KeyedSubtree(
+                    key: const ValueKey('console-wide-body'),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 16,
+                      children: [
+                        Expanded(flex: 11, child: _heroCard(context)),
+                        Expanded(
+                          flex: 10,
+                          child: Column(
+                            children: [
+                              _mapSection(context, height: 260),
+                              const SizedBox(height: 8),
+                              _nfcQuickSection(context),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   )
                 else ...[
-                  _heroCard(context),
+                  // 稳定 key：准备提示消失或宽窄布局切换时，地图等子项按 key 复用，
+                  // 不会因索引错位销毁并重建原生高德地图视图。
+                  KeyedSubtree(
+                    key: const ValueKey('console-hero'),
+                    child: _heroCard(context),
+                  ),
                   const SizedBox(height: 8),
-                  _mapSection(context, height: 172),
+                  KeyedSubtree(
+                    key: const ValueKey('console-map'),
+                    child: _mapSection(context, height: 172),
+                  ),
                   const SizedBox(height: 8),
-                  _nfcQuickSection(context),
+                  KeyedSubtree(
+                    key: const ValueKey('console-nfc'),
+                    child: _nfcQuickSection(context),
+                  ),
                 ],
               ],
             );
@@ -254,10 +275,12 @@ class ConsolePage extends StatelessWidget {
             '${state.formattedCoordinate} · 海拔 $altitude 米',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppTextStyle.caption1.of(context).copyWith(
-              color: cs.onSurfaceVariant,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+            style: AppTextStyle.caption1
+                .of(context)
+                .copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
           ),
           if (running && !e.fixedMode) ...[
             const SizedBox(height: 8),
@@ -280,7 +303,10 @@ class ConsolePage extends StatelessWidget {
                 Flexible(
                   flex: 2,
                   child: Text(
-                    '剩余 ${(e.remainingDistance ?? 0).toStringAsFixed(0)} 米 · 预计 ${AppState.fmtEta(e.estimatedRemainingSeconds)}',
+                    // 无限循环（未设圈数）没有“剩余 0 米”的概念，改为展示无限循环说明。
+                    e.remainingDistance == null
+                        ? '无限循环 · 已行进 ${e.totalDistance.toStringAsFixed(0)} 米'
+                        : '剩余 ${e.remainingDistance!.toStringAsFixed(0)} 米 · 预计 ${AppState.fmtEta(e.estimatedRemainingSeconds)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
@@ -322,7 +348,9 @@ class ConsolePage extends StatelessWidget {
                       await state.stopSimulation();
                     } else if (!e.running) {
                       final ok = await state.startPointSimulation();
-                      if (!ok && state.displayMessage != null && context.mounted) {
+                      if (!ok &&
+                          state.displayMessage != null &&
+                          context.mounted) {
                         showPrismBanner(
                           context,
                           state.displayMessage!,
@@ -331,7 +359,9 @@ class ConsolePage extends StatelessWidget {
                       }
                     } else if (state.waitingRouteStart) {
                       final ok = await state.startRouteAfterPointSimulation();
-                      if (!ok && state.displayMessage != null && context.mounted) {
+                      if (!ok &&
+                          state.displayMessage != null &&
+                          context.mounted) {
                         showPrismBanner(
                           context,
                           state.displayMessage!,
@@ -367,7 +397,8 @@ class ConsolePage extends StatelessWidget {
                   foregroundColor: state.waitingRouteStart
                       ? cs.onErrorContainer
                       : cs.onSurface,
-                  onPressed: !bgMock &&
+                  onPressed:
+                      !bgMock &&
                           !running &&
                           (state.locatingReal || state.starting)
                       ? null
@@ -440,12 +471,14 @@ class ConsolePage extends StatelessWidget {
                   '${running && e.paceVariationActive ? ' · 实时 ${e.sampleSpeed().toStringAsFixed(2)} m/s' : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.caption1.of(context).copyWith(
-                    color: running && e.paceVariationActive
-                        ? cs.primary
-                        : cs.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+                  style: AppTextStyle.caption1
+                      .of(context)
+                      .copyWith(
+                        color: running && e.paceVariationActive
+                            ? cs.primary
+                            : cs.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                 ),
               ),
               if (e.fixedMode && e.routeSize > 0) ...[
@@ -522,10 +555,12 @@ class ConsolePage extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.fade,
                   softWrap: false,
-                  style: AppTextStyle.headline.of(context, emphasized: true).copyWith(
-                    color: cs.onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+                  style: AppTextStyle.headline
+                      .of(context, emphasized: true)
+                      .copyWith(
+                        color: cs.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                 ),
               ),
               if (unit != null) ...[
@@ -631,7 +666,20 @@ class ConsolePage extends StatelessWidget {
                 subtitle: card.canAutoRun
                     ? '${card.kindSummary} · 点按运行'
                     : '${card.kindSummary} · 仅查看',
-                onTap: () => runNfcCardWithFeedback(context, state, card),
+                onTap: () async {
+                  final handled = await runNfcCardWithFeedback(
+                    context,
+                    state,
+                    card,
+                  );
+                  if (!handled && context.mounted) {
+                    showPrismBanner(
+                      context,
+                      '「${card.name}」没有可自动跳转的内容，请到 NFC 页查看、复制摘要或设为手机模拟',
+                      level: BannerLevel.info,
+                    );
+                  }
+                },
               ),
             PrismTile(
               glyph: AppGlyphs.nfc,
@@ -815,7 +863,9 @@ class _FixedJoystickState extends State<_FixedJoystick> {
     final delta = local - center;
     final dist = delta.distance;
     final clamped = dist > _radius ? delta * (_radius / dist) : delta;
-    if (!_dragging) triggerPrismHaptic(widget.state.hapticFeedback, selection: false);
+    if (!_dragging) {
+      triggerPrismHaptic(widget.state.hapticFeedback, selection: false);
+    }
     setState(() {
       _knob = clamped;
       _dragging = true;

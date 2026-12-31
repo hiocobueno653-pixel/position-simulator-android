@@ -58,12 +58,21 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       a.length == b.length &&
       List.generate(a.length, (i) => a[i] == b[i]).every((v) => v);
 
-  double get _length => _pts.length < 2
-      ? 0
-      : RouteGeometry.build(
-          _pts,
-          closed: widget.state.engine.closedRoute,
-        ).length;
+  double _lengthValue = 0;
+  List<Coord>? _lengthPts;
+  bool? _lengthClosed;
+
+  double get _length {
+    if (_pts.length < 2) return 0;
+    final closed = widget.state.engine.closedRoute;
+    if (identical(_lengthPts, _pts) && _lengthClosed == closed) {
+      return _lengthValue;
+    }
+    _lengthPts = _pts;
+    _lengthClosed = closed;
+    _lengthValue = RouteGeometry.build(_pts, closed: closed).length;
+    return _lengthValue;
+  }
 
   @override
   void dispose() {
@@ -111,7 +120,18 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
 
   Future<void> _fetchTerrain() async {
     if (_pts.isEmpty) return;
+    // 先计算缺失海拔：所有点都已有海拔时无需联网，也不应弹出隐私授权确认。
+    final missing = <int>[];
+    for (var i = 0; i < _pts.length; i++) {
+      if (_pts[i].altitude == null) missing.add(i);
+    }
+    if (missing.isEmpty) {
+      if (mounted) setState(() => _terrainStatus = '已获取全部点位海拔');
+      return;
+    }
     if (!widget.state.elevationConsent) {
+      // 用户已拒绝过且未在设置页重新授权：不再反复弹窗打扰。
+      if (_terrainDeclined) return;
       final agreed = await showPrismConfirmDialog(
         context,
         title: '自动获取地面海拔',
@@ -125,16 +145,15 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
         setState(() => _terrainStatus = '自动海拔未启用 · 使用手动海拔');
         return;
       }
-      await widget.state.allowElevation();
+      final saved = await widget.state.allowElevation();
+      if (!mounted) return;
+      if (!saved) {
+        _terrainDeclined = true;
+        setState(() => _terrainStatus = '无法保存海拔授权 · 使用手动海拔');
+        return;
+      }
     }
-    final missing = <int>[];
-    for (var i = 0; i < _pts.length; i++) {
-      if (_pts[i].altitude == null) missing.add(i);
-    }
-    if (missing.isEmpty) {
-      setState(() => _terrainStatus = '已获取全部点位海拔');
-      return;
-    }
+    if (!mounted) return;
     setState(() {
       _terrainBusy = true;
       _terrainStatus = '正在获取地面海拔…';
@@ -171,6 +190,8 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   Future<void> _searchPlace() async {
     final q = _search.text.trim();
     if (q.isEmpty || _searching) return;
+    // 触摸点按不一定会收起键盘：搜索/弹窗前主动释放焦点，避免横屏下键盘遮挡结果弹窗。
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!widget.state.maps.ready) {
       await showAmapSettings(context, widget.state.maps);
       return;
@@ -246,6 +267,7 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
   }
 
   Future<void> _coordinate(Coord initial, {int? index}) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final coord = await showCoordinateDialog(context, initial);
     if (coord == null || !mounted) return;
     final next = List<Coord>.of(_pts);
@@ -368,11 +390,16 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
       showPrismBanner(context, '请先停止模拟再保存路线', level: BannerLevel.warning);
       return;
     }
+    FocusManager.instance.primaryFocus?.unfocus();
     _terrainTimer?.cancel();
     setState(() => _saving = true);
     try {
-      // 海拔查询失败不应阻塞路线保存：失败状态已显示在底部面板，继续按现有海拔保存。
-      await _loadTerrain();
+      // 海拔查询不阻塞保存：最多等待 3 秒，超时后按当前已有海拔保存；
+      // 失败/被拒绝状态已显示在底部面板。
+      if (!_pts.any((p) => p.altitude == null) ||
+          widget.state.elevationConsent) {
+        await _loadTerrain().timeout(const Duration(seconds: 3));
+      }
     } catch (_) {}
     if (!mounted) return;
     if (_pts.isEmpty || (_pts.length > 1 && _length < 30)) {
@@ -586,22 +613,24 @@ class _AmapEditorPageState extends State<AmapEditorPage> {
                       ],
                     ),
                   ),
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    child: glass
-                        ? LiquidGlass(
-                            style: LiquidGlassStyle.regular(cs),
-                            borderRadius: AppRadius.xl,
-                            child: panelChild,
-                          )
-                        : Surface(
-                            color: SurfaceLevel.floatingOf(cs).colorOf(cs),
-                            shape: AppShape.xl,
-                            child: panelChild,
-                          ),
-                  ),
+                  // 软键盘弹出时隐藏底部面板，避免横屏/短屏下与顶部搜索栏重叠。
+                  if (MediaQuery.viewInsetsOf(context).bottom <= 0)
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: 12,
+                      child: glass
+                          ? LiquidGlass(
+                              style: LiquidGlassStyle.regular(cs),
+                              borderRadius: AppRadius.xl,
+                              child: panelChild,
+                            )
+                          : Surface(
+                              color: SurfaceLevel.floatingOf(cs).colorOf(cs),
+                              shape: AppShape.xl,
+                              child: panelChild,
+                            ),
+                    ),
                 ],
               ),
             );

@@ -65,12 +65,27 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     private val amapAccess by lazy { AmapAccess(this) }
     private var documentResult: MethodChannel.Result? = null
     private var documentContent: String? = null
+    private var keepAliveResult: MethodChannel.Result? = null
+    private var locationPermissionResult: MethodChannel.Result? = null
+    private val keepAliveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val keepAliveTimeout = Runnable {
+        val pending = keepAliveResult
+        keepAliveResult = null
+        LocationKeepAliveService.clearStartCallback()
+        pending?.error("NATIVE_ERROR", "启动后台定位服务超时，请重试", null)
+    }
     private val realLookup by lazy { RealLocationLookup(this) }
     private var pendingOverlayPermission = false
+    @Volatile private var activityResumed = false
     private val healthExecutor = Executors.newSingleThreadExecutor()
+    // 授权状态查询与写入分开串行：健康写入挂起等待时，状态刷新不会被阻塞在队列后面。
+    private val healthStateExecutor = Executors.newSingleThreadExecutor()
+    // 高德隐私授权/Key 落盘（commit）在独立后台线程执行，避免阻塞主线程。
+    private val amapExecutor = Executors.newSingleThreadExecutor()
     private var nfcAdapter: NfcAdapter? = null
     @Volatile private var nfcReaderOn = false
     @Volatile private var nfcReaderCompat = false
+    @Volatile private var nfcReaderGeneration = 0
     @Volatile private var pendingWrite: ByteArray? = null
     @Volatile private var hcePreferredRegistered = false
 
@@ -103,6 +118,26 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         }
     }
 
+    /** 应用保持前台时系统 NFC 开关变化：立即恢复读卡模式或 HCE 首选服务，并通知 Flutter 刷新状态。 */
+    private val nfcStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) return
+            when (intent.getIntExtra(NfcAdapter.EXTRA_ADAPTER_STATE, NfcAdapter.STATE_OFF)) {
+                NfcAdapter.STATE_ON -> {
+                    if (nfcReaderOn) {
+                        configureNfcReader()
+                    } else if (HceStore.enabled(this@MainActivity)) {
+                        setNfcPreferred()
+                    }
+                }
+                NfcAdapter.STATE_TURNING_OFF, NfcAdapter.STATE_OFF -> {
+                    hcePreferredRegistered = false
+                }
+            }
+            channel?.invokeMethod("nfcAdapterChanged", null)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mock = MockLocationEngine.get(applicationContext)
@@ -118,9 +153,20 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(runControls, filter, Context.RECEIVER_NOT_EXPORTED)
+            // NFC 适配器状态由系统发送的保护广播，需要 RECEIVER_EXPORTED 才能稳定接收。
+            registerReceiver(
+                nfcStateReceiver,
+                IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED),
+                Context.RECEIVER_EXPORTED,
+            )
         } else {
             @Suppress("DEPRECATION")
             registerReceiver(runControls, filter)
+            @Suppress("DEPRECATION")
+            registerReceiver(
+                nfcStateReceiver,
+                IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED),
+            )
         }
     }
 
@@ -154,7 +200,13 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             )
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val batteryIgnored = runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+        val nfcEnabled = nfcAdapter?.isEnabled == true
         val hceSnapshot = HceStore.snapshot(this)
+        // 系统可能在不清空前台 Activity 的情况下清除首选卡模拟服务（如 NFC 关闭再开启）：
+        // 状态查询时若仍在前台且具备条件，顺手恢复一次首选服务，保证返回值是真实且已修复的状态。
+        if (activityResumed && nfcEnabled && hceSnapshot.enabled && !nfcReaderOn && !hcePreferredRegistered) {
+            setNfcPreferred()
+        }
         return mapOf(
             "sdkInt" to Build.VERSION.SDK_INT,
             "manufacturer" to Build.MANUFACTURER,
@@ -178,11 +230,11 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             "overlayVisible" to OverlayControlService.enabled(this),
             "overlayServiceRunning" to OverlayControlService.serviceRunning,
             "hasNfc" to (nfcAdapter != null),
-            "nfcEnabled" to (nfcAdapter?.isEnabled == true),
+            "nfcEnabled" to nfcEnabled,
             "hceSupported" to packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION),
             "hceActive" to hceSnapshot.enabled,
             "hceCardId" to if (hceSnapshot.enabled) hceSnapshot.cardId else "",
-            "hcePreferred" to (hceSnapshot.enabled && hcePreferredRegistered),
+            "hcePreferred" to (nfcEnabled && hceSnapshot.enabled && hcePreferredRegistered),
         )
     }
 
@@ -262,12 +314,43 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 }
                 "amapConfig" -> result.success(amapAccess.config())
                 "amapSetConsent" -> {
-                    amapAccess.setConsent(call.arguments == true)
-                    result.success(amapAccess.config())
+                    val agreed = call.arguments == true
+                    // SharedPreferences.commit() 是同步落盘 IO，放到后台线程执行，完成后再回传真实结果。
+                    amapExecutor.execute {
+                        val ok = runCatching { amapAccess.setConsent(agreed) }.getOrDefault(false)
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) {
+                                result.error("NATIVE_ERROR", "页面已关闭，请重试", null)
+                            } else if (ok) {
+                                result.success(amapAccess.config())
+                            } else {
+                                result.error(
+                                    "NATIVE_ERROR",
+                                    if (agreed) "同意隐私说明失败，请重试" else "撤回隐私同意失败，请重试",
+                                    null,
+                                )
+                            }
+                        }
+                    }
                 }
                 "amapSetKey" -> {
-                    amapAccess.setKey((call.arguments as? String ?: "").trim())
-                    result.success(amapAccess.config())
+                    val key = (call.arguments as? String ?: "").trim()
+                    amapExecutor.execute {
+                        val outcome = runCatching { amapAccess.setKey(key) }
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) {
+                                result.error("NATIVE_ERROR", "页面已关闭，请重试", null)
+                            } else if (outcome.getOrNull() == true) {
+                                result.success(amapAccess.config())
+                            } else {
+                                val message = outcome.exceptionOrNull()?.message
+                                    ?.trim()
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?: "高德 Key 保存失败，请重试"
+                                result.error("NATIVE_ERROR", message, null)
+                            }
+                        }
+                    }
                 }
                 "amapSearch" -> searchPlaces(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(), result)
                 "openUrl" -> {
@@ -334,11 +417,18 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     }
                 }
                 "requestLocationPermission" -> {
-                    requestPermissions(
-                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-                        1001,
-                    )
-                    result.success(true)
+                    if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                        result.success(mapOf("granted" to true, "permanentlyDenied" to false))
+                    } else if (locationPermissionResult != null) {
+                        result.error("NATIVE_ERROR", "正在请求定位权限，请稍候", null)
+                    } else {
+                        // 等用户在系统授权框做出选择后再返回真实结果（授予/拒绝/永久拒绝）。
+                        locationPermissionResult = result
+                        requestPermissions(
+                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                            1001,
+                        )
+                    }
                 }
                 "mockStart" -> {
                     val ok = mock.start()
@@ -364,6 +454,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                             traveled = (a?.get("traveled") as? Number)?.toDouble() ?: 0.0,
                             reversing = a?.get("reversing") == true,
                             laps = (a?.get("laps") as? Number)?.toInt() ?: 0,
+                            expectedLength = (a?.get("length") as? Number)?.toDouble() ?: 0.0,
                         )
                     }
                     result.success(true)
@@ -400,6 +491,11 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                             "altitude" to mock.lastReadbackAltitude,
                             "speed" to mock.lastReadbackSpeed,
                             "hasSpeed" to mock.lastReadbackHasSpeed,
+                            // 后台服务推进的进度快照：Dart 据此同步引擎，避免轨迹回跳或里程丢失。
+                            "advanced" to mock.lastPushAdvanced,
+                            "traveled" to mock.lastPushTraveled,
+                            "reversing" to mock.lastPushReversing,
+                            "laps" to mock.lastPushLaps,
                         ),
                     )
                 }
@@ -408,12 +504,46 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     result.success(true)
                 }
                 "startKeepAlive" -> {
-                    if (Build.VERSION.SDK_INT >= 26) {
-                        startForegroundService(Intent(this, LocationKeepAliveService::class.java))
-                    } else {
-                        startService(Intent(this, LocationKeepAliveService::class.java))
+                    if (LocationKeepAliveService.running) {
+                        result.success(mapOf("ok" to true))
+                        return
                     }
-                    result.success(true)
+                    if (keepAliveResult != null) {
+                        result.error("NATIVE_ERROR", "正在启动后台定位服务，请稍候", null)
+                        return
+                    }
+                    keepAliveResult = result
+                    LocationKeepAliveService.awaitStart { ok, error ->
+                        runOnUiThread {
+                            val pending = keepAliveResult
+                            keepAliveResult = null
+                            keepAliveHandler.removeCallbacks(keepAliveTimeout)
+                            if (pending != null) {
+                                if (ok) pending.success(mapOf("ok" to true))
+                                else pending.error("NATIVE_ERROR", error ?: "无法启动后台定位服务", null)
+                            }
+                        }
+                    }
+                    keepAliveHandler.postDelayed(keepAliveTimeout, 4500)
+                    try {
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            startForegroundService(Intent(this, LocationKeepAliveService::class.java))
+                        } else {
+                            startService(Intent(this, LocationKeepAliveService::class.java))
+                        }
+                    } catch (e: Exception) {
+                        keepAliveHandler.removeCallbacks(keepAliveTimeout)
+                        keepAliveResult = null
+                        LocationKeepAliveService.clearStartCallback()
+                        val restricted = e is IllegalStateException ||
+                            e.javaClass.simpleName.contains("ForegroundServiceStartNotAllowed")
+                        result.error(
+                            "NATIVE_ERROR",
+                            if (restricted) "系统限制在后台启动定位服务，请回到应用内再试"
+                            else "无法启动后台定位服务：${e.message ?: e.javaClass.simpleName}",
+                            null,
+                        )
+                    }
                 }
                 "stopKeepAlive" -> {
                     stopService(Intent(this, LocationKeepAliveService::class.java))
@@ -429,11 +559,13 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                         return
                     }
                     nfcReaderOn = true
+                    nfcReaderGeneration++
                     configureNfcReader()
                     result.success(true)
                 }
                 "nfcStopReader" -> {
                     pendingWrite = null
+                    nfcReaderGeneration++
                     nfcAdapter?.disableReaderMode(this)
                     nfcReaderOn = false
                     if (HceStore.enabled(this)) setNfcPreferred()
@@ -456,11 +588,13 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     pendingWrite = bytes
                     nfcReaderCompat = false
                     nfcReaderOn = true
+                    nfcReaderGeneration++
                     configureNfcReader()
                     result.success(mapOf("ok" to true))
                 }
                 "nfcCancelWrite" -> {
                     pendingWrite = null
+                    nfcReaderGeneration++
                     nfcAdapter?.disableReaderMode(this)
                     nfcReaderOn = false
                     if (HceStore.enabled(this)) setNfcPreferred()
@@ -494,6 +628,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                         }
                         val cardId = (a["cardId"] as? String)?.trim().orEmpty()
                         nfc.disableReaderMode(this)
+                        nfcReaderGeneration++
                         nfcReaderOn = false
                         result.success(hceController.enable(bytes, cardId))
                     }
@@ -514,7 +649,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 "healthRequestPermission" -> {
                     result.success(HealthStepWriter.requestPermission(this))
                 }
-                "healthState" -> healthExecutor.execute {
+                "healthState" -> healthStateExecutor.execute {
                     val st = try { HealthStepWriter.sdkStatus(applicationContext) } catch (_: Throwable) { 1 }
                     val granted = try { HealthStepWriter.hasPermission(applicationContext) } catch (_: Throwable) { false }
                     runOnUiThread {
@@ -529,9 +664,17 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                     val startMs = (a["startMs"] as? Number)?.toLong() ?: 0L
                     val endMs = (a["endMs"] as? Number)?.toLong() ?: 0L
                     val cadence = (a["cadence"] as? Number)?.toDouble() ?: 0.0
+                    val clientRecordId = a["clientRecordId"] as? String
                     // Health Connect insertRecords 是挂起 IPC，必须在单线程后台队列顺序执行，不能阻塞主线程。
                     healthExecutor.execute {
-                        val res = HealthStepWriter.writeSteps(applicationContext, steps, startMs, endMs, cadence)
+                        val res = HealthStepWriter.writeSteps(
+                            applicationContext,
+                            steps,
+                            startMs,
+                            endMs,
+                            cadence,
+                            clientRecordId,
+                        )
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 result.success(res)
@@ -555,7 +698,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == HealthStepWriter.REQUEST_CODE) {
             // 真实查询授权结果，在后台队列执行避免阻塞主线程，也不无条件上报“已授权”。
-            healthExecutor.execute {
+            healthStateExecutor.execute {
                 val granted = HealthStepWriter.hasPermission(applicationContext)
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
@@ -607,14 +750,30 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (requestCode == 1001) {
+            val permanentlyDenied = !granted &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+            locationPermissionResult?.let { pending ->
+                locationPermissionResult = null
+                pending.success(
+                    mapOf(
+                        "granted" to granted,
+                        "permanentlyDenied" to permanentlyDenied,
+                    ),
+                )
+            }
+        }
         channel?.invokeMethod(
             "onPermissionResult",
-            mapOf("requestCode" to requestCode, "granted" to (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)),
+            mapOf("requestCode" to requestCode, "granted" to granted),
         )
     }
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
+        CampusHceService.foreground = true
         OverlayControlService.setAppForeground(this, true)
         if ((Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) &&
             (pendingOverlayPermission || OverlayControlService.enabled(this)) &&
@@ -632,6 +791,10 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
 
     override fun onPause() {
         maps.forEach { it.pause() }
+        activityResumed = false
+        CampusHceService.foreground = false
+        // 离开前台时结束当前读卡/写入会话，在途的贴卡回调不再回传 Flutter。
+        nfcReaderGeneration++
         if (pendingWrite != null) {
             pendingWrite = null
             nfcReaderOn = false
@@ -647,11 +810,31 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     }
 
     override fun onDestroy() {
+        activityResumed = false
+        CampusHceService.foreground = false
         OverlayControlService.setAppForeground(this, false)
         realLookup.cancel()
         maps.toList().forEach { it.dispose() }
         runCatching { unregisterReceiver(runControls) }
+        runCatching { unregisterReceiver(nfcStateReceiver) }
+        keepAliveHandler.removeCallbacksAndMessages(null)
+        keepAliveResult?.let { pending ->
+            keepAliveResult = null
+            pending.error("NATIVE_ERROR", "应用已关闭，无法启动后台定位服务", null)
+        }
+        LocationKeepAliveService.clearStartCallback()
+        locationPermissionResult?.let { pending ->
+            locationPermissionResult = null
+            pending.success(mapOf("granted" to false, "permanentlyDenied" to false))
+        }
+        documentResult?.let { pending ->
+            documentResult = null
+            documentContent = null
+            pending.success(null)
+        }
         healthExecutor.shutdownNow()
+        healthStateExecutor.shutdownNow()
+        amapExecutor.shutdownNow()
         channel?.setMethodCallHandler(null)
         channel = null
         super.onDestroy()
@@ -702,6 +885,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
     }
 
     override fun onTagDiscovered(tag: Tag) {
+        val generation = nfcReaderGeneration
         val payload = pendingWrite
         if (payload != null) {
             runCatching { nfcAdapter?.ignore(tag, 1500, null, null) }
@@ -713,6 +897,8 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             if (bytes == null) throw IllegalStateException("标签没有可读取的 NDEF 内容")
             runCatching { nfcAdapter?.ignore(tag, 1500, null, null) }
             runOnUiThread {
+                // 读取期间用户已取消/停止读卡、切换 HCE 或离开前台：丢弃迟到的标签结果。
+                if (generation != nfcReaderGeneration || !nfcReaderOn) return@runOnUiThread
                 channel?.invokeMethod(
                     "nfcTag",
                     mapOf(
@@ -723,7 +909,10 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 )
             }
         } catch (e: Exception) {
-            runOnUiThread { channel?.invokeMethod("nfcError", nfcErrorText(e)) }
+            runOnUiThread {
+                if (generation != nfcReaderGeneration || !nfcReaderOn) return@runOnUiThread
+                channel?.invokeMethod("nfcError", nfcErrorText(e))
+            }
         }
     }
 
@@ -801,6 +990,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
                 }
             }
             pendingWrite = null
+            nfcReaderGeneration++
             nfcReaderOn = false
             runCatching { nfcAdapter?.disableReaderMode(this) }
             if (HceStore.enabled(this)) setNfcPreferred()
@@ -815,6 +1005,7 @@ class MainActivity : FlutterActivity(), NfcAdapter.ReaderCallback {
             }
         } catch (e: Exception) {
             pendingWrite = null
+            nfcReaderGeneration++
             nfcReaderOn = false
             runCatching { nfcAdapter?.disableReaderMode(this) }
             if (HceStore.enabled(this)) setNfcPreferred()

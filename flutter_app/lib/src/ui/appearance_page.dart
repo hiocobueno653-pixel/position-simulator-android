@@ -194,17 +194,14 @@ class AppearancePage extends StatelessWidget {
                                 .copyWith(color: cs.onSurfaceVariant),
                           ),
                           const SizedBox(height: 8),
-                          Slider(
-                            value: state.textScaleValue.clamp(0.8, 1.4),
-                            min: 0.8,
-                            max: 1.4,
-                            label: '${(state.textScaleValue * 100).round()}%',
-                            onChanged: (v) => state.setTextScaleValue(v),
-                          ),
+                          _TextScaleSlider(state: state),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('A', style: AppTextStyle.caption2.of(context)),
+                              Text(
+                                'A',
+                                style: AppTextStyle.caption2.of(context),
+                              ),
                               Text('A', style: AppTextStyle.title3.of(context)),
                             ],
                           ),
@@ -241,7 +238,6 @@ class AppearancePage extends StatelessWidget {
       ),
     );
   }
-
 }
 
 /// 顶部实时预览卡：迷你界面骨架 + 字体 / 配色风格 / 底栏 / 文本缩放标签。
@@ -314,7 +310,9 @@ class _PreviewCard extends StatelessWidget {
                                 height: 4,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: i == 0 ? cs.primary : cs.outlineVariant,
+                                  color: i == 0
+                                      ? cs.primary
+                                      : cs.outlineVariant,
                                 ),
                               ),
                             ),
@@ -352,7 +350,10 @@ class _PreviewChip extends StatelessWidget {
     final cs = context.colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: ShapeDecoration(color: cs.surfaceContainerHigh, shape: AppShape.full),
+      decoration: ShapeDecoration(
+        color: cs.surfaceContainerHigh,
+        shape: AppShape.full,
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -371,6 +372,36 @@ class _PreviewChip extends StatelessWidget {
 }
 
 /// 迷你界面骨架预览（模仿 FlClash 主题页的缩略图）。
+/// 文本缩放滑块：拖动期间只更新本地值，松手后再持久化并通知全应用，
+/// 避免每个拖动步进都重建 PrismApp 与两套 HCT 配色方案。
+class _TextScaleSlider extends StatefulWidget {
+  final AppState state;
+  const _TextScaleSlider({required this.state});
+
+  @override
+  State<_TextScaleSlider> createState() => _TextScaleSliderState();
+}
+
+class _TextScaleSliderState extends State<_TextScaleSlider> {
+  double? _dragging;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = (_dragging ?? widget.state.textScaleValue).clamp(0.8, 1.4);
+    return Slider(
+      value: value,
+      min: 0.8,
+      max: 1.4,
+      label: '${(value * 100).round()}%',
+      onChanged: (v) => setState(() => _dragging = v),
+      onChangeEnd: (v) {
+        setState(() => _dragging = null);
+        widget.state.setTextScaleValue(v);
+      },
+    );
+  }
+}
+
 class _MiniPreview extends StatelessWidget {
   final Color color;
   final Color surface;
@@ -390,7 +421,10 @@ class _MiniPreview extends StatelessWidget {
     Widget bar(double w, double h, Color c) => Container(
       width: w,
       height: h,
-      decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(h / 2)),
+      decoration: BoxDecoration(
+        color: c,
+        borderRadius: BorderRadius.circular(h / 2),
+      ),
     );
     return Container(
       width: 86,
@@ -613,7 +647,9 @@ class _CustomSwatch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final isCustom = !kPrismSeedColors.any((p) => p.color == state.seedColorValue);
+    final isCustom = !kPrismSeedColors.any(
+      (p) => p.color == state.seedColorValue,
+    );
     if (isCustom) {
       return _Swatch(
         color: Color(state.seedColorValue),
@@ -640,7 +676,11 @@ class _CustomSwatch extends StatelessWidget {
               ),
             ),
             child: Center(
-              child: GlyphIcon(AppGlyphs.add, size: 18, color: cs.onSurfaceVariant),
+              child: GlyphIcon(
+                AppGlyphs.add,
+                size: 18,
+                color: cs.onSurfaceVariant,
+              ),
             ),
           ),
         ),
@@ -848,9 +888,8 @@ class _ColorGrid extends StatelessWidget {
                             right: c == _cols - 1 ? 0 : gap,
                           ),
                           child: GestureDetector(
-                            onTap: () => onPick(
-                              HSVColor.fromColor(_cellColor(r, c)),
-                            ),
+                            onTap: () =>
+                                onPick(HSVColor.fromColor(_cellColor(r, c))),
                             child: Container(
                               width: cell,
                               height: cell,
@@ -936,8 +975,7 @@ class _SpectrumPainter extends CustomPainter {
     ];
     canvas.drawRect(
       rect,
-      Paint()
-        ..shader = const LinearGradient(colors: hues).createShader(rect),
+      Paint()..shader = const LinearGradient(colors: hues).createShader(rect),
     );
     final top = Rect.fromLTWH(0, 0, size.width, size.height * 0.5);
     canvas.drawRect(
@@ -949,7 +987,12 @@ class _SpectrumPainter extends CustomPainter {
           colors: [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
         ).createShader(top),
     );
-    final bottom = Rect.fromLTWH(0, size.height * 0.5, size.width, size.height * 0.5);
+    final bottom = Rect.fromLTWH(
+      0,
+      size.height * 0.5,
+      size.width,
+      size.height * 0.5,
+    );
     canvas.drawRect(
       bottom,
       Paint()
@@ -1007,8 +1050,9 @@ class _HslSliders extends StatelessWidget {
             colors: colors,
             thumbColor: hsv.toColor(),
             value: hsv.hue / 360.0,
-            onChanged: (t) =>
-                onChanged(HSVColor.fromAHSV(1, t * 360.0, hsv.saturation, hsv.value)),
+            onChanged: (t) => onChanged(
+              HSVColor.fromAHSV(1, t * 360.0, hsv.saturation, hsv.value),
+            ),
           ),
           const SizedBox(height: 10),
           _GradientSlider(
@@ -1084,9 +1128,8 @@ class _GradientSlider extends StatelessWidget {
             final width = constraints.maxWidth;
             final t = value.clamp(0.0, 1.0);
             final left = t * (width - thumb);
-            void update(double dx) => onChanged(
-              ((dx - thumb / 2) / (width - thumb)).clamp(0.0, 1.0),
-            );
+            void update(double dx) =>
+                onChanged(((dx - thumb / 2) / (width - thumb)).clamp(0.0, 1.0));
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanDown: (d) => update(d.localPosition.dx),
@@ -1137,5 +1180,6 @@ class _GradientSlider extends StatelessWidget {
 }
 
 /// 由渐变两端/当前位置取滑块颜色（色相轨取原色，饱和与亮度轨取白色）。
-Color hsvThumb(List<Color> colors, double t) =>
-    colors.length > 2 ? colors[(t * (colors.length - 1)).round().clamp(0, colors.length - 1)] : const Color(0xFFFFFFFF);
+Color hsvThumb(List<Color> colors, double t) => colors.length > 2
+    ? colors[(t * (colors.length - 1)).round().clamp(0, colors.length - 1)]
+    : const Color(0xFFFFFFFF);

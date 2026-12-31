@@ -1,7 +1,7 @@
 name: position_simulator
-description: "WaySpace 6.1.3 — 基于 Prism UI 与液态玻璃的 Android 定位与 NFC 工具"
+description: "WaySpace 6.1.4 — 基于 Prism UI 与液态玻璃的 Android 定位与 NFC 工具"
 publish_to: 'none'
-version: 6.1.3+60103
+version: 6.1.4+6010400
 
 environment:
   sdk: ^3.13.5

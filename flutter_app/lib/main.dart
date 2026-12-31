@@ -24,11 +24,42 @@ class PositionSimulatorApp extends StatefulWidget {
 class _PositionSimulatorAppState extends State<PositionSimulatorApp> {
   AppState get state => widget.state;
   late String _themeSignature;
+  String? _paletteSignature;
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
 
   String get _themeSignatureOfState =>
       '${state.seedColorValue}/${state.colorStyleIndex}/${state.themeModeIndex}/'
       '${state.reduceTransparency}/${state.pureBlackDark}/${state.ultraGlass}/'
       '${state.textScaleMode}/${state.textScaleValue.toStringAsFixed(2)}';
+
+  /// 颜色相关字段签名：只有配色/纯黑模式变化才重新生成两套 HCT ThemeData；
+  /// 文本缩放、玻璃档位等变化复用同一个 ThemeData 实例，避免整屏截图交叉淡入与重复着色计算。
+  String get _paletteSignatureOfState =>
+      '${state.seedColorValue}/${state.colorStyleIndex}/${state.pureBlackDark}';
+
+  ThemeData _themeOf({required bool dark}) {
+    final palette = _paletteSignatureOfState;
+    if (palette != _paletteSignature ||
+        _lightTheme == null ||
+        _darkTheme == null) {
+      _paletteSignature = palette;
+      final seed = Color(state.seedColorValue);
+      final style = colorStyleOfIndex(state.colorStyleIndex);
+      _lightTheme = buildPrismTheme(
+        seedColor: seed,
+        brightness: Brightness.light,
+        style: style,
+      );
+      _darkTheme = buildPrismTheme(
+        seedColor: seed,
+        brightness: Brightness.dark,
+        style: style,
+        pureBlack: state.pureBlackDark,
+      );
+    }
+    return dark ? _darkTheme! : _lightTheme!;
+  }
 
   @override
   void initState() {
@@ -63,22 +94,11 @@ class _PositionSimulatorAppState extends State<PositionSimulatorApp> {
 
   @override
   Widget build(BuildContext context) {
-    final seed = Color(state.seedColorValue);
-    final style = colorStyleOfIndex(state.colorStyleIndex);
     return PrismApp(
       title: 'WaySpace',
       debugShowCheckedModeBanner: false,
-      theme: buildPrismTheme(
-        seedColor: seed,
-        brightness: Brightness.light,
-        style: style,
-      ),
-      darkTheme: buildPrismTheme(
-        seedColor: seed,
-        brightness: Brightness.dark,
-        style: style,
-        pureBlack: state.pureBlackDark,
-      ),
+      theme: _themeOf(dark: false),
+      darkTheme: _themeOf(dark: true),
       themeMode: themeModeOfIndex(state.themeModeIndex),
       textScale: state.textScaleMode == 1 ? state.textScaleValue : null,
       liquidGlass: state.reduceTransparency

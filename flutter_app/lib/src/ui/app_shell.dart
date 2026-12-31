@@ -110,9 +110,10 @@ class _AppShellState extends State<AppShell>
     final width = ViewScope.sizeOf(context).width;
     final sliding = s.tabTransitionIndex == 1;
     final opacity = _tabMotion.drive(
-      Tween(begin: sliding ? 0.55 : 0.25, end: 1.0).chain(
-        CurveTween(curve: Curves.easeOut),
-      ),
+      Tween(
+        begin: sliding ? 0.55 : 0.25,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeOut)),
     );
     final offset = _tabMotion.drive(
       Tween(
@@ -127,21 +128,34 @@ class _AppShellState extends State<AppShell>
         child: IndexedStack(
           index: _index,
           children: [
-            PageActivityScope(
-              isActive: _index == 0,
-              child: ConsolePage(state: s, onSelectTab: _selectTab),
+            // 非当前标签页停止动画 ticker：运行脉冲/读卡指示等不会在后台标签继续 60fps 调度。
+            TickerMode(
+              enabled: _index == 0,
+              child: PageActivityScope(
+                isActive: _index == 0,
+                child: ConsolePage(state: s, onSelectTab: _selectTab),
+              ),
             ),
-            PageActivityScope(
-              isActive: _index == 1,
-              child: NfcPage(state: s),
+            TickerMode(
+              enabled: _index == 1,
+              child: PageActivityScope(
+                isActive: _index == 1,
+                child: NfcPage(state: s),
+              ),
             ),
-            PageActivityScope(
-              isActive: _index == 2,
-              child: RoutesPage(state: s),
+            TickerMode(
+              enabled: _index == 2,
+              child: PageActivityScope(
+                isActive: _index == 2,
+                child: RoutesPage(state: s),
+              ),
             ),
-            PageActivityScope(
-              isActive: _index == 3,
-              child: SettingsPage(state: s),
+            TickerMode(
+              enabled: _index == 3,
+              child: PageActivityScope(
+                isActive: _index == 3,
+                child: SettingsPage(state: s),
+              ),
             ),
           ],
         ),
@@ -190,7 +204,8 @@ class _AppShellState extends State<AppShell>
       return Surface(
         color: SurfaceLevel.page.colorOf(cs),
         child: BottomInsetScope(
-          inset: 80.0,
+          // NavigationBar 内含 SafeArea（80dp + 系统底部手势/导航栏 inset），底栏占位需包含后者。
+          inset: 80.0 + MediaQuery.paddingOf(context).bottom,
           child: Stack(
             fit: StackFit.expand,
             children: [

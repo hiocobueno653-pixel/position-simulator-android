@@ -7,9 +7,48 @@ import 'prism_glyphs.dart';
 import 'prism_kit.dart';
 
 /// 二级页：地形海拔数据源与授权管理（Open-Meteo / Copernicus DEM 90m）。
-class MapElevationSettingsPage extends StatelessWidget {
+class MapElevationSettingsPage extends StatefulWidget {
   final AppState state;
   const MapElevationSettingsPage({super.key, required this.state});
+
+  @override
+  State<MapElevationSettingsPage> createState() =>
+      _MapElevationSettingsPageState();
+}
+
+class _MapElevationSettingsPageState extends State<MapElevationSettingsPage> {
+  bool _busy = false;
+
+  AppState get state => widget.state;
+
+  /// 写入授权结果：仅当持久化确认成功后才更新界面，失败时保留原状态并提示。
+  Future<void> _setConsent(bool value) async {
+    if (_busy) return;
+    if (!value) {
+      // 撤回授权与高德隐私撤回保持一致，先二次确认。
+      final ok = await showPrismConfirmDialog(
+        context,
+        title: '撤回地形海拔授权',
+        message: '撤回后选点不再向 Open-Meteo 发送坐标；已获取并保存在本机的高程仍会继续使用。',
+        confirmLabel: '撤回',
+        destructive: true,
+      );
+      if (ok != true || !mounted) return;
+    }
+    setState(() => _busy = true);
+    final saved = value
+        ? await state.allowElevation()
+        : await state.revokeElevation();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!saved) {
+      showPrismBanner(
+        context,
+        value ? '保存授权失败，请重试' : '撤回授权失败，请重试',
+        level: BannerLevel.error,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -91,14 +130,12 @@ class MapElevationSettingsPage extends StatelessWidget {
                         : '未允许 · 选点不会联网',
                     trailing: Switch(
                       value: state.elevationConsent,
-                      onChanged: (v) {
-                        triggerPrismHaptic(state.hapticFeedback);
-                        if (v) {
-                          state.allowElevation();
-                        } else {
-                          state.revokeElevation();
-                        }
-                      },
+                      onChanged: _busy
+                          ? null
+                          : (v) {
+                              triggerPrismHaptic(state.hapticFeedback);
+                              _setConsent(v);
+                            },
                     ),
                   ),
                   const PrismRowCard(

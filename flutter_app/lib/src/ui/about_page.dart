@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -24,6 +25,10 @@ const _amapUrl = 'https://lbs.amap.com/';
 class AboutPage extends StatefulWidget {
   final AppState state;
   const AboutPage({super.key, required this.state});
+
+  /// 判断远端 Release 标签是否比当前版本更新（供单元测试直接验证版本比较规则）。
+  static bool isNewerVersion(String remoteTag, String current) =>
+      _AboutPageState.isNewerVersion(remoteTag, current);
 
   @override
   State<AboutPage> createState() => _AboutPageState();
@@ -65,8 +70,15 @@ class _AboutPageState extends State<AboutPage> {
     await p.setBool(_kAutoCheckUpdate, value);
   }
 
-  void _openUrl(String url) =>
-      unawaited(NativeBridge.tryCall('openUrl', url));
+  Future<void> _openUrl(String url) async {
+    final ok = await NativeBridge.tryCall(
+      'openUrl',
+      url,
+      const Duration(seconds: 5),
+    );
+    if (!mounted || ok == true) return;
+    showPrismBanner(context, '无法打开浏览器，请手动访问：$url', level: BannerLevel.warning);
+  }
 
   /// 检查 GitHub 最新 Release 与当前版本对比（正式版读取 latest，测试版读取全部 Release）。
   /// [silent] 为 true 时用于自动检查：不显示“检查中…”，失败也不打扰，只在新版本时弹窗；
@@ -101,15 +113,11 @@ class _AboutPageState extends State<AboutPage> {
     final tag = release.$1;
     if (tag == null || tag.isEmpty) {
       if (showFeedback) {
-        showPrismBanner(
-          context,
-          '检查更新失败，请检查网络后重试',
-          level: BannerLevel.warning,
-        );
+        showPrismBanner(context, '检查更新失败，请检查网络后重试', level: BannerLevel.warning);
       }
       return;
     }
-    if (_isNewerVersion(tag, state.appVersion)) {
+    if (isNewerVersion(tag, state.appVersion)) {
       _showUpdateDialog(tag, release.$2 ?? _releasesUrl, release.$3 ?? '');
     } else if (showFeedback) {
       showPrismBanner(
@@ -123,23 +131,36 @@ class _AboutPageState extends State<AboutPage> {
   Future<(String?, String?, String?)> _fetchLatestRelease(
     bool includePrerelease,
   ) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      return await _fetchLatestReleaseInner(includePrerelease)
+          .timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      return (null, null, null);
+    }
+  }
+
+  Future<(String?, String?, String?)> _fetchLatestReleaseInner(
+    bool includePrerelease,
+  ) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final uri = Uri.parse(
         includePrerelease
             ? 'https://api.github.com/repos/hiocobueno653-pixel/position-simulator-android/releases?per_page=10'
             : 'https://api.github.com/repos/hiocobueno653-pixel/position-simulator-android/releases/latest',
       );
-      final req = await client.getUrl(uri);
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
       req.headers.set('User-Agent', 'WaySpace');
       req.headers.set('Accept', 'application/vnd.github+json');
       final res = await req.close().timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) {
-        await res.drain<void>();
+        await res.drain<void>().timeout(const Duration(seconds: 5));
         return (null, null, null);
       }
-      final body = await res.transform(utf8.decoder).join();
+      final body = await res
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
       final data = jsonDecode(body);
       Map<dynamic, dynamic>? rel;
       if (data is List) {
@@ -165,18 +186,39 @@ class _AboutPageState extends State<AboutPage> {
     }
   }
 
-  static bool _isNewerVersion(String remoteTag, String current) {
-    List<int> parse(String s) => [
-      for (final part in s.replaceFirst(RegExp(r'^v'), '').split('.'))
-        int.tryParse(RegExp(r'\d+').stringMatch(part) ?? '') ?? 0,
-    ];
-    final a = parse(remoteTag);
-    final b = parse(current);
-    for (var i = 0; i < 3; i++) {
+  /// 判断远端 Release 标签是否比当前版本更新（供单元测试直接验证版本比较规则）。
+  static bool isNewerVersion(String remoteTag, String current) {
+    // 解析 major.minor.patch[.build][-prerelease]：支持第 4 位版本号与预发布后缀，
+    // 例如 6.2.0 高于 6.2.0-beta.1，第四位版本号也会参与比较。
+    (List<int>, String?) parse(String s) {
+      final text = s.trim().replaceFirst(RegExp(r'^[vV]'), '');
+      final dash = text.indexOf('-');
+      final core = (dash >= 0 ? text.substring(0, dash) : text)
+          .split('+')
+          .first;
+      final pre = dash >= 0 ? text.substring(dash + 1) : null;
+      final nums = [
+        for (final part in core.split('.'))
+          int.tryParse(RegExp(r'\d+').stringMatch(part) ?? '') ?? 0,
+      ];
+      return (nums, pre);
+    }
+
+    final (a, aPre) = parse(remoteTag);
+    final (b, bPre) = parse(current);
+    final length = math.max(a.length, b.length);
+    for (var i = 0; i < length; i++) {
       final x = i < a.length ? a[i] : 0;
       final y = i < b.length ? b[i] : 0;
       if (x != y) return x > y;
     }
+    // 核心版本相同：正式版（无预发布后缀）高于测试版。
+    final aText = aPre ?? '';
+    final bText = bPre ?? '';
+    final aStable = aText.isEmpty;
+    final bStable = bText.isEmpty;
+    if (aStable != bStable) return aStable;
+    if (!aStable) return aText.compareTo(bText) > 0;
     return false;
   }
 
@@ -194,7 +236,7 @@ class _AboutPageState extends State<AboutPage> {
           TextButton(
             onPressed: () {
               Navigator.of(context).pop();
-              _openUrl(url);
+              unawaited(_openUrl(url));
             },
             child: const Text('前往下载'),
           ),
@@ -213,8 +255,6 @@ class _AboutPageState extends State<AboutPage> {
       ),
     );
   }
-
-
 
   @override
   Widget build(BuildContext context) {
