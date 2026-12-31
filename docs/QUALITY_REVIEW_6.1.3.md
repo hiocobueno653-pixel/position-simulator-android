@@ -14,5 +14,5 @@
 ## 验证
 
 - 本地：`flutter analyze --no-pub` 无问题；`flutter test --no-pub` 125 个测试全部通过。
-- GitHub Actions：Kotlin 无改动，仍执行 Flutter analyze/test、Kotlin 编译 + 21 个原生单元测试、签名 APK 构建与脚本校验；验证通过后由 `v6.1.3` 标签工作流发布 Release。
+- GitHub Actions 验证运行 [52879270427](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/runs/52879270427)（`workflow_dispatch`，分支 `style/amap-consent-dialog`）：**全部步骤通过**——Flutter analyze + 125 个测试、Kotlin 编译 + 21 个原生单元测试、debug/release/arm64-v8a 签名构建与 APK 脚本校验。正式发布由 `v6.1.3` 标签工作流执行并创建 GitHub Release `WaySpace v6.1.3`（产物未下载到本地）。
 - 真机 NFC/高德地图/Health Connect/悬浮窗与真机性能仍未验证（同前）。
