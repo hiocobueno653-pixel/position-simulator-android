@@ -38,6 +38,7 @@
   - 新增 `Verify version policy`（`--check-policy` + `python3 -m unittest discover -s tools`）。
   - ARM64 正式包改为非 split 单 ABI 构建，构建后立即复制到 `artifacts/`（避免覆盖通用包 `app-release.apk`）。
   - 正式包使用 `--release-pair` 校验跨架构 versionCode 一致且高于历史基线，再执行 apksigner 与 `zipalign -c -P 16 4`。
+- **独立 ABI 实际裁剪**：CI 首次运行发现，未启用 `--split-per-abi` 时 Flutter Gradle 插件会把 `abiFilters` 重置为全部默认 ABI，高德 SDK 自带的 `armeabi-v7a` 等原生库仍会进入 `--target-platform android-arm64` 构建产物（ARM64 独立包实际含 `arm64-v8a, armeabi-v7a, x86_64`，被校验脚本拒绝；通用包已通过全部校验）。随后在 `build.gradle.kts` 的 `defaultConfig` 中按 Gradle 属性 `target-platform`（单 ABI 且非 split 时）精确裁剪 `abiFilters`，使 ARM64 独立正式包仅包含 `arm64-v8a` 原生库与高德 arm64 渲染库，versionCode 仍为 `6010400`（commit `2d44e04`）。
 - **应用内版本**：`AppState.appVersion` 默认值、关于页测试、README 同步为 `6.1.4`；更新检查（GitHub Release 标签）逻辑保留并修复了预发布/第 4 段版本号比较（见 §5）。
 
 ---
@@ -173,23 +174,37 @@
 - `test/review_fixes_test.dart` 新增 5 个 HCE/NFC 回归（孤儿关闭失败状态诚实、刷新失败保留关联、切换异常后同步真实卡、切换中拒绝删除与孤儿停止、取消读卡忽略迟到事件），并强化横屏/320px 切页 marker 断言。
 - `test/nfc_card_test.dart`：读卡会话门控与迟到标签丢弃；`test/step_bridge_test.dart`：测试写入新口径；`test/ui_smoke_test.dart`：坐标弹窗按钮可见/可点、版本 `v6.1.4`；`test/review_fixes_test.dart` 文本 `v6.1.4` 相关更新。
 
-### 6.2 未在本地执行（按用户要求“不需要本地构建”与工具链限制）
+### 6.2 本地未执行的项目（按用户要求“不需要本地构建”与工具链限制）
 
 - `flutter pub get`：本机 Pub 缓存位于 C: 而工程在 E:，跨盘重命名失败（`OS Error 17`），因此使用既有 `.dart_tool` 的 `--no-pub` 完成 analyze/test。
-- `./gradlew testDebugUnitTest`：需要 `flutter build` 刷新 `local.properties` 中的版本号（本地遗留 6.1.0/60100 会触发 Gradle 版本策略断言），按用户要求未执行本地构建；**Kotlin 改动未在本机编译验证**。
-- `flutter build apk`（debug / release / arm64）、`lintRelease`、apksigner、zipalign、APK SHA256：未在本地构建，交由 `.github/workflows/flutter.yml` 执行。
-- GitHub Actions 与真机（OnePlus Ace 5 / Android 17）验证尚未进行。
+- `./gradlew testDebugUnitTest` 与 APK 构建（debug / release / arm64）、`lintRelease`、apksigner、zipalign、APK SHA256：未在本地执行，已由 GitHub Actions 完成（见 §6.3）。
+- 真机（OnePlus Ace 5 / Android 17）验证尚未进行。
+
+### 6.3 GitHub Actions 验证与正式发布（已执行）
+
+- **main 首次验证 run 52901655290（commit `4b1b6e0`）**：Flutter analyze/test、版本策略校验、Kotlin 编译 + 22 个原生单测、debug/通用/ARM64 正式包签名构建均通过；`Package APKs and verify signature` 失败——实际 APK 校验发现 ARM64 独立包仍含 `arm64-v8a, armeabi-v7a, x86_64`（Flutter 非 split 模式将 `abiFilters` 设为全部默认 ABI，高德 SDK 库未被裁剪）。通用包已通过全部校验（`6.1.4 / 6010400`）。
+- **修复 commit `2d44e04`**：`build.gradle.kts` 按 `target-platform` 单 ABI 精确裁剪 `abiFilters`。
+- **main 复验 run 52903029094（commit `2d44e04`）**：**全部步骤通过**。Flutter analyze 0 issue + 169 个测试；版本策略 `--check-policy` 与 10 个 Python 单测通过；Kotlin 编译 + 22 个原生单元测试（`testDebugUnitTest` BUILD SUCCESSFUL）；debug / 通用 release / ARM64 独立 release 签名构建成功；实际 APK 校验：
+  - 通用正式包：`com.wayspace / 6.1.4 / versionCode 6010400`，ABI `arm64-v8a, armeabi-v7a, x86_64`，高德渲染库 `arm64-v8a, armeabi-v7a`，`map_key_configured=false`；
+  - ARM64 独立正式包：`com.wayspace / 6.1.4 / versionCode 6010400`，ABI `arm64-v8a`，高德渲染库 `arm64-v8a`，`map_key_configured=false`；
+  - `apksigner verify` 与 `zipalign -c -P 16 4` 均通过；上传 3 个 APK 与 `SHA256SUMS.txt`。
+- **正式发布 run 52904311877（tag `v6.1.4`，commit `2d44e04`）**：build 与 release 两个 job **全部步骤通过**，已创建 GitHub Release [WaySpace v6.1.4](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/tag/v6.1.4)（2026-12-31T05:01:56Z 发布，draft=false、prerelease=false）。Release 产物（4 项）：
+  - `position-simulator-flutter-release.apk`（104,883,026 字节）SHA256 `5e77769b3ddc0a663185a08c7b1ee590dfc12355fad6f64c8c52c3320cbb1b32`
+  - `position-simulator-flutter-release-arm64-v8a.apk`（64,620,105 字节）SHA256 `c784c696951a5445861069fa1138eb0dc987387a1f5f9ca0f034e65aaea617d8`
+  - `position-simulator-flutter-debug.apk`（126,775,213 字节）SHA256 `494590e8474908b3c2eb0169276b594409f2aa0587201309081029de53b7c696`
+  - `SHA256SUMS.txt`（323 字节）
+
 
 ---
 
 ## 7. 残余风险与未覆盖项
 
-1. **Kotlin 改动未经本机编译**：`MainActivity.kt`（启动握手、权限结果、NFC 代际、广播接收器）、`LocationKeepAliveService.kt`、`MockLocationEngine.kt`、`HealthStepWriter.kt`（`withTimeout` / `Metadata.manualEntry` 重载）、`AmapAccess.kt` 等需在 CI 的 `./gradlew testDebugUnitTest` 与 APK 构建中确认编译与行为；若 `Metadata.manualEntry(recordId, 1L, device)` 在 connect-client 1.1.0 的 Kotlin 重载签名不同，需按编译器提示微调（不影响 Dart 侧逻辑）。
+1. **Kotlin 改动已由 CI 编译与单测验证，但未经真机**：`MainActivity.kt`（启动握手、权限结果、NFC 代际、广播接收器）、`LocationKeepAliveService.kt`、`MockLocationEngine.kt`、`HealthStepWriter.kt`（`withTimeout` / `Metadata.manualEntry`）、`AmapAccess.kt` 等在 CI 中编译通过、22 个原生单测通过并成功打入签名 APK；运行时行为仍需真机复验。
 2. **Health Connect 真机**：`clientRecordId` 幂等覆盖、`manualEntry` 在第三方运动应用中的展示/过滤行为、后台写入限制与重新授权补写未能真机验证；相关 UI/协议行为已有单元测试覆盖 mock 路径。
 3. **HCE / NFC 真机**：`ACTION_ADAPTER_STATE_CHANGED` 在目标 ROM 上的广播接收、前台标记对 APDU 的拦截、`setPreferredService` 失败场景与“回滚双失败”需真机复验；`CampusHceService.foreground` 依赖 Activity 生命周期，应用被系统杀死后服务默认不响应。
 4. **后台定位**：Android 14+ 从后台（悬浮球）启动位置型前台服务的系统限制现以失败回滚 + 明确提示处理，未引入 `ACCESS_BACKGROUND_LOCATION`；若用户需要“完全后台启动”，需后续产品决策与权限引导。悬浮窗/通知控制在 Activity 被彻底销毁（Back 退出导致 FlutterEngine 销毁）后仍无法驱动 Dart 会话，本次未做原生控制器下沉，属于已知架构限制。
 5. **后台/前台切换边界**：原生 `push()` 已保护后台推进不被覆盖，以及恢复/停止期间的 tick 守卫；`syncFromBackground` 在“tick 已推进 ≤1s 后又收到后台增量”的极端时刻仍可能对 `totalDistance` 有 ≤1s 的轻微重复计距（traveled/位置/Laps 以绝对值为准，不会回跳），未做真机高频切换验证。
-6. **版本策略**：`tools/version_code_baseline.json` 目前记录 6.1.3/62103；6.1.4 正式发布后须按 `docs/VERSIONING.md` 更新为 6.1.4/6010400（`check_policy` 已支持“等于基线”的发布后校验，不会阻断后续提交）。
+6. **版本策略基线**：`v6.1.4` 正式发布后已按 `docs/VERSIONING.md` 将 `tools/version_code_baseline.json` 更新为 `6.1.4 / 6010400`；后续开发版本（如 6.1.5 = `6010500`）的 versionCode 必须严格大于 6010400，6.1.4 源码本身仍可通过“等于基线”的发布后校验。
 7. **背包项**：`MotionSettings` 的“定点模式”开关仍会被两段启动/路线选择覆盖（现有产品行为，未改）；自定义取色器的无障碍语义、若干 28–36dp 小触控目标、表单抽屉顶部 2dp 细节、`AlertDialog` 极短视口与 `FormSheet` 横屏键盘的 prism_ui 级布局优化未在本次实施；`AmapPlatformView` 折线/标记重建优化、`mockPush` 主线程执行与 `HceStore` 主线程 commit 未改。
 8. **未涉及**：`android/` 目录为早期原生参考实现，不在本次范围；未改动签名密钥与敏感配置；未提交、未推送、未创建 Release。
 
@@ -212,9 +227,10 @@
 ## 9. 发布条件判断
 
 - **代码审查**：已完成（含独立复审）。
-- **代码修改**：已完成（详见 Git 工作区差异）。
-- **自动化测试（Dart/Flutter）**：`flutter analyze` 0 issue，169 个 Flutter 测试 + 10 个 Python 版本策略测试全部通过（本地）。
-- **Android 原生编译/单元测试/APK 构建与校验**：**尚未验证**（本地未执行构建；需由 CI 运行 `testDebugUnitTest`、debug/release/arm64 构建、`verify_android_apk.py --release-pair`、apksigner、zipalign）。
-- **真机验证**：**尚未进行**。
+- **代码修改**：已完成并提交（`4b1b6e0` 主改动、`2d44e04` 独立 ABI 裁剪修复；提交到本地并推送至 `origin/main`）。
+- **自动化测试（Dart/Flutter + Python）**：本地与 CI 均通过——`flutter analyze` 0 issue，169 个 Flutter 测试，10 个 Python 版本策略测试。
+- **Android 原生编译/单元测试/APK 构建与校验**：**CI 已通过**（run 52903029094 / 52904311877）——Kotlin 编译 + 22 个原生单测、debug/通用/ARM64 构建、实际 APK versionCode 6010400 配对校验、高德渲染库与无内置 Key 校验、apksigner、16 KB zipalign。
+- **正式发布**：**已完成**——tag `v6.1.4`，GitHub Release [WaySpace v6.1.4](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/tag/v6.1.4) 已发布，产物与 SHA256 见 §6.3。
+- **真机验证**：**尚未进行**（发布后按 §8 最小复验清单补测）。
 
-结论：**代码与 Dart 侧测试已达到可进入 CI 发布验证的状态；在 CI 完成 Kotlin 编译/原生单测/签名构建与 APK 版本校验、并完成真机最小复验清单之前，不建议直接发布 6.1.4 正式版。**
+结论：**6.1.4 已完成本地提交、CI 全流程验证并发布正式 Release；真机 NFC/HCE、Health Connect、高德地图、后台定位/悬浮窗与覆盖升级仍为发布后待复验项，复验发现的问题需在后续补丁版本修复。**
