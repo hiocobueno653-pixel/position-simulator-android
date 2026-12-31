@@ -2,7 +2,7 @@
 
 [![Flutter APK](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml/badge.svg)](https://github.com/hiocobueno653-pixel/position-simulator-android/actions/workflows/flutter.yml)
 
-WaySpace（位置模拟）：Android 8.0+ 位置模拟与 NFC 工具（包名 `com.wayspace`，当前 6.1.2）。整站基于 [prism_ui](https://github.com/chen08209/prism_ui) 重构，采用纯 Flutter + GLSL 液态玻璃底部导航（`NavigationDock`）、宽屏自适应 `NavigationSidebar`、4 套 HCT 动态色彩风格、纯黑深色与超精细玻璃，内置高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
+WaySpace（位置模拟）：Android 8.0+ 位置模拟与 NFC 工具（包名 `com.wayspace`，当前 6.1.3）。整站基于 [prism_ui](https://github.com/chen08209/prism_ui) 重构，采用纯 Flutter + GLSL 液态玻璃底部导航（`NavigationDock`）、宽屏自适应 `NavigationSidebar`、4 套 HCT 动态色彩风格、纯黑深色与超精细玻璃，内置高德真实地图，数据保存在本机，无卡密、账号或自建授权服务器。
 
 **[下载最新 APK](https://github.com/hiocobueno653-pixel/position-simulator-android/releases/latest)** · [界面与交互设计](docs/UI_REFACTOR.md)
 

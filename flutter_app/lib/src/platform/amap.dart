@@ -568,106 +568,74 @@ class _AmapViewState extends State<AmapView> {
   }
 }
 
-/// 高德地图隐私同意流程（开始页地图占位、高德设置页、保存 Key 后共用同一套表单）。
+/// 高德地图隐私同意流程（开始页地图占位、高德设置页、保存 Key 后共用同一套弹窗）。
+/// 采用与删除确认等一致的 `prism_ui` `AlertDialog` 浮层样式：标题 + 说明内容 + 底部双操作按钮。
 /// 返回用户同意后本机是否已处于「已同意」状态；写入失败时给出横幅并返回 false。
 Future<bool> requestMapConsent(
   BuildContext context,
   AmapSettings settings,
 ) async {
-  final agreed = await showFormSheet<bool>(
+  final agreed = await showFloatingDialog<bool>(
     context: context,
-    builder: (ctx) {
-      final cs = ctx.colorScheme;
-      return PrismScaffold(
-        bar: buildPrismSheetBar(
+    child: Builder(
+      builder: (ctx) {
+        final cs = ctx.colorScheme;
+        return AlertDialog(
           title: '使用高德地图',
-          actions: [prismCloseButton(ctx)],
-        ),
-        body: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            ctx.listInsets.margin,
-            ctx.listInsets.margin,
-            ctx.listInsets.margin,
-            MediaQuery.paddingOf(ctx).bottom + 24,
-          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('暂不使用'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('同意并继续'),
+            ),
+          ],
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 14,
             children: [
-              Card(
-                inert: true,
-                radius: AppCorner.xl,
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 10,
-                  children: [
-                    Row(
-                      children: [
-                        const GlyphBadge(
-                          glyph: AppGlyphs.map,
-                          tone: GlyphTone.connection,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            '地图服务与隐私说明',
-                            style: AppTextStyle.headline.of(ctx),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      '标准／卫星地图、地点搜索与离线地图由高德地图 SDK 提供。启用后会向高德传输地图浏览区域、搜索词、IP 地址及 SDK 所需的设备／系统信息。',
-                      style: AppTextStyle.subheadline
-                          .of(ctx)
-                          .copyWith(color: cs.onSurfaceVariant),
-                    ),
-                    Text(
-                      '本应用不内置高德 Key，同意后需在本机填写自己申请且绑定包名与 SHA1 的 32 位 Android SDK Key。路线和运行记录仅保存在本机。',
-                      style: AppTextStyle.footnote
-                          .of(ctx)
-                          .copyWith(color: cs.onSurfaceVariant),
-                    ),
-                  ],
-                ),
+              Text(
+                '地图服务与隐私说明',
+                style: AppTextStyle.subheadline
+                    .of(ctx, emphasized: true)
+                    .copyWith(color: cs.onSurface),
               ),
-              TonalButton(
-                label: '查看高德隐私政策',
-                glyph: AppGlyphs.info,
-                onPressed: () => NativeBridge.tryCall(
-                  'openUrl',
-                  'https://lbs.amap.com/pages/privacy/',
-                ),
+              const SizedBox(height: 6),
+              const Text(
+                '标准／卫星地图、地点搜索与离线地图由高德地图 SDK 提供。启用后会向高德传输地图浏览区域、搜索词、IP 地址及 SDK 所需的设备／系统信息。',
               ),
-              Row(
-                spacing: 10,
-                children: [
-                  Expanded(
-                    child: PrismActionButton(
-                      label: '暂不使用',
-                      height: 48,
-                      backgroundColor: cs.surfaceContainerHigh,
-                      foregroundColor: cs.onSurface,
-                      onPressed: () => Navigator.of(ctx).pop(false),
+              const SizedBox(height: 8),
+              const Text(
+                '本应用不内置高德 Key，同意后需在本机填写自己申请且绑定包名与 SHA1 的 32 位 Android SDK Key。路线和运行记录仅保存在本机。',
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  style: ButtonStyle.from(
+                    foregroundColor: cs.primary,
+                    textStyle: AppTextStyle.footnote.of(
+                      ctx,
+                      emphasized: true,
                     ),
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: TapTargetSize.shrinkWrap,
+                    padding: const EdgeInsetsDirectional.fromSTEB(0, 6, 8, 6),
                   ),
-                  Expanded(
-                    flex: 2,
-                    child: PrismActionButton(
-                      label: '同意并继续',
-                      height: 48,
-                      glyph: AppGlyphs.map,
-                      onPressed: () => Navigator.of(ctx).pop(true),
-                    ),
+                  onPressed: () => NativeBridge.tryCall(
+                    'openUrl',
+                    'https://lbs.amap.com/pages/privacy/',
                   ),
-                ],
+                  child: const Text('查看高德隐私政策'),
+                ),
               ),
             ],
           ),
-        ),
-      );
-    },
+        );
+      },
+    ),
   );
   if (agreed != true) return settings.consent;
   try {

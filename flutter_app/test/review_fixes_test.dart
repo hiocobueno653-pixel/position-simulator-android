@@ -1680,6 +1680,76 @@ void main() {
     );
   });
 
+  testWidgets('Amap consent uses the shared alert-dialog style and fits landscape with large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 360);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    var consent = false;
+    mockChannel((call) async {
+      switch (call.method) {
+        case 'amapConfig':
+          return amapConfig(consent: consent, hasKey: false);
+        case 'amapSetConsent':
+          consent = call.arguments == true;
+          return amapConfig(consent: consent, hasKey: false);
+        default:
+          return null;
+      }
+    }, consent: false, hasKey: false);
+    final state = AppState(autoLocate: false);
+    await state.init();
+    state.setTextScaleMode(1);
+    state.setTextScaleValue(1.3);
+    await tester.pumpWidget(PositionSimulatorApp(state: state));
+    await tester.pumpAndSettle();
+    expect(state.maps.consent, isFalse);
+
+    final consoleScroll = find
+        .descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('启用高德真实地图'),
+      120,
+      scrollable: consoleScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('启用高德真实地图'));
+    await tester.pumpAndSettle();
+
+    // 与「删除 NFC 卡片」等确认弹窗相同的 AlertDialog 浮层样式，而不是底部抽屉。
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('使用高德地图'), findsOneWidget);
+    expect(find.text('地图服务与隐私说明'), findsOneWidget);
+    expect(find.text('暂不使用'), findsOneWidget);
+    expect(find.text('同意并继续'), findsOneWidget);
+    expect(find.text('查看高德隐私政策'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('暂不使用'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(state.maps.consent, isFalse);
+
+    await tester.scrollUntilVisible(
+      find.text('启用高德真实地图'),
+      120,
+      scrollable: consoleScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('启用高德真实地图'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同意并继续'));
+    await tester.pumpAndSettle();
+    expect(state.maps.consent, isTrue);
+    expect(tester.takeException(), isNull);
+    state.dispose();
+  });
+
   testWidgets('all four primary tabs render at 320px width with large text and in landscape', (
     tester,
   ) async {

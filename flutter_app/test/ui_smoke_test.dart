@@ -630,7 +630,7 @@ void main() {
       expect(find.text('自动检查更新'), findsOneWidget);
       expect(find.text('更新渠道'), findsOneWidget);
       expect(find.text('GPL-3.0'), findsOneWidget);
-      expect(find.text('v6.1.2'), findsOneWidget);
+      expect(find.text('v6.1.3'), findsOneWidget);
       state.dispose();
     },
   );
